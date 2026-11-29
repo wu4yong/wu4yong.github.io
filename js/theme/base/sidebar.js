@@ -296,24 +296,29 @@
     }
   });
 
-  // ===== 粉丝数：只由「关注」按钮驱动，起点 1088，不落任何存储（刷新即还原） =====
+  // ===== 粉丝数：由「粉丝」统计块承担关注操作，起点 1088，不落存储（刷新即还原） =====
   var fansEl = document.getElementById('fans-count');
-  var followBtn = document.getElementById('followBtn');
-  if (fansEl && followBtn) {
+  var fansItem = document.getElementById('fansItem');
+  if (fansEl && fansItem) {
     var baseFans = parseInt(fansEl.getAttribute('data-base'), 10) || 1088;
+    var fansLabel = fansItem.querySelector('.stat-label');
     var isFollowing = false;
     fansEl.textContent = baseFans;
-    followBtn.addEventListener('click', function () {
+    var toggleFollow = function () {
       isFollowing = !isFollowing;
       fansEl.textContent = baseFans + (isFollowing ? 1 : 0);
-      /* 数字只闪一下，不把颜色留住 */
+      /* 数字只闪一下，不把粉光留住 */
       fansEl.classList.remove('is-bump');
       void fansEl.offsetWidth;
       fansEl.classList.add('is-bump');
       setTimeout(function () { fansEl.classList.remove('is-bump'); }, 420);
-      followBtn.classList.toggle('is-following', isFollowing);
-      followBtn.textContent = isFollowing ? '已关注' : '+ 关注';
-      followBtn.setAttribute('aria-pressed', isFollowing ? 'true' : 'false');
+      fansItem.classList.toggle('is-following', isFollowing);
+      fansItem.setAttribute('aria-pressed', isFollowing ? 'true' : 'false');
+      if (fansLabel) fansLabel.textContent = isFollowing ? '已关注' : '粉丝';
+    };
+    fansItem.addEventListener('click', toggleFollow);
+    fansItem.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleFollow(); }
     });
   }
 
