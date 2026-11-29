@@ -79,13 +79,9 @@
       b.setAttribute('data-date', p.getAttribute('data-date') || '');
       b.setAttribute('data-album', p.getAttribute('data-album') || '');
       b.setAttribute('data-bgm', p.getAttribute('data-bgm') || '');
-      var d = document.createElement('span');
-      d.className = 'coord-sub-date';
-      d.textContent = p.getAttribute('data-date') || '';
       var t = document.createElement('span');
       t.className = 'coord-sub-title';
       t.textContent = p.getAttribute('data-title') || '';
-      b.appendChild(d);
       b.appendChild(t);
       list.appendChild(b);
     });

@@ -31,6 +31,30 @@
   var saveTimer = 0;
   var booted = false;                  /* 还没还原完状态前不写盘，免得把存档冲掉 */
 
+  /* 曲单也缓存一份到 localStorage：切页时不用等 /music/playlist.json 回来，
+     直接拿缓存里的曲目地址起播，网络请求在后台刷新（跨页续播的卡顿主要来自这一步） */
+  var PL_KEY = 'starry_dock_pl_v2';
+
+  function readPlCache() {
+    try {
+      var arr = JSON.parse(localStorage.getItem(PL_KEY) || '[]');
+      return Array.isArray(arr) ? arr : [];
+    } catch (e) { return []; }
+  }
+
+  function writePlCache(arr) {
+    try { localStorage.setItem(PL_KEY, JSON.stringify(arr)); } catch (e) {}
+  }
+
+  /* 用媒体片段的 #t= 起始时间代替「先播 0 秒再 seek」：
+     Chrome 支持 #t=，元信息一到就落在原进度上，省掉一次可见的跳转停顿 */
+  function srcWithTime(url, t) {
+    if (!url) return url;
+    var sec = Math.floor(Number(t) || 0);
+    if (sec < 2) return url;
+    return url + (url.indexOf('#') >= 0 ? '' : '#t=' + sec);
+  }
+
   var elPanel = root.querySelector('.sd-panel');
   var elTitle = root.querySelector('.sd-title');
   var elSub = root.querySelector('.sd-sub');
@@ -232,8 +256,14 @@
   elHide.addEventListener('click', function () { setState('mini'); });
   elFab.addEventListener('click', function () { setState('open'); });
 
-  /* 贴着右下角按钮列的上方站稳：按钮列有多高就往上让多少，绝不压住它 */
+  /* 贴着右下角按钮列的上方站稳：按钮列有多高就往上让多少，绝不压住它。
+     带阅读器的页面（has-reader）右下角是固定 2×2 按钮矩阵，位置完全交给 CSS，
+     这里不再写行内 bottom，否则会跟矩阵打架 */
   function placeDock() {
+    if (document.body.classList.contains('has-reader')) {
+      root.style.bottom = '';
+      return;
+    }
     var fb = document.querySelector('.float-buttons');
     var bottom = 70;
     if (fb) {
@@ -281,40 +311,71 @@
   setState(st.open === true ? 'open' : 'mini');
   wantPlay = !!st.want;
 
+  /* 用一份曲单起播：缓存命中时同步执行，切页后立刻进入播放，不再等 fetch */
+  function bootWith(arr) {
+    list = arr;
+    if (!list.length) return false;
+    buildList();
+    idx = Math.min(Math.max(0, Number(st.idx) || 0), list.length - 1);
+    audio.src = srcWithTime(list[idx].url, st.time);
+    paintTrack();
+
+    /* 媒体片段不生效时兜底 seek；已经落在原进度上就别再跳一次 */
+    var t = Number(st.time) || 0;
+    var seek = function () {
+      if (t > 0.2 && isFinite(audio.duration) && audio.currentTime < t - 1.5) {
+        audio.currentTime = Math.min(t, Math.max(0, audio.duration - 2));
+      }
+      paintProgress();
+    };
+    if (audio.readyState >= 1) seek();
+    else audio.addEventListener('loadedmetadata', seek, { once: true });
+
+    paintProgress();
+    if (wantPlay) play();
+    return true;
+  }
+
+  /* 先吃缓存：上一页写下的曲单就在手里，起播不用等网络 */
+  if (!bootWith(readPlCache())) elSub.textContent = '加载歌单…';
+  booted = true;
+
+  /* 再后台刷新曲单：地址有变化才重建列表，正在播的这首不打断 */
   fetch(PLAYLIST_URL, { cache: 'no-cache' })
     .then(function (res) {
       if (!res.ok) throw new Error('HTTP ' + res.status);
       return res.json();
     })
     .then(function (data) {
-      list = Array.isArray(data) ? data : [];
-      if (!list.length) {
-        elSub.textContent = '歌单为空';
+      var fresh = Array.isArray(data) ? data : [];
+      if (!fresh.length) {
+        if (!list.length) elSub.textContent = '歌单为空';
         return;
       }
-      buildList();
-      idx = Math.min(Math.max(0, Number(st.idx) || 0), list.length - 1);
-      audio.src = list[idx].url;
-      paintTrack();
-
-      /* 还原上次的播放位置（留 2 秒余量，别刚好卡在结尾） */
-      var t = Number(st.time) || 0;
-      var seek = function () {
-        if (t > 0.2 && isFinite(audio.duration)) {
-          audio.currentTime = Math.min(t, Math.max(0, audio.duration - 2));
+      var changed = fresh.length !== list.length;
+      if (!changed) {
+        for (var i = 0; i < fresh.length; i++) {
+          if (fresh[i].url !== list[i].url) { changed = true; break; }
         }
-        paintProgress();
-      };
-      if (audio.readyState >= 1) seek();
-      else audio.addEventListener('loadedmetadata', seek, { once: true });
+      }
+      writePlCache(fresh);
+      if (!changed) return;
 
-      if (wantPlay) play();
-      booted = true;
+      var curUrl = list[idx] && list[idx].url;
+      list = fresh;
+      buildList();
+      /* 当前这首还在新曲单里就继续它，否则退回原来的序号位置 */
+      var ni = -1;
+      for (var j = 0; j < fresh.length; j++) {
+        if (fresh[j].url === curUrl) { ni = j; break; }
+      }
+      idx = ni >= 0 ? ni : Math.min(idx, fresh.length - 1);
+      paintTrack();
+      if (!curUrl) bootWith(fresh);
     })
     .catch(function (err) {
       console.warn('[star-dock] 歌单读取失败：', err);
-      elSub.textContent = '歌单读取失败';
-      booted = true;
+      if (!list.length) elSub.textContent = '歌单读取失败';
     });
 
   paintPlaying();
