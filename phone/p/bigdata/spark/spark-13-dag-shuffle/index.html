@@ -1,0 +1,321 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>spark-13-DAG 与 Shuffle - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2025-07-21</span>
+  </div>
+
+  <h1 class="mb-title">spark-13-DAG 与 Shuffle</h1>
+  <div class="mb-sub">
+    分类：bigdata · spark
+     ｜ 标签：系统课 · Spark · 大数据
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-spark"></div>
+
+<h1 id="13-DAG-与-Shuffle"><a href="#13-DAG-与-Shuffle" class="headerlink" title="13 DAG 与 Shuffle"></a>13 DAG 与 Shuffle</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/spark/spark-13-dag-shuffle.svg" alt="一次宽依赖就是一次写盘读盘，90% 的慢都在这里"></p>
+<p><em>窄依赖能流水线，宽依赖必须落盘；分区数不按核数走，按数据量走｜依据 Tuning Guide 自绘</em></p>
+
+<div class="ver-note"><p><strong>版本不一致提示</strong></p>
+<ul>
+<li>4.0 默认 <code>spark.shuffle.manager=sort</code>（sort-based shuffle），tungsten-sort 已并入实现，不再是独立可选值。</li>
+<li><code>spark.sql.shuffle.partitions</code> 默认 200，未随核数自动变化；AQE 会在运行时合并。</li>
+<li>AQE 的 <code>localShuffleReader</code> 允许跳过网络拉取，直接读本机 shuffle 文件（默认开启）。</li>
+</ul>
+</div>
+
+
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>说清窄依赖与宽依赖、Stage 边界怎么定；</li>
+<li>复述 sort-based shuffle 的四个步骤；</li>
+<li>会按数据量而不是核数决定 shuffle 分区数。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><ul>
+<li>读过 02 讲（Stage 与调度）；</li>
+<li>知道「分区」与「task」一一对应；</li>
+<li>会看 Spark UI 的 Stage 详情页。</li>
+</ul>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>官方 Tuning Guide 把 shuffle 描述为「Spark 中最昂贵的操作」：它要把每个 key 的数据重新分发到对应分区，过程中<strong>必然</strong>落盘（因为数据量通常超出内存）。</p>
+<p>DAGScheduler 的切分规则也很直接：遇到宽依赖（shuffle）就切一刀，形成一个 Stage；Stage 之间串行，Stage 内的 task 并行。</p>
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-shuffle-的四个步骤"><a href="#1-shuffle-的四个步骤" class="headerlink" title="1. shuffle 的四个步骤"></a>1. shuffle 的四个步骤</h3><div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">步骤</div><div class="grid-cell">做什么</div><div class="grid-cell">出问题时的表现</div></div><div class="grid-row"><div class="grid-cell">Map 端分区</div><div class="grid-cell">按 key 哈希映射到目标分区</div><div class="grid-cell">分区键倾斜 → 单分区写爆</div></div><div class="grid-row"><div class="grid-cell">写盘 + spill</div><div class="grid-cell">内存缓冲区满就溢写磁盘</div><div class="grid-cell">spill 大 → 磁盘 IO 打满</div></div><div class="grid-row"><div class="grid-cell">Fetch</div><div class="grid-cell">Reduce 端按分区拉取</div><div class="grid-cell">拉取失败重试、超时</div></div><div class="grid-row"><div class="grid-cell">Reduce 端聚合</div><div class="grid-cell">合并同 key 的记录</div><div class="grid-cell">同 key 过多 → 内存 OOM</div></div></div>
+
+<h3 id="2-分区数怎么定"><a href="#2-分区数怎么定" class="headerlink" title="2. 分区数怎么定"></a>2. 分区数怎么定</h3><ul>
+<li>官方建议：每个分区处理 100MB 左右的输入；</li>
+<li>总数据量 100GB → 约 1000 个分区，而不是 200；</li>
+<li>AQE 会以 <code>advisoryPartitionSizeInBytes</code>（默认 64MB）为目标合并，但如果初始分区太多、单个太大，AQE 只能拆不能凭空变小。</li>
+</ul>
+<p>一个反直觉点：分区数太少 → 单 task 数据大、GC 与 spill 严重；太多 → 调度与文件数爆炸。<strong>按数据量估，再看 skew</strong>。</p>
+<h3 id="3-三个值得动的参数"><a href="#3-三个值得动的参数" class="headerlink" title="3. 三个值得动的参数"></a>3. 三个值得动的参数</h3><ul>
+<li><code>spark.sql.shuffle.partitions</code>：SQL&#x2F;DataFrame 的 shuffle 分区数；</li>
+<li><code>spark.shuffle.file.buffer</code>：map 端写缓冲，默认 32KB，调大减少小 IO；</li>
+<li><code>spark.reducer.maxSizeInFlight</code>：reduce 端同时在途的拉取量，默认 48MB。</li>
+</ul>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ul>
+<li><strong>大表 join 大表</strong>：分区数按数据量设，再靠 AQE 合并；</li>
+<li><strong><code>orderBy</code> 全局排序</strong>：一定会 shuffle，除非只要分区内有序（<code>sortWithinPartitions</code>）；</li>
+<li><strong><code>repartition(1)</code> 写单文件</strong>：数据量一大就是单 task 灾难，宁可多文件；</li>
+<li><strong>频繁 shuffle 的迭代算法</strong>：中间结果 cache，避免每轮重算。</li>
+</ul>
+<h2 id="六、示例代码"><a href="#六、示例代码" class="headerlink" title="六、示例代码"></a>六、示例代码</h2><pre class="line-numbers language-python" data-language="python"><code class="language-python"><span class="token comment"># 13 DAG 与 Shuffle —— 分区数与实际分布</span>
+df <span class="token operator">=</span> spark<span class="token punctuation">.</span>read<span class="token punctuation">.</span>parquet<span class="token punctuation">(</span><span class="token string">"s3://bucket/orders/"</span><span class="token punctuation">)</span>
+<span class="token keyword">print</span><span class="token punctuation">(</span><span class="token string">"read partitions:"</span><span class="token punctuation">,</span> df<span class="token punctuation">.</span>rdd<span class="token punctuation">.</span>getNumPartitions<span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">)</span>
+
+agg <span class="token operator">=</span> df<span class="token punctuation">.</span>groupBy<span class="token punctuation">(</span><span class="token string">"user_id"</span><span class="token punctuation">)</span><span class="token punctuation">.</span>agg<span class="token punctuation">(</span><span class="token punctuation">&#123;</span><span class="token string">"amount"</span><span class="token punctuation">:</span> <span class="token string">"sum"</span><span class="token punctuation">&#125;</span><span class="token punctuation">)</span>
+<span class="token keyword">print</span><span class="token punctuation">(</span><span class="token string">"shuffle partitions:"</span><span class="token punctuation">,</span> spark<span class="token punctuation">.</span>conf<span class="token punctuation">.</span>get<span class="token punctuation">(</span><span class="token string">"spark.sql.shuffle.partitions"</span><span class="token punctuation">)</span><span class="token punctuation">)</span>  <span class="token comment"># 默认 200</span>
+agg<span class="token punctuation">.</span>explain<span class="token punctuation">(</span><span class="token string">"formatted"</span><span class="token punctuation">)</span>   <span class="token comment"># 找 Exchange</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 13 DAG 与 Shuffle —— 手工定分区数（按数据量，不按核数）</span>
+<span class="token keyword">SET</span> spark<span class="token punctuation">.</span><span class="token keyword">sql</span><span class="token punctuation">.</span>shuffle<span class="token punctuation">.</span>partitions<span class="token operator">=</span><span class="token number">1000</span><span class="token punctuation">;</span>
+<span class="token keyword">SELECT</span> user_id<span class="token punctuation">,</span> <span class="token function">sum</span><span class="token punctuation">(</span>amount<span class="token punctuation">)</span> <span class="token keyword">FROM</span> orders <span class="token keyword">GROUP</span> <span class="token keyword">BY</span> user_id<span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<h2 id="七、常见坑（官方明确限制-版本差异）"><a href="#七、常见坑（官方明确限制-版本差异）" class="headerlink" title="七、常见坑（官方明确限制&#x2F;版本差异）"></a>七、常见坑（官方明确限制&#x2F;版本差异）</h2><ol>
+<li><strong><code>repartition(1)</code> 收尾</strong>：所有数据进一个 task，大表直接超时或 OOM。</li>
+<li><strong><code>groupByKey</code> 之后再聚合</strong>：多一次全量 shuffle，改 <code>reduceByKey</code> 或 SQL 聚合。</li>
+<li><strong>分区数照抄核数</strong>：核数决定并行上限，数据量决定分区下界，两者不是一回事。</li>
+<li><strong>忽略 spill 指标</strong>：Spark UI 的 Shuffle Spill (Memory&#x2F;Disk) 一旦上千 MB，先加分区或预聚合。</li>
+</ol>
+<h2 id="八、课后小结"><a href="#八、课后小结" class="headerlink" title="八、课后小结"></a>八、课后小结</h2><ul>
+<li>Stage 边界 &#x3D; shuffle 边界，Stage 内并行、Stage 间串行。</li>
+<li>shuffle 必然落盘：分区 → 溢写 → 拉取 → 聚合。</li>
+<li>分区按 100MB 量级估，AQE 只能帮你合并。</li>
+<li>spill 与 skew 是首要观测指标。</li>
+</ul>
+<h2 id="九、思考题"><a href="#九、思考题" class="headerlink" title="九、思考题"></a>九、思考题</h2><p><strong>1、为什么 shuffle 一定要写磁盘？</strong></p>
+<p>参考回答：reduce 端要按 key 聚合，而单个分区的数据量通常超过可用内存；先落盘再按需拉取是唯一稳妥做法。</p>
+<p><strong>2、<code>orderBy</code> 之后为什么分区数变了？</strong></p>
+<p>参考回答：全局排序需要一次范围分区（range partition）shuffle，分区数由 <code>spark.sql.shuffle.partitions</code> 决定。</p>
+<p><strong>3、AQE 能把 200 个分区变成 10 个吗？</strong></p>
+<p>参考回答：可以，合并小分区是 AQE 的默认能力；但反过来「把 10 个巨大分区拆小」只有倾斜 join 场景才会拆。</p>
+<h2 id="十、下一篇预告"><a href="#十、下一篇预告" class="headerlink" title="十、下一篇预告"></a>十、下一篇预告</h2><p><strong>下一篇标题</strong>：14 内存管理与 Tungsten。</p>
+<p><strong>一句话内容</strong>：执行与存储共用一个内存池，抢不过就溢写或 OOM。</p>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>调优指南（shuffle）：<a target="_blank" rel="noopener" href="https://spark.apache.org/docs/4.0.4/tuning.html">https://spark.apache.org/docs/4.0.4/tuning.html</a></li>
+<li>作业调度：<a target="_blank" rel="noopener" href="https://spark.apache.org/docs/4.0.4/job-scheduling.html">https://spark.apache.org/docs/4.0.4/job-scheduling.html</a></li>
+<li>配置项：<a target="_blank" rel="noopener" href="https://spark.apache.org/docs/4.0.4/configuration.html#shuffle-behavior">https://spark.apache.org/docs/4.0.4/configuration.html#shuffle-behavior</a></li>
+</ul>
+<p>上一篇：<a href="/2025/07/17/bigdata/spark/spark-12-rdd-programming/">SPK12 RDD 编程与算子</a> ｜ 下一篇：<a href="/2025/07/25/bigdata/spark/spark-14-memory-tungsten/">SPK14 内存管理与 Tungsten</a> ｜ <a href="/2025/05/30/bigdata/spark/spark-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>
