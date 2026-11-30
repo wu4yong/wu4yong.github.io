@@ -1,0 +1,314 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>flink-07-窗口类型与分配器 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2025-09-01</span>
+  </div>
+
+  <h1 class="mb-title">flink-07-窗口类型与分配器</h1>
+  <div class="mb-sub">
+    分类：bigdata · flink
+     ｜ 标签：系统课 · Flink · 流计算
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-flink"></div>
+
+<h1 id="07-窗口类型与分配器"><a href="#07-窗口类型与分配器" class="headerlink" title="07 窗口类型与分配器"></a>07 窗口类型与分配器</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/flink/flink-07-window-types.svg" alt="滚动、滑动、会话、全局：先分配窗口，再由触发器关闭"></p>
+<p><em>窗口是「每个 key 一份」的容器，窗口数直接决定状态规模｜依据 1.20 Windows 文档自绘</em></p>
+
+<div class="ver-note"><p><strong>版本不一致提示</strong></p>
+<ul>
+<li>1.20 的窗口仍在 DataStream API 里以 <code>WindowAssigner</code> + <code>Trigger</code> + <code>Evictor</code> 三件套组织，Table&#x2F;SQL 侧改用窗口 TVF（第 18 讲）。</li>
+<li>会话窗口的间隔由 <code>EventTimeSessionWindows.withGap()</code> 指定；1.20 也支持动态间隔 <code>withDynamicGap()</code>。</li>
+<li><code>windowAll()</code> 的并行度恒为 1，1.20 未提供并行化的 windowAll。</li>
+</ul>
+</div>
+
+
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>说清四种窗口分配器的切分规则与状态成本；</li>
+<li>知道窗口为什么必须跟在 keyBy 之后；</li>
+<li>会按业务形态选窗口，而不是一律用滚动窗口。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><ul>
+<li>第 06 讲的事件时间与水位线；</li>
+<li>第 05 讲的 keyBy 与 hash 分区。</li>
+</ul>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>Flink 的窗口不是「定时器」，而是<strong>分配器</strong>：每条记录被分配到一个或多个窗口，窗口自带状态；水位线越过窗口结束时间 + 允许延迟后，触发器触发计算。</p>
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-四种分配器"><a href="#1-四种分配器" class="headerlink" title="1. 四种分配器"></a>1. 四种分配器</h3><div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">类型</div><div class="grid-cell">切分规则</div><div class="grid-cell">窗口数&#x2F;记录</div><div class="grid-cell">状态成本</div></div><div class="grid-row"><div class="grid-cell">Tumbling</div><div class="grid-cell">等长不重叠</div><div class="grid-cell">1</div><div class="grid-cell">最低</div></div><div class="grid-row"><div class="grid-cell">Sliding</div><div class="grid-cell">等长，按 slide 重叠</div><div class="grid-cell">长度&#x2F;步长</div><div class="grid-cell">按倍数放大</div></div><div class="grid-row"><div class="grid-cell">Session</div><div class="grid-cell">按活动间隔切</div><div class="grid-cell">1（可合并）</div><div class="grid-cell">随会话数增长</div></div><div class="grid-row"><div class="grid-cell">Global</div><div class="grid-cell">不分窗</div><div class="grid-cell">1</div><div class="grid-cell">全靠自定义触发</div></div></div>
+
+<h3 id="2-为什么必须在-keyBy-之后"><a href="#2-为什么必须在-keyBy-之后" class="headerlink" title="2. 为什么必须在 keyBy 之后"></a>2. 为什么必须在 keyBy 之后</h3><p>窗口状态是 keyed state，只有 keyed 上下文才能按 key 分片、并行处理。<code>windowAll</code> 因为没有 key，只能单并行度跑，线上吞吐上限很低。</p>
+<h3 id="3-窗口数-状态"><a href="#3-窗口数-状态" class="headerlink" title="3. 窗口数 &#x3D; 状态"></a>3. 窗口数 &#x3D; 状态</h3><p>滑动窗口 <code>size=10min, slide=1min</code> 意味着每条记录进 10 个窗口，状态是滚动的 10 倍。这不是「配置项」，是内存与 checkpoint 体积的直接乘数。</p>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ul>
+<li><strong>每分钟订单量</strong>：滚动 1 分钟，最省；</li>
+<li><strong>5 分钟滑动均值</strong>：滑动 5min&#x2F;1min，注意状态放大 5 倍；</li>
+<li><strong>用户会话时长</strong>：会话窗口 gap&#x3D;30 分钟，配 TTL 清理；</li>
+<li><strong>自定义批次</strong>：Global + 自定义触发器（如按条数切）。</li>
+</ul>
+<h2 id="六、示例代码"><a href="#六、示例代码" class="headerlink" title="六、示例代码"></a>六、示例代码</h2><pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token comment">// 07 窗口类型 —— 滚动与滑动的区别只在分配器</span>
+stream<span class="token punctuation">.</span><span class="token function">keyBy</span><span class="token punctuation">(</span><span class="token class-name">Event</span><span class="token operator">::</span><span class="token function">getUserId</span><span class="token punctuation">)</span>
+      <span class="token punctuation">.</span><span class="token function">window</span><span class="token punctuation">(</span><span class="token class-name">TumblingEventTimeWindows</span><span class="token punctuation">.</span><span class="token function">of</span><span class="token punctuation">(</span><span class="token class-name">Duration</span><span class="token punctuation">.</span><span class="token function">ofMinutes</span><span class="token punctuation">(</span><span class="token number">1</span><span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">)</span>
+      <span class="token punctuation">.</span><span class="token function">aggregate</span><span class="token punctuation">(</span><span class="token keyword">new</span> <span class="token class-name">CountAgg</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+
+stream<span class="token punctuation">.</span><span class="token function">keyBy</span><span class="token punctuation">(</span><span class="token class-name">Event</span><span class="token operator">::</span><span class="token function">getUserId</span><span class="token punctuation">)</span>
+      <span class="token punctuation">.</span><span class="token function">window</span><span class="token punctuation">(</span><span class="token class-name">SlidingEventTimeWindows</span><span class="token punctuation">.</span><span class="token function">of</span><span class="token punctuation">(</span><span class="token class-name">Duration</span><span class="token punctuation">.</span><span class="token function">ofMinutes</span><span class="token punctuation">(</span><span class="token number">5</span><span class="token punctuation">)</span><span class="token punctuation">,</span> <span class="token class-name">Duration</span><span class="token punctuation">.</span><span class="token function">ofMinutes</span><span class="token punctuation">(</span><span class="token number">1</span><span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">)</span>
+      <span class="token punctuation">.</span><span class="token function">aggregate</span><span class="token punctuation">(</span><span class="token keyword">new</span> <span class="token class-name">SumAgg</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token comment">// 07 窗口类型 —— 会话窗口 + 迟到数据容忍（08 讲展开）</span>
+stream<span class="token punctuation">.</span><span class="token function">keyBy</span><span class="token punctuation">(</span><span class="token class-name">Event</span><span class="token operator">::</span><span class="token function">getUserId</span><span class="token punctuation">)</span>
+      <span class="token punctuation">.</span><span class="token function">window</span><span class="token punctuation">(</span><span class="token class-name">EventTimeSessionWindows</span><span class="token punctuation">.</span><span class="token function">withGap</span><span class="token punctuation">(</span><span class="token class-name">Duration</span><span class="token punctuation">.</span><span class="token function">ofMinutes</span><span class="token punctuation">(</span><span class="token number">30</span><span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">)</span>
+      <span class="token punctuation">.</span><span class="token function">allowedLateness</span><span class="token punctuation">(</span><span class="token class-name">Duration</span><span class="token punctuation">.</span><span class="token function">ofMinutes</span><span class="token punctuation">(</span><span class="token number">2</span><span class="token punctuation">)</span><span class="token punctuation">)</span>
+      <span class="token punctuation">.</span><span class="token function">aggregate</span><span class="token punctuation">(</span><span class="token keyword">new</span> <span class="token class-name">SessionAgg</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h2 id="七、常见坑（官方明确限制-版本差异）"><a href="#七、常见坑（官方明确限制-版本差异）" class="headerlink" title="七、常见坑（官方明确限制&#x2F;版本差异）"></a>七、常见坑（官方明确限制&#x2F;版本差异）</h2><ol>
+<li><strong>滑动窗口 slide 设成秒级</strong>：窗口数暴增，状态直接打爆内存。</li>
+<li><strong>windowAll 上生产</strong>：并行度 1，所有数据走单线程。</li>
+<li><strong>会话窗口不配 TTL</strong>：长时间活跃用户的状态永不释放。</li>
+<li><strong>窗口长度小于乱序容忍时间</strong>：窗口刚关就被迟到数据补，结果反复变更。</li>
+<li><strong>以为窗口会自动合并</strong>：只有会话窗口支持合并（merge），其他类型不会。</li>
+</ol>
+<h2 id="八、课后小结"><a href="#八、课后小结" class="headerlink" title="八、课后小结"></a>八、课后小结</h2><ul>
+<li>窗口 &#x3D; 分配器 + 触发器 +（可选）驱逐器。</li>
+<li>四种类型里只有会话支持合并；滑动窗口状态按倍数放大。</li>
+<li>窗口必须在 keyBy 之后，<code>windowAll</code> 并行度为 1。</li>
+<li>选型先看「窗口数 × key 基数」能不能装下。</li>
+</ul>
+<h2 id="九、思考题"><a href="#九、思考题" class="headerlink" title="九、思考题"></a>九、思考题</h2><p><strong>1、size&#x3D;1h、slide&#x3D;10min 的滑动窗口，状态是滚动窗口的几倍？</strong></p>
+<p>参考回答：每条记录落在 6 个窗口里，约为 6 倍（取决于边界对齐）。</p>
+<p><strong>2、会话窗口为什么能合并？</strong></p>
+<p>参考回答：会话窗口由「记录间隔」定义，两条记录的会话若间隔小于 gap 就属于同一会话，需要合并状态。</p>
+<p><strong>3、<code>windowAll</code> 在什么场景还能用？</strong></p>
+<p>参考回答：数据量很小、需要全局视图的场合，比如全局计数、演示与单机测试。</p>
+<h2 id="十、下一篇预告"><a href="#十、下一篇预告" class="headerlink" title="十、下一篇预告"></a>十、下一篇预告</h2><p><strong>下一篇标题</strong>：08 触发器与迟到数据。</p>
+<p><strong>一句话内容</strong>：<code>TriggerResult</code> 四态、<code>allowedLateness</code> 与侧输出怎么配合，才能既不丢数据也不重复太多。</p>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>窗口：<a target="_blank" rel="noopener" href="https://nightlies.apache.org/flink/flink-docs-release-1.20/docs/dev/datastream/operators/windows/">https://nightlies.apache.org/flink/flink-docs-release-1.20/docs/dev/datastream/operators/windows/</a></li>
+<li>窗口分配器：<a target="_blank" rel="noopener" href="https://nightlies.apache.org/flink/flink-docs-release-1.20/docs/dev/datastream/operators/windows/#window-assigners">https://nightlies.apache.org/flink/flink-docs-release-1.20/docs/dev/datastream/operators/windows/#window-assigners</a></li>
+<li>会话窗口：<a target="_blank" rel="noopener" href="https://nightlies.apache.org/flink/flink-docs-release-1.20/docs/dev/datastream/operators/windows/#session-windows">https://nightlies.apache.org/flink/flink-docs-release-1.20/docs/dev/datastream/operators/windows/#session-windows</a></li>
+</ul>
+<p>上一篇：<a href="/2025/08/28/bigdata/flink/flink-06-time-and-watermark/">FLK06 时间语义与水位线</a> ｜ 下一篇：<a href="/2025/09/05/bigdata/flink/flink-08-trigger-late-data/">FLK08 触发器与迟到数据</a> ｜ <a href="/2025/08/04/bigdata/flink/flink-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>
