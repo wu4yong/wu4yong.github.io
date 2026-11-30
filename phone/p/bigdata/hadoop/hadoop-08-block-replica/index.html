@@ -1,0 +1,339 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>hadoop-08-Block 与副本放置 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-05-11</span>
+  </div>
+
+  <h1 class="mb-title">hadoop-08-Block 与副本放置</h1>
+  <div class="mb-sub">
+    分类：bigdata · hadoop
+     ｜ 标签：系统课 · Hadoop · 大数据
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-hadoop"></div>
+
+<h1 id="08-Block-与副本放置"><a href="#08-Block-与副本放置" class="headerlink" title="08 Block 与副本放置"></a>08 Block 与副本放置</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/hadoop/hadoop-08-block-replica.svg" alt="默认 128M 一块，三副本跨机架"></p>
+<p><em>块大小决定并行度，副本策略决定故障域｜依据 HdfsDesign 与 HdfsUserGuide 自绘</em></p>
+
+<div class="ver-note"><p><strong>版本不一致提示</strong></p>
+<ul>
+<li><code>dfs.blocksize</code> 默认 134217728（128MB），<code>dfs.replication</code> 默认 3，3.5.x 与 3.3.x 一致。</li>
+<li>机架感知依赖 <code>net.topology.script.file.name</code>，未配置时所有节点归 <code>/default-rack</code>。</li>
+<li><code>dfs.replication.min</code> 默认 1，<code>dfs.namenode.replication.min</code> 参与安全模式判定。</li>
+<li>EC 场景下副本概念被「数据块 + 校验块」取代，16 讲展开。</li>
+</ul>
+</div>
+
+
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>说清块、副本、校验和三者各解决什么；</li>
+<li>记住三副本的放置规则与读时的就近策略；</li>
+<li>能判断块大小该不该调。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><ul>
+<li>07 讲的架构；</li>
+<li>机架与交换机的基本拓扑概念。</li>
+</ul>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>官方把文件切成长度固定的块（默认 128MB），每个块独立存储、独立校验、独立复制。放置策略的默认规则（3 副本）：</p>
+<ol>
+<li>第一副本：写端所在节点（集群内上传）；外部提交时随机选低负载节点；</li>
+<li>第二副本：与第一副本不同机架的节点；</li>
+<li>第三副本：与第二副本同机架的另一节点；</li>
+<li>超过 3 个副本：集群内随机分布。</li>
+</ol>
+<p>这样做的目的是：<strong>单节点故障有副本、单机架故障也有副本，且跨机架流量可控</strong>。</p>
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-三者各管什么"><a href="#1-三者各管什么" class="headerlink" title="1. 三者各管什么"></a>1. 三者各管什么</h3><div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">机制</div><div class="grid-cell">解决</div><div class="grid-cell">代价</div></div><div class="grid-row"><div class="grid-cell">块</div><div class="grid-cell">大文件可分片并行、单块可独立恢复</div><div class="grid-cell">块越多，NN 内存与任务数越大</div></div><div class="grid-row"><div class="grid-cell">副本</div><div class="grid-cell">节点&#x2F;机架故障时数据不丢</div><div class="grid-cell">存储 ×3，写入放大</div></div><div class="grid-row"><div class="grid-cell">校验和</div><div class="grid-cell">静默损坏可被发现并可改读其他副本</div><div class="grid-cell">每次读都算，CPU 略增</div></div></div>
+
+<h3 id="2-读时的就近策略"><a href="#2-读时的就近策略" class="headerlink" title="2. 读时的就近策略"></a>2. 读时的就近策略</h3><p>读请求会拿到一组副本位置，客户端按「同节点 → 同机架 → 跨机架」的顺序尝试。跨机架读并不禁止，只是成本更高；HDFS 允许在一定网络距离内均衡，避免全部挤在一台。</p>
+<h3 id="3-块大小怎么定"><a href="#3-块大小怎么定" class="headerlink" title="3. 块大小怎么定"></a>3. 块大小怎么定</h3><ul>
+<li>块大（如 256MB）：元数据少、顺序读摊薄寻道，但单块恢复时间长、Map 并行度低；</li>
+<li>块小（如 64MB）：并行度高、恢复快，但 NN 对象数翻倍、任务启动开销上升；</li>
+<li>官方默认 128MB 是折中值，批处理大文件可以上调，小文件多则先治理小文件而不是调块。</li>
+</ul>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ul>
+<li><strong>日志&#x2F;事件大文件</strong>：块可上调到 256MB，减少 NN 压力；</li>
+<li><strong>大量小文件</strong>：先合并（HAR、SequenceFile 或上游合并），调块无效；</li>
+<li><strong>跨机房集群</strong>：机架拓扑要真实配置，否则副本落点集中在同一交换机；</li>
+<li><strong>冷数据</strong>：结合 17 讲的存储策略下沉，副本仍按策略走。</li>
+</ul>
+<h2 id="六、示例代码"><a href="#六、示例代码" class="headerlink" title="六、示例代码"></a>六、示例代码</h2><pre class="line-numbers language-bash" data-language="bash"><code class="language-bash"><span class="token comment"># 08 —— 看块分布与副本位置</span>
+hdfs <span class="token function">fsck</span> /data/orders <span class="token parameter variable">-files</span> <span class="token parameter variable">-blocks</span> <span class="token parameter variable">-locations</span> <span class="token operator">|</span> <span class="token function">head</span> <span class="token parameter variable">-30</span>
+hdfs dfs <span class="token parameter variable">-stat</span> <span class="token string">"%b %o %r"</span> /data/orders/part-00000
+<span class="token comment"># %b 块大小 %o 块数 %r 副本数</span>
+
+<span class="token comment"># 08 —— 改副本数（异步复制，-w 表示等待）</span>
+hdfs dfs <span class="token parameter variable">-setrep</span> <span class="token parameter variable">-w</span> <span class="token number">2</span> /data/archive/2025
+
+<span class="token comment"># 08 —— 查看机架拓扑</span>
+hdfs dfsadmin <span class="token parameter variable">-printTopology</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-markup" data-language="markup"><code class="language-markup"><span class="token comment">&lt;!-- 08 —— 机架感知脚本（core-site.xml） --></span>
+<span class="token tag"><span class="token tag"><span class="token punctuation">&lt;</span>property</span><span class="token punctuation">></span></span>
+  <span class="token tag"><span class="token tag"><span class="token punctuation">&lt;</span>name</span><span class="token punctuation">></span></span>net.topology.script.file.name<span class="token tag"><span class="token tag"><span class="token punctuation">&lt;/</span>name</span><span class="token punctuation">></span></span>
+  <span class="token tag"><span class="token tag"><span class="token punctuation">&lt;</span>value</span><span class="token punctuation">></span></span>/etc/hadoop/conf/topology.sh<span class="token tag"><span class="token tag"><span class="token punctuation">&lt;/</span>value</span><span class="token punctuation">></span></span>
+<span class="token tag"><span class="token tag"><span class="token punctuation">&lt;/</span>property</span><span class="token punctuation">></span></span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-bash" data-language="bash"><code class="language-bash"><span class="token comment"># 08 —— 拓扑脚本示例：按主机名映射机架</span>
+<span class="token comment">#!/bin/bash</span>
+<span class="token keyword">while</span> <span class="token punctuation">[</span> <span class="token variable">$#</span> <span class="token parameter variable">-gt</span> <span class="token number">0</span> <span class="token punctuation">]</span><span class="token punctuation">;</span> <span class="token keyword">do</span>
+  <span class="token keyword">case</span> <span class="token variable">$1</span> <span class="token keyword">in</span>
+    node1*<span class="token punctuation">)</span> <span class="token builtin class-name">echo</span> <span class="token string">"/rack1"</span><span class="token punctuation">;</span><span class="token punctuation">;</span>
+    node2*<span class="token punctuation">)</span> <span class="token builtin class-name">echo</span> <span class="token string">"/rack2"</span><span class="token punctuation">;</span><span class="token punctuation">;</span>
+    *<span class="token punctuation">)</span>      <span class="token builtin class-name">echo</span> <span class="token string">"/default-rack"</span><span class="token punctuation">;</span><span class="token punctuation">;</span>
+  <span class="token keyword">esac</span>
+  <span class="token builtin class-name">shift</span>
+<span class="token keyword">done</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h2 id="七、常见坑（官方明确限制）"><a href="#七、常见坑（官方明确限制）" class="headerlink" title="七、常见坑（官方明确限制）"></a>七、常见坑（官方明确限制）</h2><ol>
+<li><strong>没配拓扑脚本</strong>：所有节点都在 <code>/default-rack</code>，三副本全落同一机架。</li>
+<li><strong>副本数设成 1 求性能</strong>：失去容错，单盘坏即丢数据。</li>
+<li><strong>小文件多还调大块</strong>：块大小对小文件没有意义，问题在文件数。</li>
+<li><strong><code>setrep</code> 后不等复制完成</strong>：元数据已改，实际副本还没补齐。</li>
+<li><strong>EC 与副本混用同一目录策略</strong>：策略冲突，读取行为与预期不一致。</li>
+<li><strong>跨机架流量暴涨</strong>：副本放置或读策略配错，全部跨交换机读。</li>
+</ol>
+<h2 id="八、课后小结"><a href="#八、课后小结" class="headerlink" title="八、课后小结"></a>八、课后小结</h2><ul>
+<li>块解决并行与恢复，副本解决故障域，校验和解决静默损坏。</li>
+<li>三副本规则是「本节点 + 异机架 + 同机架另一节点」。</li>
+<li>块大小是折中值，小文件问题要治理文件数而不是改块。</li>
+</ul>
+<h2 id="九、思考题"><a href="#九、思考题" class="headerlink" title="九、思考题"></a>九、思考题</h2><p><strong>1、为什么第二副本要放到不同机架？</strong></p>
+<p>参考回答：机架级故障（交换机、供电）会同时带走同机架所有节点，跨机架副本才能覆盖这类故障域。</p>
+<p><strong>2、第三副本为什么又回到第二副本的机架？</strong></p>
+<p>参考回答：跨机架写会占两倍网络带宽，把第三份放在同机架可在保证容错的前提下减少跨机架流量，这是官方的折中设计。</p>
+<p><strong>3、<code>fsck</code> 显示 <code>repl=2</code> 但目标为 3，说明什么？</strong></p>
+<p>参考回答：说明还有一份副本缺失或正在复制中；若长期不变，需检查是否有 DN 不可用或复制被限速。</p>
+<h2 id="十、下一篇预告"><a href="#十、下一篇预告" class="headerlink" title="十、下一篇预告"></a>十、下一篇预告</h2><p><strong>下一篇标题</strong>：09 写路径与 Pipeline。</p>
+<p><strong>一句话内容</strong>：从 create 到 close，管道怎么建、失败怎么恢复。</p>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>HDFS 架构（副本放置）：<a target="_blank" rel="noopener" href="https://hadoop.apache.org/docs/stable/hadoop-project-dist/hadoop-hdfs/HdfsDesign.html">https://hadoop.apache.org/docs/stable/hadoop-project-dist/hadoop-hdfs/HdfsDesign.html</a></li>
+<li>用户指南：<a target="_blank" rel="noopener" href="https://hadoop.apache.org/docs/stable/hadoop-project-dist/hadoop-hdfs/HdfsUserGuide.html">https://hadoop.apache.org/docs/stable/hadoop-project-dist/hadoop-hdfs/HdfsUserGuide.html</a></li>
+<li>机架感知：<a target="_blank" rel="noopener" href="https://hadoop.apache.org/docs/stable/hadoop-project-dist/hadoop-common/RackAwareness.html">https://hadoop.apache.org/docs/stable/hadoop-project-dist/hadoop-common/RackAwareness.html</a></li>
+</ul>
+<p>上一篇：<a href="/2026/05/07/bigdata/hadoop/hadoop-07-hdfs-architecture/">HADOOP07 HDFS 架构与角色</a> ｜ 下一篇：<a href="/2026/05/15/bigdata/hadoop/hadoop-09-write-pipeline/">HADOOP09 写路径与 Pipeline</a> ｜ <a href="/2026/04/09/bigdata/hadoop/hadoop-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

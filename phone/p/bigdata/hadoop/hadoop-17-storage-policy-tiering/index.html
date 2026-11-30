@@ -1,0 +1,332 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>hadoop-17-存储策略与冷热分层 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-06-16</span>
+  </div>
+
+  <h1 class="mb-title">hadoop-17-存储策略与冷热分层</h1>
+  <div class="mb-sub">
+    分类：bigdata · hadoop
+     ｜ 标签：系统课 · Hadoop · 大数据
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-hadoop"></div>
+
+<h1 id="17-存储策略与冷热分层"><a href="#17-存储策略与冷热分层" class="headerlink" title="17 存储策略与冷热分层"></a>17 存储策略与冷热分层</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/hadoop/hadoop-17-storage-policy-tiering.svg" alt="先标介质，再设策略，最后靠三个工具搬数据"></p>
+<p><em>分层是运维动作，不是一次配置｜依据 ArchivalStorage 与 Balancer 文档自绘</em></p>
+
+<div class="ver-note"><p><strong>版本不一致提示</strong></p>
+<ul>
+<li>介质标注写在 <code>dfs.datanode.data.dir</code> 里，形如 <code>[DISK]/data1,[ARCHIVE]/data2</code>，3.5.x 与 3.3.x 一致。</li>
+<li>策略名：HOT &#x2F; WARM &#x2F; COLD &#x2F; ALL_SSD &#x2F; ONE_SSD &#x2F; LAZY_PERSIST，可用 <code>hdfs storagepolicies -listPolicies</code> 查看。</li>
+<li><code>hdfs mover</code> 的限速参数为 <code>-bandwidthPerSecond</code>，可按路径执行。</li>
+<li>Balancer 的阈值参数 <code>-threshold</code>（百分比）与 DiskBalancer 的 <code>-plan</code> &#x2F; <code>-execute</code> 是两套工具，别混用。</li>
+</ul>
+</div>
+
+
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>记住介质标注与策略设置的两步；</li>
+<li>分清 Mover &#x2F; Balancer &#x2F; DiskBalancer 的职责；</li>
+<li>能设计一套可执行的冷热分层流程。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><ul>
+<li>13 讲的存储策略概念；</li>
+<li>08 讲的副本放置。</li>
+</ul>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>官方 <em>ArchivalStorage</em> 的思路是三步：</p>
+<ol>
+<li><strong>标注介质</strong>：DN 启动时通过 <code>data.dir</code> 里的标签告诉 NN「这块盘属于哪种存储类型」；</li>
+<li><strong>设策略</strong>：对路径设置 HOT&#x2F;WARM&#x2F;COLD 等策略，NN 记录期望的存储类型；</li>
+<li><strong>执行迁移</strong>：由 Mover 把不符合策略的文件搬到匹配介质。</li>
+</ol>
+<p>同时，<code>Balancer</code> 负责节点间均衡，<code>DiskBalancer</code> 负责单机盘间均衡。三个工具的输入都是「当前分布」与「期望分布」。</p>
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-三个工具的分工"><a href="#1-三个工具的分工" class="headerlink" title="1. 三个工具的分工"></a>1. 三个工具的分工</h3><div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">工具</div><div class="grid-cell">解决什么</div><div class="grid-cell">触发方式</div></div><div class="grid-row"><div class="grid-cell">Mover</div><div class="grid-cell">文件落在错误的存储类型</div><div class="grid-cell">手动或定时</div></div><div class="grid-row"><div class="grid-cell">Balancer</div><div class="grid-cell">节点之间容量不均</div><div class="grid-cell">手动或定时</div></div><div class="grid-row"><div class="grid-cell">DiskBalancer</div><div class="grid-cell">同机多盘之间不均</div><div class="grid-cell">手动生成计划再执行</div></div></div>
+
+<h3 id="2-策略的实际含义"><a href="#2-策略的实际含义" class="headerlink" title="2. 策略的实际含义"></a>2. 策略的实际含义</h3><ul>
+<li>HOT：副本全在磁盘（或全 SSD），用于频繁读写；</li>
+<li>WARM：一份在 SSD、其余在磁盘，兼顾响应与成本；</li>
+<li>COLD：落在归档介质，长期保存；</li>
+<li>策略只改元数据里的期望，数据迁移是异步的。</li>
+</ul>
+<h3 id="3-实施顺序"><a href="#3-实施顺序" class="headerlink" title="3. 实施顺序"></a>3. 实施顺序</h3><p>先确认介质标注正确（<code>hdfs dfsadmin -report</code> 能看到 Storage Types），再设策略，再跑 Mover；否则 Mover 会「搬家搬到同一个类型」，看起来没效果。</p>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ul>
+<li><strong>历史数据下沉</strong>：<code>/archive</code> 设 COLD，Mover 夜间限速迁移；</li>
+<li><strong>热表上 SSD</strong>：小表设 ALL_SSD，配合集中缓存；</li>
+<li><strong>节点不均</strong>：新加机器后跑 Balancer，阈值可设 5%–10%；</li>
+<li><strong>单机盘不均</strong>：某块盘写满而其他盘空，用 DiskBalancer。</li>
+</ul>
+<h2 id="六、示例代码"><a href="#六、示例代码" class="headerlink" title="六、示例代码"></a>六、示例代码</h2><pre class="line-numbers language-bash" data-language="bash"><code class="language-bash"><span class="token comment"># 17 —— 看介质标注与策略</span>
+hdfs dfsadmin <span class="token parameter variable">-report</span> <span class="token operator">|</span> <span class="token function">grep</span> <span class="token parameter variable">-A2</span> <span class="token string">"Storage Types"</span>
+hdfs storagepolicies <span class="token parameter variable">-listPolicies</span>
+hdfs storagepolicies <span class="token parameter variable">-getStoragePolicy</span> <span class="token parameter variable">-path</span> /archive/2024
+
+<span class="token comment"># 17 —— 设策略并迁移</span>
+hdfs storagepolicies <span class="token parameter variable">-setPolicy</span> COLD /archive/2024
+hdfs mover <span class="token parameter variable">-p</span> /archive/2024 <span class="token parameter variable">-bandwidthPerSecond</span> 50M
+
+<span class="token comment"># 17 —— 节点间均衡</span>
+start-balancer.sh <span class="token parameter variable">-threshold</span> <span class="token number">8</span>
+
+<span class="token comment"># 17 —— 单机盘间均衡</span>
+hdfs diskbalancer <span class="token parameter variable">-plan</span> node3 <span class="token parameter variable">-out</span> /tmp/plan.json
+hdfs diskbalancer <span class="token parameter variable">-execute</span> /tmp/plan.json
+hdfs diskbalancer <span class="token parameter variable">-query</span> node3<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-markup" data-language="markup"><code class="language-markup"><span class="token comment">&lt;!-- 17 —— 介质标注（hdfs-site.xml） --></span>
+<span class="token tag"><span class="token tag"><span class="token punctuation">&lt;</span>property</span><span class="token punctuation">></span></span><span class="token tag"><span class="token tag"><span class="token punctuation">&lt;</span>name</span><span class="token punctuation">></span></span>dfs.datanode.data.dir<span class="token tag"><span class="token tag"><span class="token punctuation">&lt;/</span>name</span><span class="token punctuation">></span></span>
+  <span class="token tag"><span class="token tag"><span class="token punctuation">&lt;</span>value</span><span class="token punctuation">></span></span>[DISK]/data1/dfs/dn,[DISK]/data2/dfs/dn,[ARCHIVE]/data3/dfs/dn<span class="token tag"><span class="token tag"><span class="token punctuation">&lt;/</span>value</span><span class="token punctuation">></span></span><span class="token tag"><span class="token tag"><span class="token punctuation">&lt;/</span>property</span><span class="token punctuation">></span></span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<h2 id="七、常见坑（官方明确限制）"><a href="#七、常见坑（官方明确限制）" class="headerlink" title="七、常见坑（官方明确限制）"></a>七、常见坑（官方明确限制）</h2><ol>
+<li><strong>介质标注写错</strong>：<code>[ARCHIVE]</code> 拼成 <code>[ARICHIVE]</code>，DN 启动失败。</li>
+<li><strong>设了策略不跑 Mover</strong>：数据不动，只是元数据期望变了。</li>
+<li><strong>Mover 不限速</strong>：迁移把 IO 打满，业务读写抖动。</li>
+<li><strong>Balancer 阈值设 0</strong>：会一直搬，永远达不到绝对均衡。</li>
+<li><strong>把 DiskBalancer 当 Balancer</strong>：单机盘均衡不能解决节点间不均。</li>
+<li><strong>归档盘仍承载在线查询</strong>：随机读性能掉一个量级。</li>
+</ol>
+<h2 id="八、课后小结"><a href="#八、课后小结" class="headerlink" title="八、课后小结"></a>八、课后小结</h2><ul>
+<li>三板斧：标介质、设策略、跑 Mover。</li>
+<li>三层均衡：Mover 管类型，Balancer 管节点，DiskBalancer 管盘。</li>
+<li>分层是持续运维，需要定期巡检与限速。</li>
+</ul>
+<h2 id="九、思考题"><a href="#九、思考题" class="headerlink" title="九、思考题"></a>九、思考题</h2><p><strong>1、为什么策略改了数据却不动？</strong></p>
+<p>参考回答：策略只写元数据里的期望类型，实际搬迁由 Mover 异步执行；不跑 Mover 就看不到变化。</p>
+<p><strong>2、Balancer 阈值为什么不能设 0？</strong></p>
+<p>参考回答：块分布受文件与副本约束，绝对均衡不可能达成；阈值过小会导致长时间反复搬迁。</p>
+<p><strong>3、冷数据下沉后如何保证仍有查询可用？</strong></p>
+<p>参考回答：给需要查询的路径选 WARM 而不是 COLD，或保留一份热副本、把查询路由到热层。</p>
+<h2 id="十、下一篇预告"><a href="#十、下一篇预告" class="headerlink" title="十、下一篇预告"></a>十、下一篇预告</h2><p><strong>下一篇标题</strong>：18 集中缓存与网关。</p>
+<p><strong>一句话内容</strong>：热块钉内存，以及把 HDFS 暴露给非 Java 客户端。</p>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>归档存储：<a target="_blank" rel="noopener" href="https://hadoop.apache.org/docs/stable/hadoop-project-dist/hadoop-hdfs/ArchivalStorage.html">https://hadoop.apache.org/docs/stable/hadoop-project-dist/hadoop-hdfs/ArchivalStorage.html</a></li>
+<li>存储策略：<a target="_blank" rel="noopener" href="https://hadoop.apache.org/docs/stable/hadoop-project-dist/hadoop-hdfs/HdfsStoragePolicy.html">https://hadoop.apache.org/docs/stable/hadoop-project-dist/hadoop-hdfs/HdfsStoragePolicy.html</a></li>
+<li>Balancer：<a target="_blank" rel="noopener" href="https://hadoop.apache.org/docs/stable/hadoop-project-dist/hadoop-hdfs/HdfsCommands.html">https://hadoop.apache.org/docs/stable/hadoop-project-dist/hadoop-hdfs/HdfsCommands.html</a></li>
+</ul>
+<p>上一篇：<a href="/2026/06/12/bigdata/hadoop/hadoop-16-erasure-coding/">HADOOP16 纠删码 Erasure Coding</a> ｜ 下一篇：<a href="/2026/06/20/bigdata/hadoop/hadoop-18-cache-gateway/">HADOOP18 集中缓存与网关</a> ｜ <a href="/2026/04/09/bigdata/hadoop/hadoop-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>
