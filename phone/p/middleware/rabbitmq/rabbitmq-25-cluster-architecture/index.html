@@ -1,0 +1,332 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>rabbitmq-25-集群架构与元数据 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-11-21</span>
+  </div>
+
+  <h1 class="mb-title">rabbitmq-25-集群架构与元数据</h1>
+  <div class="mb-sub">
+    分类：middleware · rabbitmq
+     ｜ 标签：系统课 · RabbitMQ · 消息队列
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-rabbitmq"></div>
+
+<h1 id="25-集群架构与元数据"><a href="#25-集群架构与元数据" class="headerlink" title="25 集群架构与元数据"></a>25 集群架构与元数据</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/rabbitmq/rmq-25-cluster.svg" alt="集群复制的是一切元数据，而队列消息默认只在一个节点上"></p>
+<p><em>左：被复制的元数据清单；右：队列 leader 的位置策略与客户端连接路径｜依据 Clustering 文档自绘</em></p>
+
+<div class="ver-note"><p><strong>版本不一致提示</strong></p>
+<ul>
+<li><strong>4.1 起 <code>join_cluster</code> 不再需要先 stop&#x2F;reset 节点</strong>，命令自己处理准备工作；但加入仍是<strong>破坏性操作</strong>，节点原有数据不会被保留。</li>
+<li><strong>4.2 起元数据存储换为 Khepri（Raft）</strong>：集群启动需要多数节点在线才能选出 leader；老版本用 Mnesia。</li>
+<li><strong>两节点集群官方强烈不推荐</strong>：失去连接时无法形成多数派，quorum 队列与 MQTT 连接都会不可用。</li>
+</ul>
+</div>
+
+
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>分清「被复制的元数据」与「不被复制的队列消息」；</li>
+<li>会读 <code>cluster_status</code>、会用 <code>join_cluster</code>，知道它的破坏性；</li>
+<li>说清客户端连接、leader 放置策略、跨机房部署的真实约束。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><ul>
+<li>第 11 讲队列类型、第 20 讲可靠性；</li>
+<li>对 Raft&#x2F;多数派有基本概念即可。</li>
+</ul>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>官方 Clustering 页：集群是「一个或多个节点（3、5、7 或更多）的逻辑分组，节点之间共享 users、virtual hosts、queues、streams、exchanges、bindings、runtime parameters 等分布式状态」。</p>
+<p>官方紧接着给出那条最容易误解的话：「所有运行 broker 所需的数据&#x2F;状态都在所有节点间复制，<strong>例外是消息队列——默认只驻留在一个节点</strong>，虽然在所有节点上可见可达。要跨节点复制队列，需要用支持复制的队列类型（quorum queues）」。</p>
+<p>另一条：<strong>节点是对等（equal peers）</strong>，核心没有 leader&#x2F;follower 之分；quorum 队列的 leader 是队列级别的概念，不是节点级别的。</p>
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-复制什么、不复制什么"><a href="#1-复制什么、不复制什么" class="headerlink" title="1. 复制什么、不复制什么"></a>1. 复制什么、不复制什么</h3><div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">对象</div><div class="grid-cell">是否复制</div></div><div class="grid-row"><div class="grid-cell">users &#x2F; vhosts &#x2F; permissions</div><div class="grid-cell">复制</div></div><div class="grid-row"><div class="grid-cell">exchanges &#x2F; bindings &#x2F; policies &#x2F; runtime parameters</div><div class="grid-cell">复制</div></div><div class="grid-row"><div class="grid-cell">队列的「存在与定义」</div><div class="grid-cell">复制（元数据）</div></div><div class="grid-row"><div class="grid-cell">classic 队列的消息</div><div class="grid-cell">不复制（单节点）</div></div><div class="grid-row"><div class="grid-cell">quorum 队列的消息</div><div class="grid-cell">复制（Raft 多数派）</div></div><div class="grid-row"><div class="grid-cell">streams</div><div class="grid-cell">复制（Raft）</div></div></div>
+
+<p>这解释了两个常见误判：连到任意节点都能「看到队列」，但消息可能不在这个节点上；节点故障后 classic 队列的消息可能整段不可用。</p>
+<h3 id="2-组成集群的两件事"><a href="#2-组成集群的两件事" class="headerlink" title="2. 组成集群的两件事"></a>2. 组成集群的两件事</h3><ul>
+<li><strong>Erlang cookie 必须一致</strong>（最长 255 字符，文件权限仅属主可读）；不一致则节点无法通信，CLI 也连不上。</li>
+<li><strong>节点名 <code>rabbit@host</code></strong> 大小写敏感，Windows 下短名可能大写，写错就 join 失败。</li>
+</ul>
+<h3 id="3-join-cluster-的正确姿势"><a href="#3-join-cluster-的正确姿势" class="headerlink" title="3. join_cluster 的正确姿势"></a>3. join_cluster 的正确姿势</h3><pre class="line-numbers language-bash" data-language="bash"><code class="language-bash">rabbitmqctl cluster_status                 <span class="token comment"># 先确认各自独立</span>
+rabbitmqctl join_cluster rabbit@rabbit1    <span class="token comment"># 4.1+ 无需 stop_app/reset</span>
+rabbitmqctl cluster_status                 <span class="token comment"># 三个节点都应在 Running Nodes 里</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<p>官方提醒：join 是<strong>破坏性操作</strong>，节点原有数据不保留；生产环境应当用自动化的 peer discovery，手工 join 容易出人为错误与竞态。</p>
+<h3 id="4-为什么必须奇数节点"><a href="#4-为什么必须奇数节点" class="headerlink" title="4. 为什么必须奇数节点"></a>4. 为什么必须奇数节点</h3><p>quorum 队列、Khepri 元数据、MQTT 客户端跟踪都需要<strong>多数派</strong>。两节点断连时谁也拿不到多数，quorum 队列失去可用性；四节点、六节点在容错能力上等价于三节点、五节点，只是多花钱。</p>
+<h3 id="5-队列-leader-放哪"><a href="#5-队列-leader-放哪" class="headerlink" title="5. 队列 leader 放哪"></a>5. 队列 leader 放哪</h3><p>默认 <code>client-local</code>：队列声明在客户端所连节点上，连接分布均匀时天然均衡。<code>balanced</code>：按各节点已有 leader 数量挑（队列超过 1000 时改为随机）。官方提醒 <code>balanced</code> 的缺点是「声明的连接可能不在 leader 节点上」，短生命周期队列更适合 <code>client-local</code>。exclusive 队列永远在本地声明。</p>
+<h3 id="6-跨机房：能拉伸，但代价明确"><a href="#6-跨机房：能拉伸，但代价明确" class="headerlink" title="6. 跨机房：能拉伸，但代价明确"></a>6. 跨机房：能拉伸，但代价明确</h3><p>官方：集群设计面向 LAN，节点 RTT 远低于 1ms；Raft 组件（quorum、Khepri）可以跨可用区&#x2F;机房，但<strong>至少三个机房</strong>——两个机房时总有一侧占多数，那一侧一挂就全挂。跨机房延迟会体现在 publisher confirm（要等最近副本 RTT + 双方落盘）与元数据操作上，「这些开销无法调掉」。跨广域网更适合 Federation &#x2F; Shovel。</p>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">场景</div><div class="grid-cell">建议</div></div><div class="grid-row"><div class="grid-cell">单机开发</div><div class="grid-cell">单节点 + 默认 <code>client-local</code></div></div><div class="grid-row"><div class="grid-cell">生产高可用</div><div class="grid-cell">3 节点 + quorum 队列 + 客户端多 endpoint</div></div><div class="grid-row"><div class="grid-cell">节点扩容</div><div class="grid-cell">新节点 join 后，用 <code>rabbitmq-queues grow</code> 把副本铺到新节点</div></div><div class="grid-row"><div class="grid-cell">同城双活</div><div class="grid-cell">两机房拉伸集群不能防单机房故障，需 3 机房或 Federation</div></div><div class="grid-row"><div class="grid-cell">K8s 部署</div><div class="grid-cell">Pod 管理策略用 <code>Parallel</code>，健康检查用 <code>ping</code> 而非 <code>check_running</code></div></div></div>
+
+<h2 id="六、示例代码"><a href="#六、示例代码" class="headerlink" title="六、示例代码"></a>六、示例代码</h2><p>官方 Clustering 页的命令（原文照录）：</p>
+<pre class="line-numbers language-bash" data-language="bash"><code class="language-bash"><span class="token comment"># on rabbit1</span>
+rabbitmq-server <span class="token parameter variable">-detached</span>
+rabbitmqctl cluster_status
+
+<span class="token comment"># on rabbit2（4.1 起无需 stop_app/reset）</span>
+rabbitmqctl join_cluster rabbit@rabbit1
+
+<span class="token comment"># on rabbit3：加入集群里的任意在线节点即可</span>
+rabbitmqctl join_cluster rabbit@rabbit2
+rabbitmqctl cluster_status<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>官方推荐在 <code>rabbitmq.conf</code> 里固定 leader 放置策略：</p>
+<pre class="line-numbers language-ini" data-language="ini"><code class="language-ini"><span class="token key attr-name">queue_leader_locator</span> <span class="token punctuation">=</span> <span class="token value attr-value">balanced</span><span aria-hidden="true" class="line-numbers-rows"><span></span></span></code></pre>
+
+<p>Java 客户端连多节点（客户端库的 endpoint 列表能力，官方 Clustering 页说明「多数客户端接受 host 列表，用于初次连接与故障恢复」）：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token class-name">ConnectionFactory</span> f <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">ConnectionFactory</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+f<span class="token punctuation">.</span><span class="token function">setHosts</span><span class="token punctuation">(</span><span class="token keyword">new</span> <span class="token class-name">Address</span><span class="token punctuation">[</span><span class="token punctuation">]</span><span class="token punctuation">&#123;</span> <span class="token keyword">new</span> <span class="token class-name">Address</span><span class="token punctuation">(</span><span class="token string">"rabbit1"</span><span class="token punctuation">)</span><span class="token punctuation">,</span> <span class="token keyword">new</span> <span class="token class-name">Address</span><span class="token punctuation">(</span><span class="token string">"rabbit2"</span><span class="token punctuation">)</span><span class="token punctuation">,</span> <span class="token keyword">new</span> <span class="token class-name">Address</span><span class="token punctuation">(</span><span class="token string">"rabbit3"</span><span class="token punctuation">)</span> <span class="token punctuation">&#125;</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token class-name">Connection</span> c <span class="token operator">=</span> f<span class="token punctuation">.</span><span class="token function">newConnection</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<h2 id="七、常见坑（官方明确限制-版本差异）"><a href="#七、常见坑（官方明确限制-版本差异）" class="headerlink" title="七、常见坑（官方明确限制&#x2F;版本差异）"></a>七、常见坑（官方明确限制&#x2F;版本差异）</h2><ol>
+<li><strong>以为消息也复制了</strong>：classic 队列消息只在单节点，节点挂即不可用。</li>
+<li><strong>cookie 不一致</strong>：节点无法通信，报错信息通常很隐晦。</li>
+<li><strong>两节点集群</strong>：断连即失去多数派，官方强烈不推荐。</li>
+<li><strong>手工 join 上生产</strong>：破坏性且易错，官方建议 peer discovery。</li>
+<li><strong>集群启动只起一半节点</strong>：Khepri 需要多数派才能启动，起不来是正常现象。</li>
+<li><strong>跨机房拉伸还期待低延迟</strong>：confirm 与元数据操作按 RTT 付费，调不掉。</li>
+</ol>
+<h2 id="八、课后小结"><a href="#八、课后小结" class="headerlink" title="八、课后小结"></a>八、课后小结</h2><ul>
+<li>复制的是元数据，队列消息默认不复制，复制靠 quorum。</li>
+<li>节点对等，队列 leader 才是队列级概念；<code>client-local</code> 是默认。</li>
+<li>奇数节点 + 多数派是硬约束；两节点不可用。</li>
+<li>join 破坏性，4.1 免 reset 但仍要自动化。</li>
+<li>跨机房至少三站点，广域网优先 Federation&#x2F;Shovel。</li>
+</ul>
+<h2 id="九、思考题"><a href="#九、思考题" class="headerlink" title="九、思考题"></a>九、思考题</h2><p><strong>1、三节点集群里，客户端连 A 节点发布到 leader 在 B 的 quorum 队列，消息会被转发吗？</strong></p>
+<p>参考回答：会。节点透明地把操作路由到 quorum leader，客户端只需连一个节点。</p>
+<p><strong>2、为什么四节点集群不比三节点更能容错？</strong></p>
+<p>参考回答：容错取决于多数派；4 个节点仍只能容忍 1 个失败（容忍 2 个就只剩 2&#x2F;4，不是多数），与 3 节点相同。</p>
+<p><strong>3、跨两机房拉伸集群能防机房级故障吗？</strong></p>
+<p>参考回答：不能。两个机房必有一侧占多数，那一侧故障后 quorum 与元数据存储都不可用。</p>
+<h2 id="十、下一篇预告"><a href="#十、下一篇预告" class="headerlink" title="十、下一篇预告"></a>十、下一篇预告</h2><p><strong>下一篇标题</strong>：26 镜像队列与仲裁队列（D 批开篇）。</p>
+<p><strong>一句话内容</strong>：4.x 为什么移除镜像队列、quorum 的复制与 leader 选举怎么工作、迁移时要注意什么。</p>
+<p><strong>承接关系</strong>：集群只给出「消息不复制」的事实，下一讲解决「怎么复制」。</p>
+<p><strong>跳转位置</strong>：26 讲属于 D 批，连载上线后补齐链接。</p>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>Clustering：<a target="_blank" rel="noopener" href="https://www.rabbitmq.com/docs/clustering">https://www.rabbitmq.com/docs/clustering</a></li>
+<li>Quorum Queues：<a target="_blank" rel="noopener" href="https://www.rabbitmq.com/docs/quorum-queues">https://www.rabbitmq.com/docs/quorum-queues</a></li>
+<li>Federation &#x2F; Shovel：<a target="_blank" rel="noopener" href="https://www.rabbitmq.com/docs/federation">https://www.rabbitmq.com/docs/federation</a></li>
+</ul>
+<p>上一篇：<a href="/2026/11/20/middleware/rabbitmq/rabbitmq-24-backlog-and-flow-control/">RMQ24 消息堆积与限流背压</a> ｜ 下一篇：RMQ26（D 批上线后补齐） ｜ <a href="/2026/10/27/middleware/rabbitmq/rabbitmq-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

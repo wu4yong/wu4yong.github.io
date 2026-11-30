@@ -1,0 +1,340 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>rabbitmq-12-消息TTL与队列过期 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-11-08</span>
+  </div>
+
+  <h1 class="mb-title">rabbitmq-12-消息TTL与队列过期</h1>
+  <div class="mb-sub">
+    分类：middleware · rabbitmq
+     ｜ 标签：系统课 · RabbitMQ · 消息队列
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-rabbitmq"></div>
+
+<h1 id="12-消息-TTL-与队列过期"><a href="#12-消息-TTL-与队列过期" class="headerlink" title="12 消息 TTL 与队列过期"></a>12 消息 TTL 与队列过期</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/rabbitmq/rmq-12-ttl.svg" alt="过期的消息堆在队头之后不会被清，直到它自己到达队头；右侧是 x-expires 的租约语义"></p>
+<p><em>TTL 不是定时器，是「队头判定」；<code>x-expires</code> 管的是队列的空闲寿命｜依据 Time-to-Live and Expiration 文档自绘</em></p>
+
+<div class="ver-note"><p><strong>版本不一致提示</strong></p>
+<ul>
+<li>行为在 4.x 未变：per-queue <code>x-message-ttl</code>、per-message <code>expiration</code>、队列级 <code>x-expires</code> 三套。</li>
+<li>两者同时设置时取<strong>较小值</strong>；<code>x-message-ttl</code> 允许 0，<code>x-expires</code> 必须是正整数。</li>
+<li>quorum 队列在<strong>消息到达队头</strong>时死信过期消息；classic 队列在到达队头、或收到影响它的 policy 变更时处理。</li>
+</ul>
+</div>
+
+
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>区分 <code>x-message-ttl</code> 与 <code>expiration</code>，知道谁覆盖谁；</li>
+<li>说清「过期只在队头判定」带来的内存不释放问题，以及为什么补 TTL 要保证有消费者在线；</li>
+<li>用 <code>x-expires</code> 管临时队列，并知道什么时候它根本不生效。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><ul>
+<li>第 11 讲的队列声明参数；</li>
+<li>第 05 讲的消息生命周期。</li>
+</ul>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>官方 Time-To-Live 文档给的定义：消息 TTL 决定消息能在队列里待多久，超过就被丢弃；「丢弃」的含义是<strong>不会再投给任何消费者、<code>basic.get</code> 也取不到</strong>。</p>
+<p>三种设置途径：</p>
+<ol>
+<li>队列级 <code>x-message-ttl</code>（或同名 policy）；</li>
+<li>发布时消息属性 <code>expiration</code>（毫秒，<strong>必须是字符串</strong>）；</li>
+<li>队列级 <code>x-expires</code>（或 policy <code>expires</code>），控制<strong>队列空闲多久后被删</strong>。</li>
+</ol>
+<p>官方还写明了几个硬约束：</p>
+<ul>
+<li>TTL 值必须是非负整数；<code>x-expires</code> 必须正整数，不允许 0；</li>
+<li>同一队列与消息都设了 TTL，取<strong>两者较小值</strong>；</li>
+<li>重投（requeue）的消息<strong>保留原始过期时间戳</strong>，不会重置；</li>
+<li>Stream 不支持队列过期。</li>
+</ul>
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-队头判定：为什么不立刻释放"><a href="#1-队头判定：为什么不立刻释放" class="headerlink" title="1. 队头判定：为什么不立刻释放"></a>1. 队头判定：为什么不立刻释放</h3><p>队列是 FIFO 结构，过期检查发生在消息<strong>到达队头</strong>时。前面有未过期消息时，后面的过期消息只能继续占着内存与磁盘，并且<strong>仍然计入队列深度</strong>。</p>
+<pre class="line-numbers language-text" data-language="text"><code class="language-text">head → [ msg1 未过期 ][ msg2 已过期 ][ msg3 已过期 ] ← tail
+       消费 msg1 后，msg2 才被判定并丢弃<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<p>官方对 retroactive（给已有消息的队列补 TTL）的说明更直接：只有在过期消息到达队头时才真正标记删除；补 TTL 时建议<strong>保证有消费者在线</strong>，否则资源不会释放。真要清空资源，用 queue TTL &#x2F; purge &#x2F; 删队列，而不是靠 message TTL。</p>
+<h3 id="2-TTL-0-的特殊含义"><a href="#2-TTL-0-的特殊含义" class="headerlink" title="2. TTL &#x3D; 0 的特殊含义"></a>2. TTL &#x3D; 0 的特殊含义</h3><p><code>x-message-ttl=0</code> 表示消息「进队即过期，除非能立刻投给消费者」。官方用它替代被移除的 <code>immediate</code> 发布标志：区别在于它不会产生 <code>basic.return</code>，但如果有死信交换机，消息会被死信出去。</p>
+<h3 id="3-x-expires-的「空闲」定义"><a href="#3-x-expires-的「空闲」定义" class="headerlink" title="3. x-expires 的「空闲」定义"></a>3. <code>x-expires</code> 的「空闲」定义</h3><p>官方定义「未使用」&#x3D; 一段时间内满足全部三条：没有在线消费者、没有被重新声明（redeclare 会续租）、没有 <code>basic.get</code> 调用。典型用途是 RPC 的回复队列。</p>
+<p>风险在于它是<strong>租约</strong>：客户端一段时间不重声明，队列就被删，绑定一起消失；之后发布到该队列的消息会静默丢。</p>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">场景</div><div class="grid-cell">建议</div></div><div class="grid-row"><div class="grid-cell">业务消息最多待 30 分钟</div><div class="grid-cell">队列级 <code>x-message-ttl=1800000</code>（用 policy）</div></div><div class="grid-row"><div class="grid-cell">单条消息自定义过期</div><div class="grid-cell">发布时 <code>expiration</code>，注意是字符串</div></div><div class="grid-row"><div class="grid-cell">RPC 回复队列自动清理</div><div class="grid-cell"><code>x-expires</code> + 服务端命名</div></div><div class="grid-row"><div class="grid-cell">想「延迟消费」</div><div class="grid-cell">别拿 TTL 硬凑，走第 22 讲</div></div></div>
+
+<h2 id="六、示例代码"><a href="#六、示例代码" class="headerlink" title="六、示例代码"></a>六、示例代码</h2><p>官方 TTL 页给的队列级 TTL 声明（原文照录）：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token comment">// 官方 TTL 文档：消息在队列里最多待 60 秒</span>
+<span class="token class-name">Map</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token class-name">String</span><span class="token punctuation">,</span> <span class="token class-name">Object</span><span class="token punctuation">></span></span> args <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">HashMap</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token class-name">String</span><span class="token punctuation">,</span> <span class="token class-name">Object</span><span class="token punctuation">></span></span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+args<span class="token punctuation">.</span><span class="token function">put</span><span class="token punctuation">(</span><span class="token string">"x-message-ttl"</span><span class="token punctuation">,</span> <span class="token number">60000</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+channel<span class="token punctuation">.</span><span class="token function">queueDeclare</span><span class="token punctuation">(</span><span class="token string">"myqueue"</span><span class="token punctuation">,</span> <span class="token boolean">false</span><span class="token punctuation">,</span> <span class="token boolean">false</span><span class="token punctuation">,</span> <span class="token boolean">false</span><span class="token punctuation">,</span> args<span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>官方 per-message TTL 写法（<code>expiration</code> 是字符串）：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token comment">// 官方 TTL 文档：单条消息 60 秒过期</span>
+<span class="token keyword">byte</span><span class="token punctuation">[</span><span class="token punctuation">]</span> messageBodyBytes <span class="token operator">=</span> <span class="token string">"Hello, world!"</span><span class="token punctuation">.</span><span class="token function">getBytes</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token class-name">AMQP<span class="token punctuation">.</span>BasicProperties</span> properties <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">AMQP<span class="token punctuation">.</span>BasicProperties<span class="token punctuation">.</span>Builder</span><span class="token punctuation">(</span><span class="token punctuation">)</span>
+        <span class="token punctuation">.</span><span class="token function">expiration</span><span class="token punctuation">(</span><span class="token string">"60000"</span><span class="token punctuation">)</span>
+        <span class="token punctuation">.</span><span class="token function">build</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+channel<span class="token punctuation">.</span><span class="token function">basicPublish</span><span class="token punctuation">(</span><span class="token string">"my-exchange"</span><span class="token punctuation">,</span> <span class="token string">"routing-key"</span><span class="token punctuation">,</span> properties<span class="token punctuation">,</span> messageBodyBytes<span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>队列过期（官方示例：空闲 30 分钟删除）：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token comment">// 官方 TTL 文档：队列空闲 30 分钟后删除</span>
+<span class="token class-name">Map</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token class-name">String</span><span class="token punctuation">,</span> <span class="token class-name">Object</span><span class="token punctuation">></span></span> args <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">HashMap</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token class-name">String</span><span class="token punctuation">,</span> <span class="token class-name">Object</span><span class="token punctuation">></span></span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+args<span class="token punctuation">.</span><span class="token function">put</span><span class="token punctuation">(</span><span class="token string">"x-expires"</span><span class="token punctuation">,</span> <span class="token number">1800000</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+channel<span class="token punctuation">.</span><span class="token function">queueDeclare</span><span class="token punctuation">(</span><span class="token string">"myqueue"</span><span class="token punctuation">,</span> <span class="token boolean">false</span><span class="token punctuation">,</span> <span class="token boolean">false</span><span class="token punctuation">,</span> <span class="token boolean">false</span><span class="token punctuation">,</span> args<span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>生产上更推荐 policy，在线改、可回滚：</p>
+<pre class="line-numbers language-bash" data-language="bash"><code class="language-bash"><span class="token comment"># 官方：所有队列消息 TTL 60 秒</span>
+rabbitmqctl set_policy TTL <span class="token string">".*"</span> <span class="token string">'&#123;"message-ttl":60000&#125;'</span> --apply-to queues
+<span class="token comment"># 官方：所有队列空闲 30 分钟过期</span>
+rabbitmqctl set_policy expiry <span class="token string">".*"</span> <span class="token string">'&#123;"expires":1800000&#125;'</span> --apply-to queues<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h2 id="七、常见坑（官方明确限制-版本差异）"><a href="#七、常见坑（官方明确限制-版本差异）" class="headerlink" title="七、常见坑（官方明确限制&#x2F;版本差异）"></a>七、常见坑（官方明确限制&#x2F;版本差异）</h2><ol>
+<li><strong>以为 TTL 会定时清</strong>：不清，队头判定；深度与内存都还在涨。</li>
+<li><strong>补 TTL 后没人消费</strong>：过期消息永远排在队头后面，等于没生效。</li>
+<li><strong><code>expiration</code> 传数字</strong>：协议要求字符串，传 int 会被客户端或 broker 拒绝。</li>
+<li><strong><code>x-expires</code> 用在有消费者的队列</strong>：永远不空闲，等于没配。</li>
+<li><strong>把 TTL 当延迟队列</strong>：TTL + 死信只能做「固定延迟 + 队头阻塞」的粗糙版，见第 22 讲。</li>
+</ol>
+<h2 id="八、课后小结"><a href="#八、课后小结" class="headerlink" title="八、课后小结"></a>八、课后小结</h2><ul>
+<li>队列级 TTL 与消息级 TTL 取小值；消息级只能是字符串毫秒。</li>
+<li>过期只在队头判定，补 TTL 必须有消费者推进队列。</li>
+<li>TTL&#x3D;0 是 immediate 的替代，但会产生死信而非 return。</li>
+<li><code>x-expires</code> 是队列空闲租约，redeclare 续租。</li>
+</ul>
+<h2 id="九、思考题"><a href="#九、思考题" class="headerlink" title="九、思考题"></a>九、思考题</h2><p><strong>1、队列里有 10 万条消息，1 万条已过期，<code>messages_ready</code> 会立刻降 1 万吗？</strong></p>
+<p>参考回答：不会。过期消息要到队头才被删除，深度会维持到消费者把它们推过去。</p>
+<p><strong>2、同一个队列 <code>x-message-ttl=600000</code>，某条消息 <code>expiration=30000</code>，实际能待多久？</strong></p>
+<p>参考回答：30 秒。两者取较小值。</p>
+<p><strong>3、RPC 回复队列用 <code>x-expires</code> 会不会误删正在用的队列？</strong></p>
+<p>参考回答：不会，只要有在线消费者就不算空闲；但客户端若长期只在发布、没人消费，队列会被删，需要靠 redeclare 续租。</p>
+<h2 id="十、下一篇预告"><a href="#十、下一篇预告" class="headerlink" title="十、下一篇预告"></a>十、下一篇预告</h2><p><strong>下一篇标题</strong>：13 优先级队列与长度限制。</p>
+<p><strong>一句话内容</strong>：<code>x-max-priority</code> 的代价，以及 <code>x-max-length</code> 的三种溢出策略怎么选。</p>
+<p><strong>承接关系</strong>：TTL 管「活多久」，这一讲管「排多前」和「最多装多少」。</p>
+<p><strong>跳转位置</strong>：<a href="/2026/11/09/middleware/rabbitmq/rabbitmq-13-priority-and-max-length/">RMQ13 优先级队列与长度限制</a></p>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>Time-To-Live and Expiration：<a target="_blank" rel="noopener" href="https://www.rabbitmq.com/docs/ttl">https://www.rabbitmq.com/docs/ttl</a></li>
+<li>Queue Length Limit：<a target="_blank" rel="noopener" href="https://www.rabbitmq.com/docs/maxlength">https://www.rabbitmq.com/docs/maxlength</a></li>
+<li>Dead Lettering（TTL 与死信组合）：<a target="_blank" rel="noopener" href="https://www.rabbitmq.com/docs/dlx">https://www.rabbitmq.com/docs/dlx</a></li>
+</ul>
+<p>上一篇：<a href="/2026/11/07/middleware/rabbitmq/rabbitmq-11-queue-declare-args/">RMQ11 队列声明参数</a> ｜ 下一篇：<a href="/2026/11/09/middleware/rabbitmq/rabbitmq-13-priority-and-max-length/">RMQ13 优先级队列与长度限制</a> ｜ <a href="/2026/10/27/middleware/rabbitmq/rabbitmq-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

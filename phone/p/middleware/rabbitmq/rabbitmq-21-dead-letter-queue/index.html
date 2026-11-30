@@ -1,0 +1,332 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>rabbitmq-21-死信队列与消息兜底 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-11-17</span>
+  </div>
+
+  <h1 class="mb-title">rabbitmq-21-死信队列与消息兜底</h1>
+  <div class="mb-sub">
+    分类：middleware · rabbitmq
+     ｜ 标签：系统课 · RabbitMQ · 消息队列
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-rabbitmq"></div>
+
+<h1 id="21-死信队列与消息兜底"><a href="#21-死信队列与消息兜底" class="headerlink" title="21 死信队列与消息兜底"></a>21 死信队列与消息兜底</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/rabbitmq/rmq-21-dlx.svg" alt="四类事件把消息变死信；死信交换机是普通交换机，路由失败会静默丢"></p>
+<p><em>左：四个触发条件；右：死信路由的三条规则与防环机制｜依据 Dead Letter Exchanges 文档自绘</em></p>
+
+<div class="ver-note"><p><strong>版本不一致提示</strong></p>
+<ul>
+<li>死信触发条件在 4.x 明确为<strong>四种</strong>：<code>basic.reject</code>&#x2F;<code>basic.nack(requeue=false)</code>、per-message TTL 过期、超过长度限制、quorum 队列超过 delivery limit。</li>
+<li><strong>整个队列过期时，队列里的消息不会死信</strong>（官方明确）。</li>
+<li>默认死信重发<strong>不带 publisher confirm</strong>（quorum 支持 at-least-once 死信，classic 是 at-most-once）。</li>
+</ul>
+</div>
+
+
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>说清哪四类事件会触发死信，哪些「以为会」其实不会；</li>
+<li>配好 <code>dead-letter-exchange</code> &#x2F; <code>dead-letter-routing-key</code>，说清 routing key 到底用哪个；</li>
+<li>解释死信环的检测规则与「死信也可能二次丢」的风险。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><ul>
+<li>第 12 讲 TTL、第 13 讲长度限制、第 19 讲 nack&#x2F;reject；</li>
+<li>第 10 讲 AE（两者都是「路由失败的兜底思路」，但机制不同）。</li>
+</ul>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>官方 Dead Letter Exchanges 页：消息会被「死信」＝重新发布到另一个交换机，触发条件恰好四种：</p>
+<ol>
+<li>被消费者 <code>basic.reject</code> 或 <code>basic.nack</code> 且 <code>requeue=false</code>（AMQP 1.0 是 <code>rejected</code>）；</li>
+<li>因 per-message TTL 过期；</li>
+<li>因队列超过长度限制被丢弃；</li>
+<li>在 quorum 队列上被返回次数超过 <code>delivery-limit</code>。</li>
+</ol>
+<p>配置两个键：<code>dead-letter-exchange</code>（DLX 名字，必须在同一个 vhost）与 <code>dead-letter-routing-key</code>（可选）。官方强烈建议用 <strong>policy</strong> 而不是声明期 <code>x-arguments</code>——后者「不改代码无法更新，还要先删队列才能重新声明」。两者同时存在时，<strong>arguments 覆盖 policy</strong>。</p>
+<p>权限要求：除了队列本身的 <code>configure</code>，还要对该队列有 <code>read</code>、对 DLX 有 <code>write</code>，在声明队列时校验。</p>
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-routing-key-用哪个"><a href="#1-routing-key-用哪个" class="headerlink" title="1. routing key 用哪个"></a>1. routing key 用哪个</h3><pre class="line-numbers language-text" data-language="text"><code class="language-text">设了 dead-letter-routing-key → 用它
+没设                        → 用消息原来的 routing key
+                              （含 CC 头里的附加 key，不含 BCC）<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<p>这条差别很关键：DLX 若是 direct&#x2F;topic 且没设固定 key，消息会带着原 key 进去，绑定没对上就又丢一次。</p>
+<h3 id="2-死信环与检测"><a href="#2-死信环与检测" class="headerlink" title="2. 死信环与检测"></a>2. 死信环与检测</h3><p>同一个消息可能「死信回到原队列」形成环。官方防环规则：<strong>若整个环里没有任何一次 rejection，检测到环就丢弃消息</strong>；如果环中有 rejection（例如 TTL 试用后又 reject），则允许继续——这也是「TTL + DLX 延迟重试」能工作的前提。</p>
+<h3 id="3-死信不是「安全网」，也可能丢"><a href="#3-死信不是「安全网」，也可能丢" class="headerlink" title="3. 死信不是「安全网」，也可能丢"></a>3. 死信不是「安全网」，也可能丢</h3><p>官方两处提醒：</p>
+<ul>
+<li>DLX 在死信时不存在 → 消息静默丢弃（「should exist by the time messages need to be dead-lettered」）；</li>
+<li>默认死信重发<strong>内部不带 confirm</strong>：原队列立刻删除消息，目标队列不可用就丢。官方原话：集群环境用 DLX「不保证安全」。quorum 队列支持 at-least-once 死信，这是 4.x 的改进点。</li>
+</ul>
+<h3 id="4-x-death-头"><a href="#4-x-death-头" class="headerlink" title="4. x-death 头"></a>4. x-death 头</h3><p>每次死信都会写 <code>x-death</code>（AMQP 1.0 为 <code>x-opt-deaths</code>）：队列名、原因（<code>rejected</code> &#x2F; <code>expired</code> &#x2F; <code>maxlen</code> &#x2F; <code>delivery_limit</code>）、次数、首次&#x2F;末次时间、原交换机与 routing keys。同「队列+原因」会被压缩计数，避免头无限增长。排障时这是最直接的证据链。</p>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">场景</div><div class="grid-cell">建议</div></div><div class="grid-row"><div class="grid-cell">处理失败但不想丢</div><div class="grid-cell"><code>basic.reject(requeue=false)</code> + DLX 到「人工&#x2F;重试」队列</div></div><div class="grid-row"><div class="grid-cell">消息过期要留痕</div><div class="grid-cell">队列设 <code>x-message-ttl</code> + DLX，别让它静默消失</div></div><div class="grid-row"><div class="grid-cell">削峰溢出要留证据</div><div class="grid-cell"><code>x-overflow=reject-publish-dlx</code>（第 13 讲）</div></div><div class="grid-row"><div class="grid-cell">队列整体过期</div><div class="grid-cell">不要指望 DLX，消息直接没</div></div><div class="grid-row"><div class="grid-cell">延迟重试</div><div class="grid-cell">优先 quorum 的 delayed retry，其次 TTL+DLX 环（第 22 讲）</div></div></div>
+
+<h2 id="六、示例代码"><a href="#六、示例代码" class="headerlink" title="六、示例代码"></a>六、示例代码</h2><p>官方 Dead Letter Exchanges 页的 Java 声明写法（原文照录）：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token comment">// 官方 DLX 文档：声明交换机并把队列的死信指向它</span>
+channel<span class="token punctuation">.</span><span class="token function">exchangeDeclare</span><span class="token punctuation">(</span><span class="token string">"some.exchange.name"</span><span class="token punctuation">,</span> <span class="token string">"direct"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token class-name">Map</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token class-name">String</span><span class="token punctuation">,</span> <span class="token class-name">Object</span><span class="token punctuation">></span></span> args <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">HashMap</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token class-name">String</span><span class="token punctuation">,</span> <span class="token class-name">Object</span><span class="token punctuation">></span></span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+args<span class="token punctuation">.</span><span class="token function">put</span><span class="token punctuation">(</span><span class="token string">"x-dead-letter-exchange"</span><span class="token punctuation">,</span> <span class="token string">"some.exchange.name"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+channel<span class="token punctuation">.</span><span class="token function">queueDeclare</span><span class="token punctuation">(</span><span class="token string">"myqueue"</span><span class="token punctuation">,</span> <span class="token boolean">false</span><span class="token punctuation">,</span> <span class="token boolean">false</span><span class="token punctuation">,</span> <span class="token boolean">false</span><span class="token punctuation">,</span> args<span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token comment">// 官方 DLX 文档：同时固定死信 routing key</span>
+<span class="token class-name">Map</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token class-name">String</span><span class="token punctuation">,</span> <span class="token class-name">Object</span><span class="token punctuation">></span></span> args <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">HashMap</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token class-name">String</span><span class="token punctuation">,</span> <span class="token class-name">Object</span><span class="token punctuation">></span></span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+args<span class="token punctuation">.</span><span class="token function">put</span><span class="token punctuation">(</span><span class="token string">"x-dead-letter-exchange"</span><span class="token punctuation">,</span> <span class="token string">"some.exchange.name"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+args<span class="token punctuation">.</span><span class="token function">put</span><span class="token punctuation">(</span><span class="token string">"x-dead-letter-routing-key"</span><span class="token punctuation">,</span> <span class="token string">"some-routing-key"</span><span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>官方推荐的 policy 配置：</p>
+<pre class="line-numbers language-bash" data-language="bash"><code class="language-bash">rabbitmqctl set_policy DLX <span class="token string">".*"</span> <span class="token string">'&#123;"dead-letter-exchange":"my-dlx"&#125;'</span> --apply-to queues <span class="token parameter variable">--priority</span> <span class="token number">7</span>
+rabbitmqctl set_policy DLX <span class="token string">".*"</span> <span class="token string">'&#123;"dead-letter-exchange":"my-dlx","dead-letter-routing-key":"my-routing-key"&#125;'</span> --apply-to queues <span class="token parameter variable">--priority</span> <span class="token number">7</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<p><strong>不要</strong>的写法：给 DLX 用默认交换机却不设 routing key——消息会带着原名回到默认交换机，队列不存在就丢，而且容易成环。</p>
+<h2 id="七、常见坑（官方明确限制-版本差异）"><a href="#七、常见坑（官方明确限制-版本差异）" class="headerlink" title="七、常见坑（官方明确限制&#x2F;版本差异）"></a>七、常见坑（官方明确限制&#x2F;版本差异）</h2><ol>
+<li><strong>DLX 不存在</strong>：静默丢弃，只有 broker 日志里一条记录。</li>
+<li><strong>队列过期</strong>：整队过期不触发死信，消息直接消失。</li>
+<li><strong>死信目标不可用</strong>：classic 是 at-most-once，消息已从原队列删掉，找不回来。</li>
+<li><strong>没设死信 routing key</strong>：消息带原 key 进 DLX，direct 绑定对不上就再丢。</li>
+<li><strong>用 x-arguments 硬编码</strong>：改配置要删队列，生产上极其难受。</li>
+<li><strong>以为 quorum 也一样不安全</strong>：quorum 提供 at-least-once 死信。</li>
+</ol>
+<h2 id="八、课后小结"><a href="#八、课后小结" class="headerlink" title="八、课后小结"></a>八、课后小结</h2><ul>
+<li>死信四种触发：reject&#x2F;nack、TTL 过期、超长度、超 delivery limit。</li>
+<li>死信路由 key：固定 key 优先，否则用原 key。</li>
+<li>DLX 必须是已存在的普通交换机；死信重发默认无 confirm。</li>
+<li>环检测只在「无 rejection」时丢弃消息。</li>
+<li><code>x-death</code> 是排障的主要证据。</li>
+</ul>
+<h2 id="九、思考题"><a href="#九、思考题" class="headerlink" title="九、思考题"></a>九、思考题</h2><p><strong>1、队列 A 设了 DLX，队列 B 绑定没配置，消息因 TTL 过期会去哪？</strong></p>
+<p>参考回答：重新发布到 DLX；若 DLX 没有能匹配的绑定，消息被丢弃——死信不是「一定被保住」。</p>
+<p><strong>2、为什么 TTL+DLX 的重试环不会被防环机制丢掉？</strong></p>
+<p>参考回答：环里存在 rejection（消费者先 reject 才进重试队列），官方只对「整个环都没 rejection」的环判丢弃。</p>
+<p><strong>3、quorum 队列在死信上比 classic 强在哪？</strong></p>
+<p>参考回答：支持 at-least-once 死信——内部带 publisher confirm 重发，目标队列不可用时不至于立刻丢消息。</p>
+<h2 id="十、下一篇预告"><a href="#十、下一篇预告" class="headerlink" title="十、下一篇预告"></a>十、下一篇预告</h2><p><strong>下一篇标题</strong>：22 延迟队列（插件与死信方案）。</p>
+<p><strong>一句话内容</strong>：<code>rabbitmq_delayed_message_exchange</code> 的用法与限制，TTL+DLX 方案的真实坑，以及 quorum 的原生 delayed retry。</p>
+<p><strong>承接关系</strong>：死信是兜底，这一讲把「故意延迟」从死信环里拎出来单独设计。</p>
+<p><strong>跳转位置</strong>：<a href="/2026/11/18/middleware/rabbitmq/rabbitmq-22-delayed-queue/">RMQ22 延迟队列</a></p>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>Dead Letter Exchanges：<a target="_blank" rel="noopener" href="https://www.rabbitmq.com/docs/dlx">https://www.rabbitmq.com/docs/dlx</a></li>
+<li>Time-To-Live and Expiration：<a target="_blank" rel="noopener" href="https://www.rabbitmq.com/docs/ttl">https://www.rabbitmq.com/docs/ttl</a></li>
+<li>Quorum Queues（delivery limit 与 at-least-once 死信）：<a target="_blank" rel="noopener" href="https://www.rabbitmq.com/docs/quorum-queues">https://www.rabbitmq.com/docs/quorum-queues</a></li>
+</ul>
+<p>上一篇：<a href="/2026/11/16/middleware/rabbitmq/rabbitmq-20-durability-boundary/">RMQ20 持久化与可靠性边界</a> ｜ 下一篇：<a href="/2026/11/18/middleware/rabbitmq/rabbitmq-22-delayed-queue/">RMQ22 延迟队列</a> ｜ <a href="/2026/10/27/middleware/rabbitmq/rabbitmq-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

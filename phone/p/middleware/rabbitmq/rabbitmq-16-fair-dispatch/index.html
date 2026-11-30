@@ -1,0 +1,339 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>rabbitmq-16-公平分发与多消费者 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-11-12</span>
+  </div>
+
+  <h1 class="mb-title">rabbitmq-16-公平分发与多消费者</h1>
+  <div class="mb-sub">
+    分类：middleware · rabbitmq
+     ｜ 标签：系统课 · RabbitMQ · 消息队列
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-rabbitmq"></div>
+
+<h1 id="16-公平分发与多消费者"><a href="#16-公平分发与多消费者" class="headerlink" title="16 公平分发与多消费者"></a>16 公平分发与多消费者</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/rabbitmq/rmq-16-fair-dispatch.svg" alt="轮询按条数分、prefetch&#x3D;1 按能力分；worker 掉线时未确认消息会被回收重投"></p>
+<p><em>同一个队列挂多个消费者时，分发策略决定了谁更闲、谁更忙｜依据 Tutorials 2 与 Consumers 文档自绘</em></p>
+
+<div class="ver-note"><p><strong>版本不一致提示</strong></p>
+<ul>
+<li>分发逻辑与 3.x 一致：默认按消费者轮询（按条数），与处理能力无关。</li>
+<li>但「公平分发」的推荐手段变了：<code>basic.qos(1)</code> 仍然有效，但 4.3 起全局 QoS 弃用，务必用按消费者写法。</li>
+<li>quorum 队列有 delivery limit，反复 <code>basic.reject(requeue)</code> 达到上限后消息会被死信或丢弃——这是 3.x 没有的兜底。</li>
+</ul>
+</div>
+
+
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>说清默认轮询为什么会让某些消费者空转；</li>
+<li>用 <code>prefetch=1</code> 做按能力分发，并说清它的代价；</li>
+<li>解释 worker 掉线后未确认消息去哪了，以及为什么 <code>autoAck=true</code> 是丢消息的源头。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><ul>
+<li>第 15 讲的 prefetch 语义；</li>
+<li>第 05 讲的 unacked 与重投。</li>
+</ul>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>官方 Tutorials 2（Work Queues）把任务队列的目标写成「把耗时任务分给多个 worker，且不丢任务」。它在讲完默认分发后加了 <strong>Fair dispatch</strong> 一节：默认情况下 RabbitMQ 只是把第 n 条消息分给第 n 个消费者，不看谁还没处理完；如果某条消息很重，那个 worker 会一直忙，而其他 worker 闲着。</p>
+<p>解决办法就是官方给的两行：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">int</span> prefetchCount <span class="token operator">=</span> <span class="token number">1</span><span class="token punctuation">;</span>
+channel<span class="token punctuation">.</span><span class="token function">basicQos</span><span class="token punctuation">(</span>prefetchCount<span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<p>含义是「每个消费者最多一条未确认」，于是 broker 只把新任务给空闲的消费者——按能力分配。</p>
+<p>官方同一页还有一句必须记住的警告：把 <code>autoAck</code> 设为 true 时，「一旦 broker 把消息投给消费者，就认为已处理」；worker 在处理中崩溃，这条消息就永久丢失。</p>
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-轮询-vs-公平"><a href="#1-轮询-vs-公平" class="headerlink" title="1. 轮询 vs 公平"></a>1. 轮询 vs 公平</h3><pre class="line-numbers language-text" data-language="text"><code class="language-text">轮询（默认，无 prefetch 限制）：
+  msg1→W1  msg2→W2  msg3→W1  msg4→W2 ...
+  W1 手上全是 500ms 的任务，W2 全是 5ms → W2 空转
+
+prefetch=1：
+  W1 拿 msg1（未确认=1）→ broker 不再给 W1
+  W2 空闲 → 拿 msg2
+  W1 ack → 才有资格拿 msg3<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="2-prefetch-1-的代价"><a href="#2-prefetch-1-的代价" class="headerlink" title="2. prefetch&#x3D;1 的代价"></a>2. prefetch&#x3D;1 的代价</h3><p>官方也提醒过：如果所有 worker 都忙，新消息只能排队等；而网络 RTT 在每条消息上都要付一次。所以「公平」本质是拿吞吐换均衡——重任务、要求负载均衡时值得，轻任务、追求吞吐时反而该用更大的 prefetch。</p>
+<h3 id="3-worker-掉线后未确认消息去哪"><a href="#3-worker-掉线后未确认消息去哪" class="headerlink" title="3. worker 掉线后未确认消息去哪"></a>3. worker 掉线后未确认消息去哪</h3><p>channel&#x2F;connection 关闭时，该 channel 上所有未确认消息<strong>自动重新入队</strong>，可能被其他消费者拿到，并带 <code>redelivered=true</code> 标记。位置尽量回到原处，但如果期间有其他消费者并发 ack，会靠近队头。</p>
+<p>风险：如果所有 worker 都因为同一个「暂时性原因」nack+requeue，就会形成重投循环，烧网络与 CPU。官方建议消费者自己记录重投次数，超限后丢弃或延迟重投。quorum 队列还有 delivery limit 兜底。</p>
+<h3 id="4-扩缩容的真实体验"><a href="#4-扩缩容的真实体验" class="headerlink" title="4. 扩缩容的真实体验"></a>4. 扩缩容的真实体验</h3><p>加 worker：新消费者立刻参与分配（公平模式下立刻分到活）；减 worker：其未确认消息被回收重投，可能造成瞬时重复处理——业务必须幂等（第 23 讲）。</p>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">场景</div><div class="grid-cell">分发策略</div></div><div class="grid-row"><div class="grid-cell">任务耗时差异大（图片处理、报表）</div><div class="grid-cell"><code>basicQos(1)</code> 按能力分</div></div><div class="grid-row"><div class="grid-cell">任务轻且均匀（通知推送）</div><div class="grid-cell">prefetch 100+，追求吞吐</div></div><div class="grid-row"><div class="grid-cell">需要严格顺序</div><div class="grid-cell">单消费者或单 active consumer 队列</div></div><div class="grid-row"><div class="grid-cell">批量导入</div><div class="grid-cell">中等 prefetch + 幂等消费</div></div></div>
+
+<h2 id="六、示例代码"><a href="#六、示例代码" class="headerlink" title="六、示例代码"></a>六、示例代码</h2><p>官方 Tutorials 2 的 worker（含公平分发与手动确认，原文照录并保留注释）：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token comment">// 官方 Tutorials 2: Worker.java</span>
+channel<span class="token punctuation">.</span><span class="token function">basicQos</span><span class="token punctuation">(</span><span class="token number">1</span><span class="token punctuation">)</span><span class="token punctuation">;</span>                       <span class="token comment">// 公平分发：每个 worker 最多 1 条未确认</span>
+<span class="token class-name">System</span><span class="token punctuation">.</span>out<span class="token punctuation">.</span><span class="token function">println</span><span class="token punctuation">(</span><span class="token string">" [*] Waiting for messages. To exit press CTRL+C"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+
+<span class="token class-name">DeliverCallback</span> deliverCallback <span class="token operator">=</span> <span class="token punctuation">(</span>consumerTag<span class="token punctuation">,</span> delivery<span class="token punctuation">)</span> <span class="token operator">-></span> <span class="token punctuation">&#123;</span>
+    <span class="token class-name">String</span> message <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">String</span><span class="token punctuation">(</span>delivery<span class="token punctuation">.</span><span class="token function">getBody</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">,</span> <span class="token string">"UTF-8"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token class-name">System</span><span class="token punctuation">.</span>out<span class="token punctuation">.</span><span class="token function">println</span><span class="token punctuation">(</span><span class="token string">" [x] Received '"</span> <span class="token operator">+</span> message <span class="token operator">+</span> <span class="token string">"'"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token keyword">try</span> <span class="token punctuation">&#123;</span>
+        <span class="token function">doWork</span><span class="token punctuation">(</span>message<span class="token punctuation">)</span><span class="token punctuation">;</span>                   <span class="token comment">// 模拟耗时任务</span>
+    <span class="token punctuation">&#125;</span> <span class="token keyword">finally</span> <span class="token punctuation">&#123;</span>
+        <span class="token class-name">System</span><span class="token punctuation">.</span>out<span class="token punctuation">.</span><span class="token function">println</span><span class="token punctuation">(</span><span class="token string">" [x] Done"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        channel<span class="token punctuation">.</span><span class="token function">basicAck</span><span class="token punctuation">(</span>delivery<span class="token punctuation">.</span><span class="token function">getEnvelope</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">.</span><span class="token function">getDeliveryTag</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">,</span> <span class="token boolean">false</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token punctuation">&#125;</span>
+<span class="token punctuation">&#125;</span><span class="token punctuation">;</span>
+<span class="token keyword">boolean</span> autoAck <span class="token operator">=</span> <span class="token boolean">false</span><span class="token punctuation">;</span>                   <span class="token comment">// 官方：自动确认不安全</span>
+channel<span class="token punctuation">.</span><span class="token function">basicConsume</span><span class="token punctuation">(</span><span class="token constant">TASK_QUEUE_NAME</span><span class="token punctuation">,</span> autoAck<span class="token punctuation">,</span> deliverCallback<span class="token punctuation">,</span> consumerTag <span class="token operator">-></span> <span class="token punctuation">&#123;</span> <span class="token punctuation">&#125;</span><span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>对应的生产者（官方 <code>NewTask.java</code>，消息标为 persistent）：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token comment">// 官方 Tutorials 2: NewTask.java</span>
+channel<span class="token punctuation">.</span><span class="token function">basicPublish</span><span class="token punctuation">(</span><span class="token string">""</span><span class="token punctuation">,</span> <span class="token constant">TASK_QUEUE_NAME</span><span class="token punctuation">,</span>
+        <span class="token class-name">MessageProperties</span><span class="token punctuation">.</span><span class="token constant">PERSISTENT_TEXT_PLAIN</span><span class="token punctuation">,</span> message<span class="token punctuation">.</span><span class="token function">getBytes</span><span class="token punctuation">(</span><span class="token string">"UTF-8"</span><span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<p>自动确认的反例（仅用于说明风险，不要在生产使用）：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token comment">// 反例：autoAck=true，worker 崩溃则消息永久丢失（官方明确说明）</span>
+channel<span class="token punctuation">.</span><span class="token function">basicConsume</span><span class="token punctuation">(</span><span class="token constant">TASK_QUEUE_NAME</span><span class="token punctuation">,</span> <span class="token boolean">true</span><span class="token punctuation">,</span> deliverCallback<span class="token punctuation">,</span> consumerTag <span class="token operator">-></span> <span class="token punctuation">&#123;</span> <span class="token punctuation">&#125;</span><span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<h2 id="七、常见坑（官方明确限制-版本差异）"><a href="#七、常见坑（官方明确限制-版本差异）" class="headerlink" title="七、常见坑（官方明确限制&#x2F;版本差异）"></a>七、常见坑（官方明确限制&#x2F;版本差异）</h2><ol>
+<li><strong>不设 prefetch 就以为公平</strong>：默认轮询按条数，重任务会堵死某个 worker。</li>
+<li><strong><code>prefetch=1</code> 用在轻任务上</strong>：RTT 摊不开，吞吐掉一大截。</li>
+<li><strong><code>autoAck=true</code></strong>：官方直接定性为不安全，崩一个 worker 丢一批消息。</li>
+<li><strong>全员 nack 重投</strong>：形成投递风暴，需要重投计数 + quorum delivery limit。</li>
+<li><strong>以为缩容无损</strong>：未确认消息会重投，业务必须幂等。</li>
+</ol>
+<h2 id="八、课后小结"><a href="#八、课后小结" class="headerlink" title="八、课后小结"></a>八、课后小结</h2><ul>
+<li>默认分发按条数轮询，公平分发靠 <code>basicQos(1)</code>。</li>
+<li>公平是用吞吐换均衡，按任务耗选定。</li>
+<li><code>autoAck=true</code> 是丢消息的根源。</li>
+<li>消费者掉线，未确认消息自动回队并标 <code>redelivered</code>。</li>
+</ul>
+<h2 id="九、思考题"><a href="#九、思考题" class="headerlink" title="九、思考题"></a>九、思考题</h2><p><strong>1、两个 worker，W1 处理慢、W2 快，默认轮询会怎样？</strong></p>
+<p>参考回答：按条数平均分，W1 积压、W2 空转；改成 <code>prefetch=1</code> 后 W2 会持续接活。</p>
+<p><strong>2、worker 处理到一半进程被杀，消息会丢吗？</strong></p>
+<p>参考回答：<code>autoAck=false</code> 时不会，channel 关闭触发重投；<code>autoAck=true</code> 时会丢。</p>
+<p><strong>3、为什么说「公平分发」和「高吞吐」是一对矛盾？</strong></p>
+<p>参考回答：prefetch 小能均衡负载但每条都要等 RTT；prefetch 大吞吐高但分配跟着条数走，容易不均。</p>
+<h2 id="十、下一篇预告"><a href="#十、下一篇预告" class="headerlink" title="十、下一篇预告"></a>十、下一篇预告</h2><p><strong>下一篇标题</strong>：17 生产者确认（publisher confirm）。</p>
+<p><strong>一句话内容</strong>：<code>confirm.select</code> 与 deliveryTag、异步确认、<code>waitForConfirms</code> 的性能账，以及拒收&#x2F;未确认时的重发与幂等。</p>
+<p><strong>承接关系</strong>：消费侧的窗口讲完，回到发布侧——把「消息到底进没进 broker」变成可判断的事实。</p>
+<p><strong>跳转位置</strong>：<a href="/2026/11/13/middleware/rabbitmq/rabbitmq-17-publisher-confirm/">RMQ17 生产者确认</a></p>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>Tutorials 2（Work Queues &#x2F; Fair dispatch &#x2F; autoAck）：<a target="_blank" rel="noopener" href="https://www.rabbitmq.com/tutorials/tutorial-two-java">https://www.rabbitmq.com/tutorials/tutorial-two-java</a></li>
+<li>Consumers（重投与 redelivered）：<a target="_blank" rel="noopener" href="https://www.rabbitmq.com/docs/consumers">https://www.rabbitmq.com/docs/consumers</a></li>
+<li>Consumer Prefetch：<a target="_blank" rel="noopener" href="https://www.rabbitmq.com/docs/consumer-prefetch">https://www.rabbitmq.com/docs/consumer-prefetch</a></li>
+</ul>
+<p>上一篇：<a href="/2026/11/11/middleware/rabbitmq/rabbitmq-15-consumer-prefetch/">RMQ15 消费者预取与QoS</a> ｜ 下一篇：<a href="/2026/11/13/middleware/rabbitmq/rabbitmq-17-publisher-confirm/">RMQ17 生产者确认</a> ｜ <a href="/2026/10/27/middleware/rabbitmq/rabbitmq-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

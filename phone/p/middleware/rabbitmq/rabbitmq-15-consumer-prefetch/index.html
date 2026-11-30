@@ -1,0 +1,334 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>rabbitmq-15-消费者预取与QoS - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-11-11</span>
+  </div>
+
+  <h1 class="mb-title">rabbitmq-15-消费者预取与QoS</h1>
+  <div class="mb-sub">
+    分类：middleware · rabbitmq
+     ｜ 标签：系统课 · RabbitMQ · 消息队列
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-rabbitmq"></div>
+
+<h1 id="15-消费者预取与-QoS"><a href="#15-消费者预取与-QoS" class="headerlink" title="15 消费者预取与 QoS"></a>15 消费者预取与 QoS</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/rabbitmq/rmq-15-prefetch.svg" alt="prefetch 是一扇滑动窗口：未确认数到顶就停投；窗口按消费者计，不按 channel 计"></p>
+<p><em>RabbitMQ 有意偏离 AMQP 规范：<code>prefetch_count</code> 按每个消费者单独计｜依据 Consumer Prefetch 文档自绘</em></p>
+
+<div class="ver-note"><p><strong>版本不一致提示</strong></p>
+<ul>
+<li><strong>4.3 起全局（per-channel）QoS 被弃用并默认关闭</strong>：<code>basicQos(n, true)</code> 不再按 channel 汇总，官方要求改用按消费者（<code>global=false</code>）。</li>
+<li>RabbitMQ 对 AMQP 0-9-1 的偏离：规范里 <code>prefetch_count</code> 是 channel 内所有消费者共享，RabbitMQ 实现为<strong>每个新消费者单独计数</strong>。</li>
+<li>quorum 队列会把消费者 prefetch 上限压到 <strong>2000</strong>，防止 Raft 日志膨胀。</li>
+</ul>
+</div>
+
+
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>解释 prefetch 的计数单位，以及为什么按消费者计更合理；</li>
+<li>知道 <code>global=true</code> 在新版本里的真实状态；</li>
+<li>根据消息处理耗时给出 prefetch 的取值区间，而不是照抄网上的 250。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><ul>
+<li>第 05 讲的生命周期（unacked 状态）；</li>
+<li>第 14 讲的内存水位（未确认消息同样占 broker 内存）。</li>
+</ul>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>官方 Consumer Prefetch 页讲得很直白：AMQP 0-9-1 用 <code>basic.qos</code> 限制<strong>未确认消息数</strong>（prefetch count）。但 channel 不是理想的作用域——一个 channel 可能消费多个队列，为保证不超限，channel 与队列之间每条消息都要协调一次，「单机就慢，跨集群非常慢」。而实际用法里，「每个消费者一个限额」更自然。</p>
+<p>于是 RabbitMQ 做了偏离，官方给了对照表：</p>
+<p>| <code>prefetch_count</code> 在 AMQP 0-9-1 | 在 RabbitMQ |<br>| 共享给 channel 上所有消费者 | <strong>分别作用于 channel 上每个新消费者</strong> |</p>
+<p>官方另外两条硬信息：</p>
+<ul>
+<li><code>0</code> 表示<strong>不限制</strong>；</li>
+<li>全局（per-channel）QoS 自 <strong>4.3</strong> 起弃用、默认关闭，仅当显式允许该旧特性时才可用。</li>
+</ul>
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-窗口机制"><a href="#1-窗口机制" class="headerlink" title="1. 窗口机制"></a>1. 窗口机制</h3><pre class="line-numbers language-text" data-language="text"><code class="language-text">prefetch=10，某消费者：
+  unacked 0..9  → 持续投递
+  unacked = 10  → 停投，直到有 ack
+  ack 一条      → 立刻补投一条<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>改 prefetch 时若有消息在途，会出现短暂「超过新限额」的竞态，官方明确说明这是正常现象。</p>
+<h3 id="2-为什么不是越大越好"><a href="#2-为什么不是越大越好" class="headerlink" title="2. 为什么不是越大越好"></a>2. 为什么不是越大越好</h3><p>prefetch 大 → 单条慢任务不阻塞吞吐，但未确认消息在消费者堆内存里堆积，broker 侧也要为 unacked 记账；prefetch 小 → 公平性好、内存低，但 RTT 占比高、吞吐受限。官方还有一句直接结论：prefetch 提到 2000 与 300 在吞吐上没有实质差别——<strong>瓶颈在业务处理，不在窗口</strong>。</p>
+<h3 id="3-quorum-队列的-2000-上限"><a href="#3-quorum-队列的-2000-上限" class="headerlink" title="3. quorum 队列的 2000 上限"></a>3. quorum 队列的 2000 上限</h3><p>官方：quorum 队列把消费者 prefetch 上限压到 2000，用来限制 Raft 日志增长，同时还有确认超时机制。所以「prefetch&#x3D;0 无限制」在 quorum 上并不真的无限。</p>
+<h3 id="4-默认-prefetch"><a href="#4-默认-prefetch" class="headerlink" title="4. 默认 prefetch"></a>4. 默认 prefetch</h3><p>可以用 <code>rabbit.default_consumer_prefetch</code>（advanced.config）给未设置 prefetch 的消费者兜一个默认值——生产上建议显式设置，不依赖默认。</p>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">场景</div><div class="grid-cell">prefetch 建议</div><div class="grid-cell">理由</div></div><div class="grid-row"><div class="grid-cell">轻量、耗时 &lt; 5ms</div><div class="grid-cell">100–300</div><div class="grid-cell">靠批量摊薄 RTT</div></div><div class="grid-row"><div class="grid-cell">单条几百毫秒（IO&#x2F;远程调用）</div><div class="grid-cell">10–30</div><div class="grid-cell">平衡吞吐与内存</div></div><div class="grid-row"><div class="grid-cell">重任务（秒级、视频&#x2F;大文件）</div><div class="grid-cell">1–5</div><div class="grid-cell">避免单消费者独占一堆</div></div><div class="grid-row"><div class="grid-cell">多消费者、要求公平</div><div class="grid-cell">1</div><div class="grid-cell">见第 16 讲公平分发</div></div><div class="grid-row"><div class="grid-cell">quorum 队列</div><div class="grid-cell">不超过 2000</div><div class="grid-cell">broker 侧硬上限</div></div></div>
+
+<h2 id="六、示例代码"><a href="#六、示例代码" class="headerlink" title="六、示例代码"></a>六、示例代码</h2><p>官方 Consumer Prefetch 页的 Java 示例（原文照录）：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token comment">// 官方：单个消费者最多 10 条未确认</span>
+<span class="token class-name">Channel</span> channel <span class="token operator">=</span> <span class="token punctuation">.</span><span class="token punctuation">.</span><span class="token punctuation">.</span><span class="token punctuation">;</span>
+<span class="token class-name">Consumer</span> consumer <span class="token operator">=</span> <span class="token punctuation">.</span><span class="token punctuation">.</span><span class="token punctuation">.</span><span class="token punctuation">;</span>
+channel<span class="token punctuation">.</span><span class="token function">basicQos</span><span class="token punctuation">(</span><span class="token number">10</span><span class="token punctuation">)</span><span class="token punctuation">;</span> <span class="token comment">// Per consumer limit</span>
+channel<span class="token punctuation">.</span><span class="token function">basicConsume</span><span class="token punctuation">(</span><span class="token string">"my-queue"</span><span class="token punctuation">,</span> <span class="token boolean">false</span><span class="token punctuation">,</span> consumer<span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token comment">// 官方：0 表示不限制</span>
+channel<span class="token punctuation">.</span><span class="token function">basicQos</span><span class="token punctuation">(</span><span class="token number">0</span><span class="token punctuation">)</span><span class="token punctuation">;</span> <span class="token comment">// No limit for this consumer</span>
+channel<span class="token punctuation">.</span><span class="token function">basicConsume</span><span class="token punctuation">(</span><span class="token string">"my-queue"</span><span class="token punctuation">,</span> <span class="token boolean">false</span><span class="token punctuation">,</span> consumer<span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token comment">// 官方：同一 channel 上两个消费者各自独立 10 条</span>
+channel<span class="token punctuation">.</span><span class="token function">basicQos</span><span class="token punctuation">(</span><span class="token number">10</span><span class="token punctuation">)</span><span class="token punctuation">;</span> <span class="token comment">// Per consumer limit</span>
+channel<span class="token punctuation">.</span><span class="token function">basicConsume</span><span class="token punctuation">(</span><span class="token string">"my-queue1"</span><span class="token punctuation">,</span> <span class="token boolean">false</span><span class="token punctuation">,</span> consumer1<span class="token punctuation">)</span><span class="token punctuation">;</span>
+channel<span class="token punctuation">.</span><span class="token function">basicConsume</span><span class="token punctuation">(</span><span class="token string">"my-queue2"</span><span class="token punctuation">,</span> <span class="token boolean">false</span><span class="token punctuation">,</span> consumer2<span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>已弃用的全局写法（4.3 起默认关闭，仅作对照）：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token comment">// 官方标注 deprecated：per-channel 限额，4.3 起默认不可用</span>
+channel<span class="token punctuation">.</span><span class="token function">basicQos</span><span class="token punctuation">(</span><span class="token number">10</span><span class="token punctuation">,</span> <span class="token boolean">false</span><span class="token punctuation">)</span><span class="token punctuation">;</span> <span class="token comment">// Per consumer</span>
+channel<span class="token punctuation">.</span><span class="token function">basicQos</span><span class="token punctuation">(</span><span class="token number">15</span><span class="token punctuation">,</span> <span class="token boolean">true</span><span class="token punctuation">)</span><span class="token punctuation">;</span>  <span class="token comment">// Per channel</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<p>默认 prefetch 的服务端配置（官方 advanced.config 片段）：</p>
+<pre class="line-numbers language-erlang" data-language="erlang"><code class="language-erlang"><span class="token comment">%% advanced.config</span>
+<span class="token punctuation">[</span><span class="token punctuation">&#123;</span><span class="token atom">rabbit</span><span class="token punctuation">,</span> <span class="token punctuation">[</span><span class="token punctuation">&#123;</span><span class="token atom">default_consumer_prefetch</span><span class="token punctuation">,</span> <span class="token punctuation">&#123;</span><span class="token boolean">false</span><span class="token punctuation">,</span><span class="token number">250</span><span class="token punctuation">&#125;</span><span class="token punctuation">&#125;</span><span class="token punctuation">]</span><span class="token punctuation">&#125;</span><span class="token punctuation">]</span><span class="token punctuation">.</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<h2 id="七、常见坑（官方明确限制-版本差异）"><a href="#七、常见坑（官方明确限制-版本差异）" class="headerlink" title="七、常见坑（官方明确限制&#x2F;版本差异）"></a>七、常见坑（官方明确限制&#x2F;版本差异）</h2><ol>
+<li><strong>按 channel 理解 prefetch</strong>：RabbitMQ 是 per-consumer，多消费者会成倍放大总窗口。</li>
+<li><strong>继续用 <code>global=true</code></strong>：4.3 起默认失效，代码看着能跑但限额没生效。</li>
+<li><strong>把 prefetch 调大当性能优化</strong>：2000 与 300 没差别，真正瓶颈在业务。</li>
+<li><strong>prefetch&#x3D;0 + 慢消费者</strong>：内存堆在客户端，OOM 风险；quorum 上还会被 2000 截断。</li>
+<li><strong>忘记 autoAck 与 prefetch 互斥</strong>：自动确认没有「未确认」概念，prefetch 形同虚设。</li>
+</ol>
+<h2 id="八、课后小结"><a href="#八、课后小结" class="headerlink" title="八、课后小结"></a>八、课后小结</h2><ul>
+<li>prefetch 限的是未确认窗口，RabbitMQ 按消费者计。</li>
+<li>4.3 起 per-channel QoS 弃用，别再用 <code>global=true</code>。</li>
+<li>取值按处理耗时定，官方明确 2000 与 300 无实质差异。</li>
+<li>quorum 队列上限 2000，且 <code>0</code> 不等于无限。</li>
+</ul>
+<h2 id="九、思考题"><a href="#九、思考题" class="headerlink" title="九、思考题"></a>九、思考题</h2><p><strong>1、一个 channel 上挂了 3 个消费者，<code>basicQos(10)</code>，最多有多少条未确认？</strong></p>
+<p>参考回答：最多 30 条——RabbitMQ 按消费者各 10 条；AMQP 规范原意是 channel 共享 10 条。</p>
+<p><strong>2、消费者处理很慢，prefetch 从 50 调到 500，吞吐没变，原因？</strong></p>
+<p>参考回答：瓶颈在处理耗时与并发度，不在窗口；加大 prefetch 只会增加客户端内存与 broker 记账压力。</p>
+<p><strong>3、为什么 quorum 队列要压 prefetch 上限？</strong></p>
+<p>参考回答：防止单个消费者未确认过多导致 Raft 日志膨胀与内存失控，配合确认超时保护复制队列。</p>
+<h2 id="十、下一篇预告"><a href="#十、下一篇预告" class="headerlink" title="十、下一篇预告"></a>十、下一篇预告</h2><p><strong>下一篇标题</strong>：16 公平分发与多消费者。</p>
+<p><strong>一句话内容</strong>：默认轮询按条数分、不按能力分；<code>prefetch=1</code> 与 <code>autoAck=true</code> 的后果。</p>
+<p><strong>承接关系</strong>：prefetch 是窗口参数，这一讲看它在多消费者场景里的分配效果。</p>
+<p><strong>跳转位置</strong>：<a href="/2026/11/12/middleware/rabbitmq/rabbitmq-16-fair-dispatch/">RMQ16 公平分发与多消费者</a></p>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>Consumer Prefetch：<a target="_blank" rel="noopener" href="https://www.rabbitmq.com/docs/consumer-prefetch">https://www.rabbitmq.com/docs/consumer-prefetch</a></li>
+<li>Consumer Acknowledgements（autoAck 风险）：<a target="_blank" rel="noopener" href="https://www.rabbitmq.com/docs/confirms">https://www.rabbitmq.com/docs/confirms</a></li>
+<li>Quorum Queues（prefetch 上限与确认超时）：<a target="_blank" rel="noopener" href="https://www.rabbitmq.com/docs/quorum-queues">https://www.rabbitmq.com/docs/quorum-queues</a></li>
+</ul>
+<p>上一篇：<a href="/2026/11/10/middleware/rabbitmq/rabbitmq-14-lazy-queue/">RMQ14 惰性队列与内存告警</a> ｜ 下一篇：<a href="/2026/11/12/middleware/rabbitmq/rabbitmq-16-fair-dispatch/">RMQ16 公平分发与多消费者</a> ｜ <a href="/2026/10/27/middleware/rabbitmq/rabbitmq-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

@@ -1,0 +1,344 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>rabbitmq-19-消费者确认(ack/nack/requeue) - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-11-15</span>
+  </div>
+
+  <h1 class="mb-title">rabbitmq-19-消费者确认(ack/nack/requeue)</h1>
+  <div class="mb-sub">
+    分类：middleware · rabbitmq
+     ｜ 标签：系统课 · RabbitMQ · 消息队列
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-rabbitmq"></div>
+
+<h1 id="19-消费者确认：ack-nack-requeue"><a href="#19-消费者确认：ack-nack-requeue" class="headerlink" title="19 消费者确认：ack &#x2F; nack &#x2F; requeue"></a>19 消费者确认：ack &#x2F; nack &#x2F; requeue</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/rabbitmq/rmq-19-ack.svg" alt="三种确认方法的分工：ack 删除、reject 单条、nack 可批量；requeue 决定回队还是进死信"></p>
+<p><em>deliveryTag 是 channel 内的单调序号，确认必须回到同一个 channel｜依据 Consumer Acknowledgements 文档自绘</em></p>
+
+<div class="ver-note"><p><strong>版本不一致提示</strong></p>
+<ul>
+<li><code>basic.nack</code> 是 <strong>RabbitMQ 对 AMQP 0-9-1 的扩展</strong>，规范里只有 <code>basic.reject</code>（不支持批量）。</li>
+<li><strong>quorum 队列有 delivery limit（默认 20）</strong>：<code>basic.reject(requeue=true)</code> 计入次数，超限即死信或丢弃；<code>basic.nack</code> 不计入。</li>
+<li>quorum 队列还有<strong>确认超时</strong>（<code>consumer_timeout</code>，默认 30 分钟），到点未 ack 的 delivery 会被 broker 主动取消投递。</li>
+</ul>
+</div>
+
+
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>说清 deliveryTag 的作用域与「只能在同 channel 确认」的原因；</li>
+<li>区分 <code>basic.ack(multiple)</code>、<code>basic.reject</code>、<code>basic.nack(multiple, requeue)</code>；</li>
+<li>判断一条消息在 nack 后到底去了哪里：回队、进死信、还是被丢弃。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><ul>
+<li>第 05 讲的生命周期；</li>
+<li>第 16 讲的公平分发与未确认消息回收。</li>
+</ul>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>官方 Consumer Acknowledgements 页的定义：consumer 确认（ack）与 publisher confirm 是一对镜像机制，方向相反、互相独立；<strong>publisher confirm 完全不知道消费者</strong>，ack 也不知道 publisher。</p>
+<p>官方给出三条硬规则：</p>
+<ul>
+<li>deliveryTag <strong>按 channel 作用域内唯一</strong>，是从 1 单调增长的整数；</li>
+<li>必须在<strong>收到该 delivery 的同一个 channel</strong> 上确认，否则 <code>unknown delivery tag</code> 报错并关闭 channel；</li>
+<li>同一 tag 重复确认同样报 <code>PRECONDITION_FAILED - unknown delivery tag</code>。</li>
+</ul>
+<p>三种确认方法：</p>
+<ul>
+<li><code>basic.ack</code>：正向确认，带 <code>multiple</code> 字段；</li>
+<li><code>basic.nack</code>：RabbitMQ 扩展，带 <code>multiple</code> 与 <code>requeue</code>；</li>
+<li><code>basic.reject</code>：不能批量，只有 <code>requeue</code>。</li>
+</ul>
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-multiple-的语义"><a href="#1-multiple-的语义" class="headerlink" title="1. multiple 的语义"></a>1. multiple 的语义</h3><p>官方示例：channel 上 5、6、7、8 未确认，收到 <code>ack(delivery_tag=8, multiple=true)</code> → 5–8 全部确认；<code>multiple=false</code> 时只确认 8。</p>
+<p>批量确认能省网络往返，但<strong>风险是把没处理完的消息也确认掉</strong>，所以只在「同一批处理完再统一 ack」的场景用。</p>
+<h3 id="2-requeue-之后去哪"><a href="#2-requeue-之后去哪" class="headerlink" title="2. requeue 之后去哪"></a>2. requeue 之后去哪</h3><pre class="line-numbers language-text" data-language="text"><code class="language-text">reject/nack(requeue=true)  → 回到队列，尽量放回原位（并发时靠近队头）
+                             重投时 redelivered=true
+reject/nack(requeue=false) → 有 DLX 就进死信，没有就丢弃<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<p>官方还提醒：所有消费者同时因「暂时性原因」requeue，会形成 requeue&#x2F;redelivery 循环，烧带宽与 CPU；正确做法是记重投次数，超限丢弃或延迟重投（第 22 讲）。</p>
+<h3 id="3-quorum-的两个保护"><a href="#3-quorum-的两个保护" class="headerlink" title="3. quorum 的两个保护"></a>3. quorum 的两个保护</h3><ul>
+<li><strong>delivery limit</strong>：<code>basic.reject(requeue=true)</code> 累计超过上限（默认 20）后，消息被死信或丢弃——防止一条毒消息无限循环；</li>
+<li><strong>consumer_timeout</strong>：delivery 投出后 30 分钟未 ack，broker 强制取消该投递并把消息重新入队。长任务必须显式延长该配置，否则会被「半路截胡」。</li>
+</ul>
+<h3 id="4-自动确认的代价"><a href="#4-自动确认的代价" class="headerlink" title="4. 自动确认的代价"></a>4. 自动确认的代价</h3><p><code>autoAck=true</code> 时消息一写出 socket 就算交付完成；连接断开、进程崩溃都会永久丢。官方原文直接写「automatic acknowledgement 应被视为不安全」。</p>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">场景</div><div class="grid-cell">建议</div></div><div class="grid-row"><div class="grid-cell">短任务、可重试</div><div class="grid-cell"><code>ack(tag, false)</code>，逐条确认</div></div><div class="grid-row"><div class="grid-cell">批处理（10 条一批入库）</div><div class="grid-cell">最后一条 <code>ack(tag, true)</code>，注意本批必须真的都成功</div></div><div class="grid-row"><div class="grid-cell">依赖不可用、想稍后重试</div><div class="grid-cell"><code>nack(tag, false, true)</code> 或 <code>reject(tag, true)</code></div></div><div class="grid-row"><div class="grid-cell">格式错误、重试无意义</div><div class="grid-cell"><code>reject(tag, false)</code> 进 DLX</div></div><div class="grid-row"><div class="grid-cell">秒级以上的重任务</div><div class="grid-cell">确认超时内完成，或调大 <code>consumer_timeout</code></div></div></div>
+
+<h2 id="六、示例代码"><a href="#六、示例代码" class="headerlink" title="六、示例代码"></a>六、示例代码</h2><p>官方 Consumer Acknowledgements 页的 Java 示例（原文照录）：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token comment">// 官方：正向确认单条</span>
+<span class="token keyword">boolean</span> autoAck <span class="token operator">=</span> <span class="token boolean">false</span><span class="token punctuation">;</span>
+channel<span class="token punctuation">.</span><span class="token function">basicConsume</span><span class="token punctuation">(</span>queueName<span class="token punctuation">,</span> autoAck<span class="token punctuation">,</span> <span class="token string">"a-consumer-tag"</span><span class="token punctuation">,</span>
+        <span class="token keyword">new</span> <span class="token class-name">DefaultConsumer</span><span class="token punctuation">(</span>channel<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+            <span class="token annotation punctuation">@Override</span>
+            <span class="token keyword">public</span> <span class="token keyword">void</span> <span class="token function">handleDelivery</span><span class="token punctuation">(</span><span class="token class-name">String</span> consumerTag<span class="token punctuation">,</span>
+                                       <span class="token class-name">Envelope</span> envelope<span class="token punctuation">,</span>
+                                       <span class="token class-name">AMQP<span class="token punctuation">.</span>BasicProperties</span> properties<span class="token punctuation">,</span>
+                                       <span class="token keyword">byte</span><span class="token punctuation">[</span><span class="token punctuation">]</span> body<span class="token punctuation">)</span> <span class="token keyword">throws</span> <span class="token class-name">IOException</span> <span class="token punctuation">&#123;</span>
+                <span class="token keyword">long</span> deliveryTag <span class="token operator">=</span> envelope<span class="token punctuation">.</span><span class="token function">getDeliveryTag</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+                channel<span class="token punctuation">.</span><span class="token function">basicAck</span><span class="token punctuation">(</span>deliveryTag<span class="token punctuation">,</span> <span class="token boolean">false</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+            <span class="token punctuation">&#125;</span>
+        <span class="token punctuation">&#125;</span><span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token comment">// 官方：批量确认截至该 tag 的全部未确认</span>
+channel<span class="token punctuation">.</span><span class="token function">basicAck</span><span class="token punctuation">(</span>deliveryTag<span class="token punctuation">,</span> <span class="token boolean">true</span><span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token comment">// 官方：拒绝并丢弃（有 DLX 则进死信）</span>
+channel<span class="token punctuation">.</span><span class="token function">basicReject</span><span class="token punctuation">(</span>deliveryTag<span class="token punctuation">,</span> <span class="token boolean">false</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token comment">// 官方：拒绝并重新入队</span>
+channel<span class="token punctuation">.</span><span class="token function">basicReject</span><span class="token punctuation">(</span>deliveryTag<span class="token punctuation">,</span> <span class="token boolean">true</span><span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token comment">// 官方：nack 批量重新入队（multiple=true, requeue=true）</span>
+channel<span class="token punctuation">.</span><span class="token function">basicNack</span><span class="token punctuation">(</span>deliveryTag<span class="token punctuation">,</span> <span class="token boolean">true</span><span class="token punctuation">,</span> <span class="token boolean">true</span><span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<h2 id="七、常见坑（官方明确限制-版本差异）"><a href="#七、常见坑（官方明确限制-版本差异）" class="headerlink" title="七、常见坑（官方明确限制&#x2F;版本差异）"></a>七、常见坑（官方明确限制&#x2F;版本差异）</h2><ol>
+<li><strong>在别的 channel 上 ack</strong>：unknown delivery tag，channel 直接关。</li>
+<li><strong>重复 ack</strong>：同样报 unknown delivery tag，不是幂等操作。</li>
+<li><strong>批量 ack 掩盖失败</strong>：中途失败也一起确认，等于丢数据。</li>
+<li><strong>毒消息无限 requeue</strong>：classic 队列没有次数上限，必须自己计数；quorum 靠 delivery limit 兜底。</li>
+<li><strong>长任务超时</strong>：<code>consumer_timeout</code> 默认 30 分钟，超时会被强制重投，业务出现「重复执行」。</li>
+<li><strong>用 <code>autoAck</code> 追吞吐</strong>：官方定性不安全。</li>
+</ol>
+<h2 id="八、课后小结"><a href="#八、课后小结" class="headerlink" title="八、课后小结"></a>八、课后小结</h2><ul>
+<li>tag 按 channel 计，确认必须回原 channel，且不能重复。</li>
+<li><code>multiple</code> 批量确认省 RTT，但会掩盖失败。</li>
+<li><code>requeue=true</code> 回队并标 <code>redelivered</code>；<code>false</code> 走死信或丢弃。</li>
+<li>quorum 有 delivery limit 与确认超时两道保护。</li>
+</ul>
+<h2 id="九、思考题"><a href="#九、思考题" class="headerlink" title="九、思考题"></a>九、思考题</h2><p><strong>1、consumer 收到 tag&#x3D;7，处理失败但不确定是否可重试，应该 nack 还是 reject？</strong></p>
+<p>参考回答：都可，区别在批量能力：单条用 <code>reject(7, true)</code>；若想同时处理多条用 <code>nack(7, true, true)</code>。quorum 下 reject 计入 delivery limit，nack 不计。</p>
+<p><strong>2、为什么「所有消费者都 requeue」很危险？</strong></p>
+<p>参考回答：会形成 requeue&#x2F;redelivery 循环，消息被反复投递，消耗带宽与 CPU，业务也永远推不动；需要退避或计数后落死信。</p>
+<p><strong>3、批处理场景最后一条 <code>ack(multiple=true)</code> 的前提是什么？</strong></p>
+<p>参考回答：本批每条都已成功处理且可安全删除；任何一条失败都不能用批量确认掩盖。</p>
+<h2 id="十、下一篇预告"><a href="#十、下一篇预告" class="headerlink" title="十、下一篇预告"></a>十、下一篇预告</h2><p><strong>下一篇标题</strong>：20 持久化与可靠性边界。</p>
+<p><strong>一句话内容</strong>：把 durable、persistent、confirm、ack 四个条件拼起来，画出「消息可能丢」的每一个窗口。</p>
+<p><strong>承接关系</strong>：确认机制讲完，下一讲把这些零件组装成一条真正不丢的链路。</p>
+<p><strong>跳转位置</strong>：<a href="/2026/11/16/middleware/rabbitmq/rabbitmq-20-durability-boundary/">RMQ20 持久化与可靠性边界</a></p>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>Consumer Acknowledgements：<a target="_blank" rel="noopener" href="https://www.rabbitmq.com/docs/confirms">https://www.rabbitmq.com/docs/confirms</a></li>
+<li>Quorum Queues（delivery limit 与 consumer timeout）：<a target="_blank" rel="noopener" href="https://www.rabbitmq.com/docs/quorum-queues">https://www.rabbitmq.com/docs/quorum-queues</a></li>
+<li>Consumers：<a target="_blank" rel="noopener" href="https://www.rabbitmq.com/docs/consumers">https://www.rabbitmq.com/docs/consumers</a></li>
+</ul>
+<p>上一篇：<a href="/2026/11/14/middleware/rabbitmq/rabbitmq-18-tx-and-return/">RMQ18 事务与mandatory与return</a> ｜ 下一篇：<a href="/2026/11/16/middleware/rabbitmq/rabbitmq-20-durability-boundary/">RMQ20 持久化与可靠性边界</a> ｜ <a href="/2026/10/27/middleware/rabbitmq/rabbitmq-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

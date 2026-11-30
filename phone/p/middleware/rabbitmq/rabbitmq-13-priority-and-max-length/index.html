@@ -1,0 +1,335 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>rabbitmq-13-优先级队列与长度限制 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-11-09</span>
+  </div>
+
+  <h1 class="mb-title">rabbitmq-13-优先级队列与长度限制</h1>
+  <div class="mb-sub">
+    分类：middleware · rabbitmq
+     ｜ 标签：系统课 · RabbitMQ · 消息队列
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-rabbitmq"></div>
+
+<h1 id="13-优先级队列与长度限制"><a href="#13-优先级队列与长度限制" class="headerlink" title="13 优先级队列与长度限制"></a>13 优先级队列与长度限制</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/rabbitmq/rmq-13-priority-maxlength.svg" alt="优先级把队列拆成多个小队列；长度限制的三条溢出路径：丢队头、拒收、拒收并死信"></p>
+<p><em>优先级是「入队排序」，长度限制是「削峰闸门」；两者都在声明期定死｜依据 Queues 与 Queue Length 文档自绘</em></p>
+
+<div class="ver-note"><p><strong>版本不一致提示</strong></p>
+<ul>
+<li><code>x-max-priority</code>、<code>x-queue-type</code> 都只能在声明时设置，之后不能改；优先级队列 4.x 对 classic 与 quorum 都支持，但取值上限不同（classic 255 &#x2F; quorum 32）。</li>
+<li><code>overflow</code> 三种取值 <code>drop-head</code>（默认）&#x2F; <code>reject-publish</code> &#x2F; <code>reject-publish-dlx</code> 在 4.x 未变；开启 confirm 时 <code>reject-publish</code> 会收到 <code>basic.nack</code>。</li>
+<li>官方明确建议优先级数量用 <strong>1–10</strong>，配置更多会消耗更多资源（Erlang 进程）。</li>
+</ul>
+</div>
+
+
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>声明优先级队列并解释「为什么不要开 100 个优先级」；</li>
+<li>说清 <code>x-max-length</code> &#x2F; <code>x-max-length-bytes</code> 的计数口径（哪些消息不算）；</li>
+<li>在 <code>drop-head</code> &#x2F; <code>reject-publish</code> &#x2F; <code>reject-publish-dlx</code> 三种溢出策略里做出选择。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><ul>
+<li>第 11 讲队列声明的参数语义；</li>
+<li>第 12 讲 TTL（两者常组合做削峰）。</li>
+</ul>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>官方 Queues 页对优先级的描述：这是<strong>可选特性</strong>，只有通过可选参数配置了「最大优先级数」的队列才会排序；发布方用消息属性里的 <code>priority</code> 指定级别。官方建议 <strong>1 到 10</strong>，因为「使用更多优先级会消耗更多资源（Erlang 进程）」。</p>
+<p>官方 Queue Length Limit 页对长度限制的描述：可以按<strong>消息条数</strong>、按<strong>字节数</strong>（只算消息体，不含属性与开销）、或两者同时设置；两种方式（policy 与 x-arguments）同时存在时，<strong>数值小的那个生效</strong>；条数与字节两个限制都设，<strong>先撞到哪个算哪个</strong>。</p>
+<p>计数口径的关键细节：</p>
+<ul>
+<li>classic 队列：只有 <strong>ready</strong> 状态的消息计入；</li>
+<li>quorum 队列：还会把延迟消息（含延迟重投）与「等待至少一次死信」的消息计入；</li>
+<li><strong>未被消费者确认的消息（unacked）不计入</strong>。</li>
+</ul>
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-优先级怎么实现"><a href="#1-优先级怎么实现" class="headerlink" title="1. 优先级怎么实现"></a>1. 优先级怎么实现</h3><p>broker 在队列内部按优先级维护多个子队列，消费时先取高级别。代价有两块：每个优先级对应一组常驻结构（Erlang 进程&#x2F;内存），以及同一优先级内仍是 FIFO——所以<strong>低优先级的消息可能被饿死</strong>，别用优先级做业务分层，只用来做「同质消息里挑重要的先做」。</p>
+<h3 id="2-溢出行为"><a href="#2-溢出行为" class="headerlink" title="2. 溢出行为"></a>2. 溢出行为</h3><pre class="line-numbers language-text" data-language="text"><code class="language-text">队列已满（长度或字节先到限）
+├─ drop-head（默认）：删队头最老的消息，新消息照收
+├─ reject-publish：拒收新消息；开 confirm 时发布方收到 basic.nack
+└─ reject-publish-dlx：拒收并把这批新消息死信到 DLX<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>注意 <code>reject-publish</code> 的官方细节：一条消息投到多个队列，只要<strong>任一队列拒收</strong>，channel 就给发布方 nack，但消息仍会进入其他能接纳的队列。所以「nack 了就等于没发出去」是错的。</p>
+<h3 id="3-长度限制做削峰，不做业务淘汰"><a href="#3-长度限制做削峰，不做业务淘汰" class="headerlink" title="3. 长度限制做削峰，不做业务淘汰"></a>3. 长度限制做削峰，不做业务淘汰</h3><p>用 max-length 挡住「消费者挂了、生产者还在灌」这种场景，让队列占用有上限；用它做「只保留最近 N 条」的业务语义很危险——被丢的消息没人知道，也没有死信可查（除 <code>reject-publish-dlx</code>）。</p>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">场景</div><div class="grid-cell">建议</div></div><div class="grid-row"><div class="grid-cell">通知类消息分紧急&#x2F;普通</div><div class="grid-cell"><code>x-max-priority=2~5</code>，别开 10 以上</div></div><div class="grid-row"><div class="grid-cell">防止堆积打爆磁盘</div><div class="grid-cell"><code>x-max-length-bytes</code> + 告警</div></div><div class="grid-row"><div class="grid-cell">不允许丢、但可以拒收</div><div class="grid-cell"><code>overflow=reject-publish-dlx</code>，拒收的进死信可重放</div></div><div class="grid-row"><div class="grid-cell">允许丢最老的</div><div class="grid-cell">保持默认 <code>drop-head</code></div></div></div>
+
+<h2 id="六、示例代码"><a href="#六、示例代码" class="headerlink" title="六、示例代码"></a>六、示例代码</h2><p>官方 Queue Length 文档给的声明写法（原文照录）：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token comment">// 官方 Queue Length 文档：最多 10 条消息</span>
+<span class="token class-name">Map</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token class-name">String</span><span class="token punctuation">,</span> <span class="token class-name">Object</span><span class="token punctuation">></span></span> args <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">HashMap</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token class-name">String</span><span class="token punctuation">,</span> <span class="token class-name">Object</span><span class="token punctuation">></span></span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+args<span class="token punctuation">.</span><span class="token function">put</span><span class="token punctuation">(</span><span class="token string">"x-max-length"</span><span class="token punctuation">,</span> <span class="token number">10</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+channel<span class="token punctuation">.</span><span class="token function">queueDeclare</span><span class="token punctuation">(</span><span class="token string">"myqueue"</span><span class="token punctuation">,</span> <span class="token boolean">false</span><span class="token punctuation">,</span> <span class="token boolean">false</span><span class="token punctuation">,</span> <span class="token boolean">false</span><span class="token punctuation">,</span> args<span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>加上字节上限与溢出策略（<code>x-overflow</code> 取值与 policy 一致）：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token comment">// 长度 + 字节双上限，拒收新消息而不是丢老的</span>
+<span class="token class-name">Map</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token class-name">String</span><span class="token punctuation">,</span> <span class="token class-name">Object</span><span class="token punctuation">></span></span> args <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">HashMap</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token punctuation">></span></span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+args<span class="token punctuation">.</span><span class="token function">put</span><span class="token punctuation">(</span><span class="token string">"x-max-length"</span><span class="token punctuation">,</span> <span class="token number">100000</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+args<span class="token punctuation">.</span><span class="token function">put</span><span class="token punctuation">(</span><span class="token string">"x-max-length-bytes"</span><span class="token punctuation">,</span> <span class="token number">268435456</span><span class="token punctuation">)</span><span class="token punctuation">;</span>   <span class="token comment">// 256 MiB</span>
+args<span class="token punctuation">.</span><span class="token function">put</span><span class="token punctuation">(</span><span class="token string">"x-overflow"</span><span class="token punctuation">,</span> <span class="token string">"reject-publish"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+channel<span class="token punctuation">.</span><span class="token function">queueDeclare</span><span class="token punctuation">(</span><span class="token string">"q.order.event"</span><span class="token punctuation">,</span> <span class="token boolean">true</span><span class="token punctuation">,</span> <span class="token boolean">false</span><span class="token punctuation">,</span> <span class="token boolean">false</span><span class="token punctuation">,</span> args<span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>优先级队列（声明期定死）：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token comment">// 优先级队列：0 为普通，1~5 递增优先（官方建议区间 1~10）</span>
+<span class="token class-name">Map</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token class-name">String</span><span class="token punctuation">,</span> <span class="token class-name">Object</span><span class="token punctuation">></span></span> args <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">HashMap</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token punctuation">></span></span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+args<span class="token punctuation">.</span><span class="token function">put</span><span class="token punctuation">(</span><span class="token string">"x-max-priority"</span><span class="token punctuation">,</span> <span class="token number">5</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+channel<span class="token punctuation">.</span><span class="token function">queueDeclare</span><span class="token punctuation">(</span><span class="token string">"q.notify"</span><span class="token punctuation">,</span> <span class="token boolean">true</span><span class="token punctuation">,</span> <span class="token boolean">false</span><span class="token punctuation">,</span> <span class="token boolean">false</span><span class="token punctuation">,</span> args<span class="token punctuation">)</span><span class="token punctuation">;</span>
+
+<span class="token class-name">AMQP<span class="token punctuation">.</span>BasicProperties</span> props <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">AMQP<span class="token punctuation">.</span>BasicProperties<span class="token punctuation">.</span>Builder</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">.</span><span class="token function">priority</span><span class="token punctuation">(</span><span class="token number">3</span><span class="token punctuation">)</span><span class="token punctuation">.</span><span class="token function">build</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+channel<span class="token punctuation">.</span><span class="token function">basicPublish</span><span class="token punctuation">(</span><span class="token string">""</span><span class="token punctuation">,</span> <span class="token string">"q.notify"</span><span class="token punctuation">,</span> props<span class="token punctuation">,</span> body<span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>官方推荐的 policy 写法（两处数值取小）：</p>
+<pre class="line-numbers language-bash" data-language="bash"><code class="language-bash">rabbitmqctl set_policy my-pol <span class="token string">"^two-messages$"</span> <span class="token string">'&#123;"max-length":2,"overflow":"reject-publish"&#125;'</span> --apply-to queues
+rabbitmqctl set_policy my-pol <span class="token string">"^one-meg$"</span> <span class="token string">'&#123;"max-length-bytes":1048576&#125;'</span> --apply-to queues<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<h2 id="七、常见坑（官方明确限制-版本差异）"><a href="#七、常见坑（官方明确限制-版本差异）" class="headerlink" title="七、常见坑（官方明确限制&#x2F;版本差异）"></a>七、常见坑（官方明确限制&#x2F;版本差异）</h2><ol>
+<li><strong>unacked 不计入长度</strong>：消费者卡住时队列「看起来没满」，实际消息都在 unacked 里。</li>
+<li><strong><code>reject-publish</code> 误以为全丢</strong>：只拒收该队列，其它队列照收。</li>
+<li><strong>优先级开太多</strong>：资源成倍涨，收益递减；官方建议 1–10。</li>
+<li><strong>想用 max-length 做业务淘汰</strong>：丢的消息不可见、不可追溯。</li>
+<li><strong>以为能改优先级数</strong>：声明期参数，改不了，只能重建队列。</li>
+</ol>
+<h2 id="八、课后小结"><a href="#八、课后小结" class="headerlink" title="八、课后小结"></a>八、课后小结</h2><ul>
+<li>优先级是可选特性，声明期定最大值，官方建议 1–10。</li>
+<li>长度限制只算 ready（quorum 另算延迟与待死信），unacked 不算。</li>
+<li>三种溢出：丢队头、拒收、拒收并死信；confirm 下拒收会给 nack。</li>
+<li>长度限制的正确用途是保护 broker 资源。</li>
+</ul>
+<h2 id="九、思考题"><a href="#九、思考题" class="headerlink" title="九、思考题"></a>九、思考题</h2><p><strong>1、队列 <code>x-max-length=1000</code>，当前 ready&#x3D;1000、unacked&#x3D;800，再来消息会怎样？</strong></p>
+<p>参考回答：默认 <code>drop-head</code> 下会丢队头最老的消息腾位置；因为 unacked 不计入，队列实际持有 1800 条。</p>
+<p><strong>2、为什么 <code>reject-publish</code> 下发布方会 nack，但消息仍可能被消费？</strong></p>
+<p>参考回答：多队列路由时只要有一个队列拒收就 nack；其余队列接收了这条消息，仍会投给它们的消费者。</p>
+<p><strong>3、用优先级队列做「VIP 用户优先」要注意什么？</strong></p>
+<p>参考回答：低优先级可能长期饥饿，且优先级数越多资源越贵；更稳的做法是 VIP 走独立队列 + 独立消费者池。</p>
+<h2 id="十、下一篇预告"><a href="#十、下一篇预告" class="headerlink" title="十、下一篇预告"></a>十、下一篇预告</h2><p><strong>下一篇标题</strong>：14 惰性队列与内存告警。</p>
+<p><strong>一句话内容</strong>：<code>lazy</code> 模式在 4.x 已经不再支持，那内存怎么控？看 classic v2 的落盘行为与内存水位告警。</p>
+<p><strong>承接关系</strong>：长度限制是主动设闸，内存告警是 broker 自己的被动保护，两者一起构成资源防线。</p>
+<p><strong>跳转位置</strong>：<a href="/2026/11/10/middleware/rabbitmq/rabbitmq-14-lazy-queue/">RMQ14 惰性队列与内存告警</a></p>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>Queues（Priorities 段落）：<a target="_blank" rel="noopener" href="https://www.rabbitmq.com/docs/queues">https://www.rabbitmq.com/docs/queues</a></li>
+<li>Queue Length Limit：<a target="_blank" rel="noopener" href="https://www.rabbitmq.com/docs/maxlength">https://www.rabbitmq.com/docs/maxlength</a></li>
+<li>Consumer Priorities：<a target="_blank" rel="noopener" href="https://www.rabbitmq.com/docs/consumer-priorities">https://www.rabbitmq.com/docs/consumer-priorities</a></li>
+</ul>
+<p>上一篇：<a href="/2026/11/08/middleware/rabbitmq/rabbitmq-12-message-ttl/">RMQ12 消息TTL与队列过期</a> ｜ 下一篇：<a href="/2026/11/10/middleware/rabbitmq/rabbitmq-14-lazy-queue/">RMQ14 惰性队列与内存告警</a> ｜ <a href="/2026/10/27/middleware/rabbitmq/rabbitmq-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>
