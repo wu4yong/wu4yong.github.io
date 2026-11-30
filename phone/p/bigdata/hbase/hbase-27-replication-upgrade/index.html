@@ -1,0 +1,333 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>hbase-27-复制与集群升级 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-11-28</span>
+  </div>
+
+  <h1 class="mb-title">hbase-27-复制与集群升级</h1>
+  <div class="mb-sub">
+    分类：bigdata · hbase
+     ｜ 标签：系统课 · HBase · 大数据
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-hbase"></div>
+
+<h1 id="27-复制与集群升级"><a href="#27-复制与集群升级" class="headerlink" title="27 复制与集群升级"></a>27 复制与集群升级</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/hbase/hbase-27-replication-upgrade.svg" alt="复制是异步的，升级是有顺序的"></p>
+<p><em>把这两件事当成运维契约来写，而不是临时任务｜依据 Reference Guide 复制与升级章自绘</em></p>
+
+<div class="ver-note"><p><strong>版本不一致提示</strong></p>
+<ul>
+<li>复制在列族级开启：<code>REPLICATION_SCOPE =&gt; 1</code>，配合 <code>add_peer</code> 指定对端 ZK。</li>
+<li>复制端点（ReplicationEndpoint）可自定义，默认走 HBase 原生复制，也可接 Kafka 等。</li>
+<li>3.0 延续 2.x 的复制框架，双向复制需处理回环（源集群 ID 用于去环）。</li>
+<li>滚动升级对角色的顺序、兼容矩阵与版本回退窗口，都要以官方升级说明为准。</li>
+</ul>
+</div>
+
+
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>理解复制的语义边界：最终一致、可能重复、可能乱序；</li>
+<li>会配置列族级复制与 peer，并监控积压；</li>
+<li>记住滚动升级的顺序与回退原则。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><ul>
+<li>08 讲的 WAL（复制的数据源）；</li>
+<li>25 讲的调优（复制的额外开销）；</li>
+<li>23 讲的迁移（复制是长期方案，快照是搬家用）。</li>
+</ul>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>官方 <em>Replication</em> 章的定义是：把源集群 WAL 中的编辑（Edit）异步推送到目标集群，按列族开关控制。它的定位是<strong>灾备与读扩展</strong>，不是强一致同步。</p>
+<p><em>Upgrade</em> 章则强调滚动升级：逐台替换，靠 HBase 自身的版本兼容与状态机保证集群在升级期间持续可用。</p>
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-复制的三个语义事实"><a href="#1-复制的三个语义事实" class="headerlink" title="1. 复制的三个语义事实"></a>1. 复制的三个语义事实</h3><ul>
+<li><strong>异步</strong>：有延迟，延迟大小取决于网络与对端处理速度；</li>
+<li><strong>可能重复</strong>：失败重推会产生重复写入，目标端按 RowKey 覆盖是幂等的，但要能容忍「同键多版本」；</li>
+<li><strong>可能乱序</strong>：多 Region 并行推送，跨 Region 的先后不保证。</li>
+</ul>
+<p>所以业务侧要么接受最终一致，要么靠对账补齐。</p>
+<h3 id="2-配置面"><a href="#2-配置面" class="headerlink" title="2. 配置面"></a>2. 配置面</h3><ul>
+<li>列族 <code>REPLICATION_SCOPE=1</code> 表示参与复制；</li>
+<li><code>add_peer &#39;id&#39;, &#39;zk1,zk2:2181:/hbase&#39;</code> 指定对端；</li>
+<li>双向复制要两边都配 peer，靠集群 ID 去环；</li>
+<li>复制队列积压是最直接的延迟证据。</li>
+</ul>
+<h3 id="3-滚动升级的顺序"><a href="#3-滚动升级的顺序" class="headerlink" title="3. 滚动升级的顺序"></a>3. 滚动升级的顺序</h3><div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">阶段</div><div class="grid-cell">动作</div><div class="grid-cell">注意</div></div><div class="grid-row"><div class="grid-cell">准备</div><div class="grid-cell">读升级说明、确认兼容矩阵</div><div class="grid-cell">版本跨度大要分步升</div></div><div class="grid-row"><div class="grid-cell">备份</div><div class="grid-cell">快照 + 配置与脚本归档</div><div class="grid-cell">有可回滚点</div></div><div class="grid-row"><div class="grid-cell">升级</div><div class="grid-cell">逐台替换角色进程</div><div class="grid-cell">观察 Region 恢复与复制积压</div></div><div class="grid-row"><div class="grid-cell">验证</div><div class="grid-cell">读写、复制、compaction、索引</div><div class="grid-cell">全部通过才切流量</div></div><div class="grid-row"><div class="grid-cell">收尾</div><div class="grid-cell">清理临时配置、更新手册</div><div class="grid-cell">记录耗时与问题</div></div></div>
+
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ul>
+<li><strong>异地灾备</strong>：主集群向备集群复制，故障时切读；</li>
+<li><strong>读写分离</strong>：分析任务读备集群，避免影响主集群；</li>
+<li><strong>双活</strong>：双向复制，需处理冲突与回环；</li>
+<li><strong>大版本升级</strong>：先在同版本测试集群演练，再滚动主集群。</li>
+</ul>
+<h2 id="六、示例代码"><a href="#六、示例代码" class="headerlink" title="六、示例代码"></a>六、示例代码</h2><pre class="line-numbers language-bash" data-language="bash"><code class="language-bash"><span class="token comment"># 27 —— 开启列族复制</span>
+<span class="token builtin class-name">echo</span> <span class="token string">"alter 'order_detail', &#123;NAME => 'info', REPLICATION_SCOPE => 1&#125;"</span> <span class="token operator">|</span> hbase shell <span class="token parameter variable">-n</span>
+
+<span class="token comment"># 27 —— 添加对端并查看</span>
+<span class="token builtin class-name">echo</span> <span class="token string">"add_peer '1', 'target-zk1,target-zk2:2181:/hbase'"</span> <span class="token operator">|</span> hbase shell <span class="token parameter variable">-n</span>
+<span class="token builtin class-name">echo</span> <span class="token string">"list_peers"</span> <span class="token operator">|</span> hbase shell <span class="token parameter variable">-n</span>
+<span class="token builtin class-name">echo</span> <span class="token string">"status_replication '1'"</span> <span class="token operator">|</span> hbase shell <span class="token parameter variable">-n</span>
+
+<span class="token comment"># 27 —— 查看复制队列积压（UI 与指标均可）</span>
+<span class="token builtin class-name">echo</span> <span class="token string">"status 'replication'"</span> <span class="token operator">|</span> hbase shell <span class="token parameter variable">-n</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-markup" data-language="markup"><code class="language-markup"><span class="token comment">&lt;!-- 27 —— 复制相关配置（hbase-site.xml 片段） --></span>
+<span class="token tag"><span class="token tag"><span class="token punctuation">&lt;</span>property</span><span class="token punctuation">></span></span><span class="token tag"><span class="token tag"><span class="token punctuation">&lt;</span>name</span><span class="token punctuation">></span></span>replication.source.ratio<span class="token tag"><span class="token tag"><span class="token punctuation">&lt;/</span>name</span><span class="token punctuation">></span></span><span class="token tag"><span class="token tag"><span class="token punctuation">&lt;</span>value</span><span class="token punctuation">></span></span>0.2<span class="token tag"><span class="token tag"><span class="token punctuation">&lt;/</span>value</span><span class="token punctuation">></span></span><span class="token tag"><span class="token tag"><span class="token punctuation">&lt;/</span>property</span><span class="token punctuation">></span></span>
+<span class="token tag"><span class="token tag"><span class="token punctuation">&lt;</span>property</span><span class="token punctuation">></span></span><span class="token tag"><span class="token tag"><span class="token punctuation">&lt;</span>name</span><span class="token punctuation">></span></span>replication.source.sleepforretries<span class="token tag"><span class="token tag"><span class="token punctuation">&lt;/</span>name</span><span class="token punctuation">></span></span><span class="token tag"><span class="token tag"><span class="token punctuation">&lt;</span>value</span><span class="token punctuation">></span></span>1000<span class="token tag"><span class="token tag"><span class="token punctuation">&lt;/</span>value</span><span class="token punctuation">></span></span><span class="token tag"><span class="token tag"><span class="token punctuation">&lt;/</span>property</span><span class="token punctuation">></span></span>
+<span class="token tag"><span class="token tag"><span class="token punctuation">&lt;</span>property</span><span class="token punctuation">></span></span><span class="token tag"><span class="token tag"><span class="token punctuation">&lt;</span>name</span><span class="token punctuation">></span></span>hbase.replication.rpc.waitforwal<span class="token tag"><span class="token tag"><span class="token punctuation">&lt;/</span>name</span><span class="token punctuation">></span></span><span class="token tag"><span class="token tag"><span class="token punctuation">&lt;</span>value</span><span class="token punctuation">></span></span>true<span class="token tag"><span class="token tag"><span class="token punctuation">&lt;/</span>value</span><span class="token punctuation">></span></span><span class="token tag"><span class="token tag"><span class="token punctuation">&lt;/</span>property</span><span class="token punctuation">></span></span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-bash" data-language="bash"><code class="language-bash"><span class="token comment"># 27 —— 滚动升级：逐台停止与启动（示例：单台 RS）</span>
+hbase-daemon.sh stop regionserver
+<span class="token comment"># 替换发行包、同步配置</span>
+hbase-daemon.sh start regionserver
+<span class="token function">sleep</span> <span class="token number">60</span> <span class="token operator">&amp;&amp;</span> <span class="token function">curl</span> <span class="token parameter variable">-s</span> http://<span class="token variable"><span class="token variable">$(</span><span class="token function">hostname</span><span class="token variable">)</span></span>:16030/jmx?qry<span class="token operator">=</span>Hadoop:service<span class="token operator">=</span>HBase,name<span class="token operator">=</span>RegionServer,sub<span class="token operator">=</span>Server <span class="token operator">|</span> <span class="token function">head</span> <span class="token parameter variable">-5</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h2 id="七、常见坑（官方明确限制）"><a href="#七、常见坑（官方明确限制）" class="headerlink" title="七、常见坑（官方明确限制）"></a>七、常见坑（官方明确限制）</h2><ol>
+<li><strong>把复制当同步</strong>：读备集群读到旧数据，业务以为是 bug。</li>
+<li><strong>双向复制不做去环</strong>：数据在两集群间来回弹。</li>
+<li><strong>不监控复制队列</strong>：延迟堆积到几小时才发现。</li>
+<li><strong>升级前不做快照</strong>：出问题没有回滚点。</li>
+<li><strong>跳过兼容矩阵直接跨大版本</strong>：RegionServer 起不来或数据不可读。</li>
+<li><strong>升级期间改 schema</strong>：状态机与复制链路同时变动，故障定位困难。</li>
+</ol>
+<h2 id="八、课后小结"><a href="#八、课后小结" class="headerlink" title="八、课后小结"></a>八、课后小结</h2><ul>
+<li>复制的三个语义事实：异步、可重复、可乱序，靠幂等与对账兜底。</li>
+<li>列族级开关 + peer，双向复制必须去环。</li>
+<li>滚动升级：读文档 → 备份 → 逐台 → 验证 → 收尾。</li>
+</ul>
+<h2 id="九、思考题"><a href="#九、思考题" class="headerlink" title="九、思考题"></a>九、思考题</h2><p><strong>1、为什么复制可能产生重复数据？</strong></p>
+<p>参考回答：推送失败会重试，重试成功但确认丢失时会再推一次；目标端按 RowKey 覆盖写使结果幂等，但同键多版本仍可能出现。</p>
+<p><strong>2、双向复制为什么需要集群 ID 去环？</strong></p>
+<p>参考回答：两个集群互为源与目标，若不标记数据来源，一条编辑会在两集群间无限往返，集群 ID 用于丢弃「本集群产生又回来」的编辑。</p>
+<p><strong>3、滚动升级期间为什么不能改 schema？</strong></p>
+<p>参考回答：升级过程中新老版本并存，schema 变更会让两侧对表结构的理解不一致，且复制链路与状态机同时变动，出问题难以归因。</p>
+<h2 id="十、下一篇预告"><a href="#十、下一篇预告" class="headerlink" title="十、下一篇预告"></a>十、下一篇预告</h2><p>本篇为该系列收官。回到 <a href="/2026/08/12/bigdata/hbase/hbase-00-series-index/">总目录</a> 按模块复盘，或继续下一个大数据系列课。</p>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>复制：<a target="_blank" rel="noopener" href="https://hbase.apache.org/book.html#replication">https://hbase.apache.org/book.html#replication</a></li>
+<li>升级：<a target="_blank" rel="noopener" href="https://hbase.apache.org/book.html#upgrading">https://hbase.apache.org/book.html#upgrading</a></li>
+<li>版本发布：<a target="_blank" rel="noopener" href="https://hbase.apache.org/downloads.html">https://hbase.apache.org/downloads.html</a></li>
+</ul>
+<p>上一篇：<a href="/2026/11/24/bigdata/hbase/hbase-26-troubleshooting/">HBASE26 故障排查</a> ｜ 下一篇：系列完结 ｜ <a href="/2026/08/12/bigdata/hbase/hbase-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

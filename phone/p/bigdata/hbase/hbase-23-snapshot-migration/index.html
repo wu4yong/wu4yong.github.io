@@ -1,0 +1,337 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>hbase-23-Snapshot 与集群迁移 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-11-12</span>
+  </div>
+
+  <h1 class="mb-title">hbase-23-Snapshot 与集群迁移</h1>
+  <div class="mb-sub">
+    分类：bigdata · hbase
+     ｜ 标签：系统课 · HBase · 大数据
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-hbase"></div>
+
+<h1 id="23-Snapshot-与集群迁移"><a href="#23-Snapshot-与集群迁移" class="headerlink" title="23 Snapshot 与集群迁移"></a>23 Snapshot 与集群迁移</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/hbase/hbase-23-snapshot-migration.svg" alt="先冻结一份元数据，再谈搬迁"></p>
+<p><em>快照几乎不复制数据，这也决定了它不能当备份兜底｜依据 Reference Guide Snapshot 与运维章自绘</em></p>
+
+<div class="ver-note"><p><strong>版本不一致提示</strong></p>
+<ul>
+<li>快照相关命令在 shell 中为 <code>snapshot</code>，API 为 <code>Admin.snapshot(protobuf.SnapshotDescription)</code>。</li>
+<li>快照文件存放在 <code>hbase.rootdir</code> 下的 <code>.hbase-snapshot/</code>，与 HDFS 布局强相关。</li>
+<li><code>ExportSnapshot</code> 是 MR 作业，需要目标集群 HDFS 可达（或经中间 HDFS）。</li>
+<li>2.x 起快照支持 namespace 级与 table 级；过期快照通过 <code>hbase.snapshot.expire.master</code> 清理。</li>
+</ul>
+</div>
+
+
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>理解快照的指针语义与它的能力边界；</li>
+<li>会走一遍「建快照 → 导出 → 恢复」的完整链路；</li>
+<li>能在四种迁移方式之间做取舍。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><ul>
+<li>07 讲的 HFile；</li>
+<li>10 讲的 compaction（快照与文件的引用关系）；</li>
+<li>21 讲的 MR（<code>ExportSnapshot</code> 是 MR 作业）。</li>
+</ul>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>官方 <em>Snapshot</em> 章定义为「表在某时刻的元数据副本 + 对当时 HFile 的引用列表」。建快照是<strong>元数据操作</strong>，不复制数据文件，所以秒级完成。</p>
+<p>注意它的两个含义：</p>
+<ul>
+<li>快照期间写入不会改变快照看到的内容（旧文件被引用，compaction 不能删它们）；</li>
+<li>快照<strong>不是异地备份</strong>：它和原数据在同一 HDFS，集群整体损坏时一起没。</li>
+</ul>
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-与文件的关系"><a href="#1-与文件的关系" class="headerlink" title="1. 与文件的关系"></a>1. 与文件的关系</h3><ul>
+<li>建快照时记录当前 StoreFile 列表；</li>
+<li>之后的 compaction 若涉及被引用的文件，先复制（或标记保留）再合并；</li>
+<li>删除快照后，被引用的孤立文件才可清理。</li>
+</ul>
+<p>这也解释了「表上有快照时 compaction 变慢」的现象。</p>
+<h3 id="2-restore-与-clone-的区别"><a href="#2-restore-与-clone-的区别" class="headerlink" title="2. restore 与 clone 的区别"></a>2. restore 与 clone 的区别</h3><div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">操作</div><div class="grid-cell">行为</div><div class="grid-cell">前置条件</div></div><div class="grid-row"><div class="grid-cell">restore_snapshot</div><div class="grid-cell">把表回滚到快照状态</div><div class="grid-cell">表必须先 disable</div></div><div class="grid-row"><div class="grid-cell">clone_snapshot</div><div class="grid-cell">用快照建一张新表</div><div class="grid-cell">新表名不能冲突</div></div><div class="grid-row"><div class="grid-cell">export_snapshot</div><div class="grid-cell">把快照文件拷到目标集群</div><div class="grid-cell">目标 HDFS 可达</div></div></div>
+
+<h3 id="3-迁移四法"><a href="#3-迁移四法" class="headerlink" title="3. 迁移四法"></a>3. 迁移四法</h3><ul>
+<li><strong>快照 + ExportSnapshot</strong>：整表搬迁首选，速度快、对源集群影响小；</li>
+<li><strong>CopyTable</strong>：走 MR 逐行读，可做时间范围增量；</li>
+<li><strong>Replication</strong>：持续异步复制，适合长期双活；</li>
+<li><strong>Bulk Load</strong>：离线灌历史数据，需要预分区。</li>
+</ul>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ul>
+<li><strong>集群搬迁</strong>：快照导出到新集群，切流量前做一次增量补齐；</li>
+<li><strong>升级前备份</strong>：快照 + 导出到另一套 HDFS，作为可回滚点；</li>
+<li><strong>灰度验证</strong>：clone 一份数据到测试集群跑新逻辑；</li>
+<li><strong>误删恢复</strong>：有快照才能恢复到某个时间点，没有就只剩备份。</li>
+</ul>
+<h2 id="六、示例代码"><a href="#六、示例代码" class="headerlink" title="六、示例代码"></a>六、示例代码</h2><pre class="line-numbers language-bash" data-language="bash"><code class="language-bash"><span class="token comment"># 23 —— 建快照并查看</span>
+<span class="token builtin class-name">echo</span> <span class="token string">"snapshot 'order_detail', 'order_20261112'"</span> <span class="token operator">|</span> hbase shell <span class="token parameter variable">-n</span>
+<span class="token builtin class-name">echo</span> <span class="token string">"list_snapshots"</span> <span class="token operator">|</span> hbase shell <span class="token parameter variable">-n</span>
+
+<span class="token comment"># 23 —— 导出到目标集群的 HDFS</span>
+hbase org.apache.hadoop.hbase.mapreduce.ExportSnapshot <span class="token punctuation">\</span>
+  <span class="token parameter variable">-snapshot</span> order_20261112 -copy-to hdfs://target-nn:8020/hbase
+
+<span class="token comment"># 23 —— 目标集群恢复（clone 成新表，或 restore 回原表）</span>
+<span class="token builtin class-name">echo</span> <span class="token string">"clone_snapshot 'order_20261112', 'order_detail_v2'"</span> <span class="token operator">|</span> hbase shell <span class="token parameter variable">-n</span>
+
+<span class="token comment"># 23 —— restore 必须先 disable</span>
+<span class="token builtin class-name">echo</span> <span class="token string">"disable 'order_detail'"</span> <span class="token operator">|</span> hbase shell <span class="token parameter variable">-n</span>
+<span class="token builtin class-name">echo</span> <span class="token string">"restore_snapshot 'order_20261112'"</span> <span class="token operator">|</span> hbase shell <span class="token parameter variable">-n</span>
+<span class="token builtin class-name">echo</span> <span class="token string">"enable 'order_detail'"</span> <span class="token operator">|</span> hbase shell <span class="token parameter variable">-n</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-bash" data-language="bash"><code class="language-bash"><span class="token comment"># 23 —— CopyTable 做时间范围增量</span>
+hbase org.apache.hadoop.hbase.mapreduce.CopyTable <span class="token punctuation">\</span>
+  <span class="token parameter variable">--starttime</span><span class="token operator">=</span><span class="token number">1757000000000</span> <span class="token parameter variable">--endtime</span><span class="token operator">=</span><span class="token number">1759600000000</span> <span class="token punctuation">\</span>
+  <span class="token parameter variable">--peer.adr</span><span class="token operator">=</span>target-zk:2181:/hbase order_detail<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h2 id="七、常见坑（官方明确限制）"><a href="#七、常见坑（官方明确限制）" class="headerlink" title="七、常见坑（官方明确限制）"></a>七、常见坑（官方明确限制）</h2><ol>
+<li><strong>把快照当异地备份</strong>：同集群同 HDFS，集群故障一起丢。</li>
+<li><strong>restore 前忘记 disable</strong>：命令直接报错。</li>
+<li><strong>删除快照后以为文件立刻释放</strong>：被 clone 表引用的文件仍在。</li>
+<li><strong>表上有快照还跑大 compaction</strong>：compaction 要先保留旧文件，耗时翻倍。</li>
+<li><strong><code>ExportSnapshot</code> 在业务高峰跑</strong>：MR 抢网络与磁盘带宽。</li>
+<li><strong>迁移后不校验行数</strong>：只有 count 与抽样对得上，才算迁完。</li>
+</ol>
+<h2 id="八、课后小结"><a href="#八、课后小结" class="headerlink" title="八、课后小结"></a>八、课后小结</h2><ul>
+<li>快照是元数据 + 文件引用，秒级生成、几无复制。</li>
+<li>restore 回滚原表要 disable；clone 是另起新表。</li>
+<li>整表搬迁首选快照导出，增量补齐再切流量。</li>
+</ul>
+<h2 id="九、思考题"><a href="#九、思考题" class="headerlink" title="九、思考题"></a>九、思考题</h2><p><strong>1、为什么建快照几乎不耗时间？</strong></p>
+<p>参考回答：它只写元数据（表结构与当前 StoreFile 列表），不复制任何数据文件，文件的实际拷贝发生在 compaction 或导出时。</p>
+<p><strong>2、有快照的表为什么 compaction 会更慢？</strong></p>
+<p>参考回答：被快照引用的文件不能直接删除，compaction 要先复制或保留这些文件，IO 与空间开销都增加。</p>
+<p><strong>3、迁移窗口内如何保证不丢数据？</strong></p>
+<p>参考回答：导出快照后记录时间点，同时停写或开启双写；切换前用 CopyTable 或复制把该时间点之后的数据补齐，再校验行数与抽样。</p>
+<h2 id="十、下一篇预告"><a href="#十、下一篇预告" class="headerlink" title="十、下一篇预告"></a>十、下一篇预告</h2><p><strong>下一篇标题</strong>：24 监控与核心指标。</p>
+<p><strong>一句话内容</strong>：先分清是请求慢还是机器慢，再谈调参。</p>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>快照：<a target="_blank" rel="noopener" href="https://hbase.apache.org/book.html#snapshots">https://hbase.apache.org/book.html#snapshots</a></li>
+<li>ExportSnapshot：<a target="_blank" rel="noopener" href="https://hbase.apache.org/book.html#snapshots.export">https://hbase.apache.org/book.html#snapshots.export</a></li>
+<li>CopyTable：<a target="_blank" rel="noopener" href="https://hbase.apache.org/book.html#copy.table">https://hbase.apache.org/book.html#copy.table</a></li>
+</ul>
+<p>上一篇：<a href="/2026/11/08/bigdata/hbase/hbase-22-hive-phoenix/">HBASE22 Hive 与 Phoenix 集成</a> ｜ 下一篇：<a href="/2026/11/16/bigdata/hbase/hbase-24-monitoring/">HBASE24 监控与核心指标</a> ｜ <a href="/2026/08/12/bigdata/hbase/hbase-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>
