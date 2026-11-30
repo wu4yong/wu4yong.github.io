@@ -1,0 +1,315 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>rocketmq-19-文件清理与磁盘水位 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-12-22</span>
+  </div>
+
+  <h1 class="mb-title">rocketmq-19-文件清理与磁盘水位</h1>
+  <div class="mb-sub">
+    分类：middleware · rocketmq
+     ｜ 标签：系统课 · 运维 · RocketMQ · 存储清理
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-rocketmq"></div>
+
+<h1 id="19-文件清理与磁盘水位"><a href="#19-文件清理与磁盘水位" class="headerlink" title="19 文件清理与磁盘水位"></a>19 文件清理与磁盘水位</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/rocketmq/rmqk-19-retention.svg" alt="按节点统一管理存储时长，按文件粒度删除"></p>
+<p><em>超过保留时长就删，与是否消费无关；粒度是文件，不是消息｜依据官方《消息存储和清理机制》文档自绘</em></p>
+
+<div class="ver-note"><p><strong>版本不一致提示</strong></p>
+<ul>
+<li>存储时长按<strong>节点</strong>统一管理，不支持按主题或队列单独设置；官方对此给了明确定位与理由。</li>
+<li>默认保留时长以 <code>fileReservedTime</code>（小时）等 Broker 配置为准，具体默认值以发行包配置与源码为参考。</li>
+<li>文件删除是「按文件」推进，因此队列的 <code>MinOffset</code> 会成段跳变，这解释了第 12 讲的位点现象。</li>
+</ul>
+</div>
+
+
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>说清「按时长、按节点、按文件」这三个关键词；</li>
+<li>解释「存储与是否消费无关」为什么是必要的设计取舍；</li>
+<li>会算容量：日增消息量 × 保留时长 + 余量。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><ul>
+<li>第 05 讲：CommitLog 单文件默认 1GB；</li>
+<li>第 12 讲：MinOffset&#x2F;MaxOffset 会随清理递增；</li>
+<li>会做基础容量估算。</li>
+</ul>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>官方把这件事叫<strong>消息存储和过期清理机制</strong>，它回答三个问题：以什么维度判定、以什么粒度管理、超限如何处理。</p>
+<p><strong>判定依据：存储时长。</strong> 节点对外承诺一个存储时长，期内消息都保留，<strong>无论是否被消费</strong>；超期即清理。</p>
+<p><strong>管理粒度：节点，不是主题或队列。</strong> 官方给了两条理由：</p>
+<ul>
+<li>二级组织（统一物理日志 + 轻量逻辑队列）带来顺序读写与高吞吐，代价就是不能按主题&#x2F;队列单独管时长；</li>
+<li>即使按主题分文件，底层仍是共享存储介质，容量风险依旧，反而会打破 SLA；正确做法是把不同存储时长的消息放到不同集群。</li>
+</ul>
+<p><strong>与消费状态无关：</strong> 若按「未消费就保留」，堆积时存储会无限膨胀，直接影响新消息写入。统一按时长管理，让业务能明确判断消息生命周期。</p>
+<p><strong>清理粒度：文件。</strong> 删除时以文件为单位推进，因此队列的最小位点会成段跳，而不是一条条退。</p>
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-为什么位点会「跳」"><a href="#1-为什么位点会「跳」" class="headerlink" title="1. 为什么位点会「跳」"></a>1. 为什么位点会「跳」</h3><p>文件被整段删除后，该文件覆盖的区间全部失效，<code>MinOffset</code> 直接跳到下一个文件的起点。这解释了为什么「昨天还能消费的消息今天报不存在」（第 05 讲）。</p>
+<h3 id="2-磁盘水位与清理时机"><a href="#2-磁盘水位与清理时机" class="headerlink" title="2. 磁盘水位与清理时机"></a>2. 磁盘水位与清理时机</h3><p>清理在两种情况下触发：超过保留时长、或磁盘使用率超过水位。水位触发时会提前删除最老的文件——<strong>业务以为的 72 小时，在水位告警时可能只剩 48 小时</strong>。所以容量规划必须按水位线，而不是按保留时长。</p>
+<h3 id="3-容量怎么算"><a href="#3-容量怎么算" class="headerlink" title="3. 容量怎么算"></a>3. 容量怎么算</h3><p>单机日增数据量 ≈ 每秒写入 × 消息平均大小 × 86400；所需容量 ≈ 日增 × 保留天数 × 副本数 × 安全系数（1.3 左右）。再留出水位余量，才是磁盘规格。</p>
+<h3 id="4-不同时长要分集群"><a href="#4-不同时长要分集群" class="headerlink" title="4. 不同时长要分集群"></a>4. 不同时长要分集群</h3><p>官方明确建议：不同存储时长的消息，通过不同集群分离治理。把「7 天」和「30 分钟」混在一个集群，只能按最短的那个规划容量，或者承受水位提前清数据。</p>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">场景</div><div class="grid-cell">保留策略</div><div class="grid-cell">注意点</div><div class="grid-cell">说明</div></div><div class="grid-row"><div class="grid-cell">订单消息</div><div class="grid-cell">3–7 天</div><div class="grid-cell">与对账窗口对齐</div><div class="grid-cell">超期无法回溯</div></div><div class="grid-row"><div class="grid-cell">日志&#x2F;埋点</div><div class="grid-cell">数小时</div><div class="grid-cell">高日增，按水位规划</div><div class="grid-cell">可丢，可降保留</div></div><div class="grid-row"><div class="grid-cell">审计消息</div><div class="grid-cell">30 天+</div><div class="grid-cell">单独集群</div><div class="grid-cell">不与业务混部</div></div><div class="grid-row"><div class="grid-cell">大促峰值</div><div class="grid-cell">临时扩容</div><div class="grid-cell">水位提前触发</div><div class="grid-cell">估算峰值日增</div></div><div class="grid-row"><div class="grid-cell">故障恢复</div><div class="grid-cell">保留期即窗口</div><div class="grid-cell">超期补不回来</div><div class="grid-cell">备份&#x2F;补发预案</div></div></div>
+
+<h2 id="六、示例代码（配置要点）"><a href="#六、示例代码（配置要点）" class="headerlink" title="六、示例代码（配置要点）"></a>六、示例代码（配置要点）</h2><pre class="line-numbers language-properties" data-language="properties"><code class="language-properties"><span class="token comment"># 消息在磁盘保留时长（小时），超过即被清理</span>
+<span class="token key attr-name">fileReservedTime</span><span class="token punctuation">=</span><span class="token value attr-value">72</span>
+<span class="token comment"># 磁盘使用水位（百分比），超过会提前清理最老文件</span>
+<span class="token key attr-name">diskMaxUsedSpaceRatio</span><span class="token punctuation">=</span><span class="token value attr-value">88</span>
+<span class="token comment"># 单文件大小，决定删除的「段」有多长</span>
+<span class="token key attr-name">mappedFileSizeCommitLog</span><span class="token punctuation">=</span><span class="token value attr-value">1073741824</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>查看当前位点与文件情况：</p>
+<pre class="line-numbers language-bash" data-language="bash"><code class="language-bash">mqadmin topicStatus <span class="token parameter variable">-n</span> <span class="token number">192.168</span>.1.1:9876 <span class="token parameter variable">-t</span> OrderTopic
+<span class="token comment"># 关注 minOffset 是否成段跳变，说明有文件被清理</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<h2 id="七、常见坑"><a href="#七、常见坑" class="headerlink" title="七、常见坑"></a>七、常见坑</h2><ol>
+<li><strong>按主题想单独设保留时长</strong>：官方不支持，只能分集群。</li>
+<li><strong>以为没消费的消息不会被删</strong>：与消费状态无关。</li>
+<li><strong>水位触发提前删数据</strong>：保留时长不是承诺下限。</li>
+<li><strong>容量按平均值算</strong>：峰值日增会让水位瞬间告警。</li>
+<li><strong>超期后才想补消费</strong>：位点已失效，消息已物理删除。</li>
+</ol>
+<h2 id="八、课后小结"><a href="#八、课后小结" class="headerlink" title="八、课后小结"></a>八、课后小结</h2><ul>
+<li>判定用时长、粒度用节点、删除用文件。</li>
+<li>与消费状态无关，避免堆积撑爆磁盘。</li>
+<li>水位会提前清理，容量要留余量。</li>
+<li>不同保留时长分集群治理。</li>
+</ul>
+<h2 id="九、思考题"><a href="#九、思考题" class="headerlink" title="九、思考题"></a>九、思考题</h2><p><strong>1、为什么「未消费就保留」反而危险？</strong></p>
+<p>参考回答：堆积不可控，存储会持续膨胀直至写不进去，影响面从单个消费组扩大到整个集群。</p>
+<p><strong>2、为什么删除粒度是文件而不是消息？</strong></p>
+<p>参考回答：顺序写文件才能高吞吐；按消息删除需要随机寻址与索引维护，代价远高于整段回收。</p>
+<p><strong>3、磁盘水位 88% 意味着什么？</strong></p>
+<p>参考回答：一旦越过，Broker 会提前清理最老文件以自保，业务侧的实际保留窗口会小于配置值。</p>
+<h2 id="十、下一篇预告"><a href="#十、下一篇预告" class="headerlink" title="十、下一篇预告"></a>十、下一篇预告</h2><p><strong>下一篇标题</strong>：20 刷盘策略与可靠性边界。</p>
+<p><strong>一句话内容</strong>：异步刷盘、同步刷盘分别丢了什么、OS 页缓存扮演什么角色，以及「发送成功」到底等于落到哪。</p>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>消息存储和清理机制：<a target="_blank" rel="noopener" href="https://rocketmq.apache.org/zh/docs/featureBehavior/11messagestorepolicy">https://rocketmq.apache.org/zh/docs/featureBehavior/11messagestorepolicy</a></li>
+<li>参数限制：<a target="_blank" rel="noopener" href="https://rocketmq.apache.org/zh/docs/quickStart/03parameter">https://rocketmq.apache.org/zh/docs/quickStart/03parameter</a></li>
+<li>运维管理：<a target="_blank" rel="noopener" href="https://rocketmq.apache.org/zh/docs/deploymentOperations/01operations">https://rocketmq.apache.org/zh/docs/deploymentOperations/01operations</a></li>
+</ul>
+<p>上一篇：<a href="/2026/12/21/middleware/rocketmq/rocketmq-18-failover/">RMQK18 故障切换与脑裂防护</a> ｜ 下一篇：<a href="/2026/12/23/middleware/rocketmq/rocketmq-20-flush/">RMQK20 刷盘策略与可靠性边界</a> ｜ <a href="/2026/12/03/middleware/rocketmq/rocketmq-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

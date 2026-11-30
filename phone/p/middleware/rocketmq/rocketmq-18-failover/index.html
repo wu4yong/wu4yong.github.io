@@ -1,0 +1,308 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>rocketmq-18-故障切换与脑裂防护 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-12-21</span>
+  </div>
+
+  <h1 class="mb-title">rocketmq-18-故障切换与脑裂防护</h1>
+  <div class="mb-sub">
+    分类：middleware · rocketmq
+     ｜ 标签：系统课 · 高可用 · RocketMQ
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-rocketmq"></div>
+
+<h1 id="18-故障切换与脑裂防护"><a href="#18-故障切换与脑裂防护" class="headerlink" title="18 故障切换与脑裂防护"></a>18 故障切换与脑裂防护</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/rocketmq/rmqk-18-failover.svg" alt="切换窗口的三类事故与止血动作"></p>
+<p><em>双主、路由滞后、位点回退：切换本身不难，难的是切换期间写进哪、读自哪｜依据官方部署与运维文档自绘</em></p>
+
+<div class="ver-note"><p><strong>版本不一致提示</strong></p>
+<ul>
+<li>经典主从没有选主协议，人工切主时必须先确认旧主「已停写」，否则就是双主。</li>
+<li>DLedger &#x2F; Controller 由协议决定唯一 Leader，脑裂概率大幅降低，但网络分区仍可能造成短暂不可用。</li>
+<li>各版本对「备机可读」的支持程度不同，切读前先在测试环境验证。</li>
+</ul>
+</div>
+
+
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>说出切换窗口的三种典型事故及触发条件；</li>
+<li>会写一份「切主检查清单」，避免双主写入；</li>
+<li>知道位点回退会造成什么、怎么发现。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><ul>
+<li>第 16 讲：经典主从与同步双写；</li>
+<li>第 17 讲：DLedger &#x2F; Controller 的选主；</li>
+<li>第 12 讲：位点只增不减，但主备之间可能不一致。</li>
+</ul>
+<h2 id="三、理论讲解"><a href="#三、理论讲解" class="headerlink" title="三、理论讲解"></a>三、理论讲解</h2><p>切换不是「把流量换一台机器」这么简单，官方部署文档里那些「缺点」其实就是切换窗口的风险清单：主宕机期间消息不可订阅、主盘同坏会丢少量、备机不能自动切主。把这些翻译成事故类型就是三类。</p>
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-双主写入（最贵的事故）"><a href="#1-双主写入（最贵的事故）" class="headerlink" title="1. 双主写入（最贵的事故）"></a>1. 双主写入（最贵的事故）</h3><p>人工把备提为主，但旧主其实没死（只是网络分区或进程假死），恢复后两边同时接受写入：消息分裂、位点各自前进、消费者按路由各拿一半。</p>
+<p>止血顺序：先隔离旧主（下线或禁止写入）→ 再确认新主位点 → 最后恢复流量。永远不要「先恢复流量再排查」。</p>
+<h3 id="2-路由滞后"><a href="#2-路由滞后" class="headerlink" title="2. 路由滞后"></a>2. 路由滞后</h3><p>NameServer 路由靠 Broker 定时上报 + 客户端定时拉取，切换后一段时间内客户端仍指向旧地址，表现为连接失败或发送超时。SDK 重试能兜住一部分，但业务要接受短时失败率上升。</p>
+<h3 id="3-位点回退与消费重复"><a href="#3-位点回退与消费重复" class="headerlink" title="3. 位点回退与消费重复"></a>3. 位点回退与消费重复</h3><p>主备位点不共享。若切到备机，备机保存的是自己的消费进度，可能比主更早 → 重放；也可能因为复制延迟导致部分消息从未到达备机 → 缺失。两者都不会报错，只会在对账时暴露。</p>
+<h3 id="4-脑裂的概率与代价"><a href="#4-脑裂的概率与代价" class="headerlink" title="4. 脑裂的概率与代价"></a>4. 脑裂的概率与代价</h3><p>有选主协议（DLedger &#x2F; Controller）时，多数派机制天然拒绝双主；但网络分区可能导致「少数派不可写」，表现为可用性下降而不是数据分裂——这是更安全的方向。</p>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">现象</div><div class="grid-cell">可能原因</div><div class="grid-cell">先做什么</div><div class="grid-cell">后做什么</div></div><div class="grid-row"><div class="grid-cell">同一订单被处理两次</div><div class="grid-cell">切主后位点回退</div><div class="grid-cell">停消费组</div><div class="grid-cell">核对位点、修幂等</div></div><div class="grid-row"><div class="grid-cell">发送成功率骤降</div><div class="grid-cell">路由未刷新</div><div class="grid-cell">看 NameServer 路由</div><div class="grid-cell">客户端重连&#x2F;重试</div></div><div class="grid-row"><div class="grid-cell">两个主都在写</div><div class="grid-cell">旧主未隔离</div><div class="grid-cell">隔离旧主</div><div class="grid-cell">核对两边位点</div></div><div class="grid-row"><div class="grid-cell">消费卡住不动</div><div class="grid-cell">新主无该队列数据</div><div class="grid-cell">查 DLedger 多数派</div><div class="grid-cell">恢复节点补齐</div></div><div class="grid-row"><div class="grid-cell">消息「丢了」</div><div class="grid-cell">异步复制 + 主盘损坏</div><div class="grid-cell">查保留期与备份</div><div class="grid-cell">补发&#x2F;对账</div></div></div>
+
+<h2 id="六、示例代码（运维动作）"><a href="#六、示例代码（运维动作）" class="headerlink" title="六、示例代码（运维动作）"></a>六、示例代码（运维动作）</h2><p>切主前的只读核对，先确认旧主真的没在写：</p>
+<pre class="line-numbers language-bash" data-language="bash"><code class="language-bash"><span class="token comment"># 看集群与主备状态（brokerId=0 为主）</span>
+mqadmin clusterList <span class="token parameter variable">-n</span> <span class="token number">192.168</span>.1.1:9876
+<span class="token comment"># 看主题位点区间，记录切换前 maxOffset</span>
+mqadmin topicStatus <span class="token parameter variable">-n</span> <span class="token number">192.168</span>.1.1:9876 <span class="token parameter variable">-t</span> OrderTopic
+<span class="token comment"># 看消费组进度，记录切换前位点</span>
+mqadmin consumerProgress <span class="token parameter variable">-n</span> <span class="token number">192.168</span>.1.1:9876 <span class="token parameter variable">-g</span> OrderGroup<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>切主后核对位点是否回退（回退即为重放信号）：</p>
+<pre class="line-numbers language-bash" data-language="bash"><code class="language-bash">mqadmin consumerProgress <span class="token parameter variable">-n</span> <span class="token number">192.168</span>.1.1:9876 <span class="token parameter variable">-g</span> OrderGroup<span aria-hidden="true" class="line-numbers-rows"><span></span></span></code></pre>
+
+<h2 id="七、常见坑"><a href="#七、常见坑" class="headerlink" title="七、常见坑"></a>七、常见坑</h2><ol>
+<li><strong>切主不复核位点</strong>：重放与缺失都无感，直到对账。</li>
+<li><strong>旧主直接拉回生产</strong>：双主写入，数据分裂。</li>
+<li><strong>只切发送不切消费</strong>：消费端仍连旧主，堆积在新主。</li>
+<li><strong>把「自动切换」当「无感切换」</strong>：业务侧没做失败重试就会丢调用。</li>
+<li><strong>忽略保留期</strong>：故障恢复超过保留期，缺失消息补不回来。</li>
+</ol>
+<h2 id="八、课后小结"><a href="#八、课后小结" class="headerlink" title="八、课后小结"></a>八、课后小结</h2><ul>
+<li>三类事故：双主、路由滞后、位点回退。</li>
+<li>切主清单：隔离旧主 → 核对位点 → 恢复流量。</li>
+<li>自动切换降低脑裂概率，不消除抖动。</li>
+<li>位点差异要靠对账发现。</li>
+</ul>
+<h2 id="九、思考题"><a href="#九、思考题" class="headerlink" title="九、思考题"></a>九、思考题</h2><p><strong>1、为什么「先隔离旧主」比「先恢复流量」重要？</strong></p>
+<p>参考回答：旧主未隔离时恢复流量会形成双写，数据分裂的成本远高于短暂不可用。</p>
+<p><strong>2、切主后如何快速判断是否重放？</strong></p>
+<p>参考回答：对比切主前后 <code>consumerProgress</code> 的位点，若新主位点更小即为重放区间，再查下游幂等是否兜住。</p>
+<p><strong>3、为什么有选主协议后仍可能「不可用」？</strong></p>
+<p>参考回答：多数派不足时协议拒绝选出 Leader，系统选择「不可写」以保数据一致，这是有意的取舍。</p>
+<h2 id="十、下一篇预告"><a href="#十、下一篇预告" class="headerlink" title="十、下一篇预告"></a>十、下一篇预告</h2><p><strong>下一篇标题</strong>：19 文件清理与磁盘水位。</p>
+<p><strong>一句话内容</strong>：保留时长按节点统一管理、清理粒度为什么是文件、磁盘水位到顶时会发生什么。</p>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>部署方式：<a target="_blank" rel="noopener" href="https://rocketmq.apache.org/zh/docs/deploymentOperations/01deploy">https://rocketmq.apache.org/zh/docs/deploymentOperations/01deploy</a></li>
+<li>消息存储和清理机制：<a target="_blank" rel="noopener" href="https://rocketmq.apache.org/zh/docs/featureBehavior/11messagestorepolicy">https://rocketmq.apache.org/zh/docs/featureBehavior/11messagestorepolicy</a></li>
+<li>运维管理：<a target="_blank" rel="noopener" href="https://rocketmq.apache.org/zh/docs/deploymentOperations/01operations">https://rocketmq.apache.org/zh/docs/deploymentOperations/01operations</a></li>
+</ul>
+<p>上一篇：<a href="/2026/12/20/middleware/rocketmq/rocketmq-17-dledger/">RMQK17 DLedger与Controller</a> ｜ 下一篇：<a href="/2026/12/22/middleware/rocketmq/rocketmq-19-retention/">RMQK19 文件清理与磁盘水位</a> ｜ <a href="/2026/12/03/middleware/rocketmq/rocketmq-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>
