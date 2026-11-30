@@ -1,0 +1,389 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>rocketmq-09-事务消息与事务回查 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-12-12</span>
+  </div>
+
+  <h1 class="mb-title">rocketmq-09-事务消息与事务回查</h1>
+  <div class="mb-sub">
+    分类：middleware · rocketmq
+     ｜ 标签：系统课 · RocketMQ · 事务消息
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-rocketmq"></div>
+
+<h1 id="09-事务消息与事务回查"><a href="#09-事务消息与事务回查" class="headerlink" title="09 事务消息与事务回查"></a>09 事务消息与事务回查</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/rocketmq/rmqk-09-transaction.svg" alt="半消息 → 本地事务 → Commit&#x2F;Rollback，未知状态走回查"></p>
+<p><em>先发半消息再执行本地事务，二次确认决定投递还是回滚，无应答则回查｜依据官方《事务消息》文档自绘</em></p>
+
+<div class="ver-note"><p><strong>版本不一致提示</strong></p>
+<ul>
+<li>事务消息只能发到 <code>message.type=TRANSACTION</code> 的主题，向 NORMAL 主题发事务消息会直接报错。</li>
+<li>5.x 事务接口是 <code>producer.beginTransaction()</code> + <code>send(message, transaction)</code>；4.x 的 <code>sendMessageInTransaction</code> + <code>TransactionListener</code> 是同语义的旧接口。</li>
+<li>回查间隔与最大回查次数、事务超时时间都在「参数限制」页，本篇不给具体数值，以页面与集群配置为准。</li>
+</ul>
+</div>
+
+
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><p>学完这一讲，你要能做到三件事：</p>
+<ol>
+<li>画出「半消息 → 本地事务 → 二次确认 → 回查」四步流程，并说出每一步失败时的后果；</li>
+<li>解释为什么 XA 方案不够、普通消息方案不够，而半消息够；</li>
+<li>知道事务消息<strong>只保证最终一致</strong>，消费侧的一致要靠自己兜。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><ul>
+<li>读过第 06 讲：普通消息的发送与消费；</li>
+<li>理解分布式事务的最终一致性，不要求强一致；</li>
+<li>写过一个带本地数据库事务的业务方法。</li>
+</ul>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>官方对三种方案的评价很直白：</p>
+<ul>
+<li><strong>XA</strong>：正确但资源锁定范围大、并发度低，下游越多性能越差；</li>
+<li><strong>普通消息 + 本地事务</strong>：链路短、并发高，但会出现「消息成功订单失败」「订单成功消息失败」「超时未知」三种不一致；</li>
+<li><strong>事务消息</strong>：在普通消息之上加<strong>二阶段提交</strong>，把第二阶段和本地事务绑定，实现全局提交结果一致。</li>
+</ul>
+<p>流程（官方四步）：</p>
+<ol>
+<li>生产者发消息，服务端持久化成功后返回 Ack，消息标记为<strong>暂不能投递</strong>——这就是半事务消息；</li>
+<li>生产者执行本地事务；</li>
+<li>按本地结果提交二次确认：<strong>Commit</strong> → 标记可投递并投给消费者；<strong>Rollback</strong> → 回滚，不投递；</li>
+<li>断网 &#x2F; 重启 &#x2F; 返回 Unknown 时，服务端在固定时间后向<strong>任一生产者实例</strong>发起<strong>消息回查</strong>，生产者核对本地事务最终状态后再确认一次。</li>
+</ol>
+<p>关键点在第 4 步：回查可能落在<strong>另一个实例</strong>上，所以本地事务状态必须能被集群内任意实例查到（一般就是查库），不能存在本地内存里。</p>
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-半消息解决了什么"><a href="#1-半消息解决了什么" class="headerlink" title="1. 半消息解决了什么"></a>1. 半消息解决了什么</h3><p>真正的不一致来自「发消息」和「改库」两个独立动作没有共同的提交点。半消息把「消息已存在」这件事提前到本地事务之前：消息先落地但不可见，本地事务成功才解锁。于是失败路径只剩两种，且都可收敛：</p>
+<ul>
+<li>本地事务失败 → 回滚半消息，不留痕；</li>
+<li>本地事务结果未知 → 回查补齐。</li>
+</ul>
+<h3 id="2-为什么还会「最终」不一致"><a href="#2-为什么还会「最终」不一致" class="headerlink" title="2. 为什么还会「最终」不一致"></a>2. 为什么还会「最终」不一致</h3><p>事务消息只保证「本地主分支」和「消息是否投递」一致，<strong>不保证下游消费成功</strong>。官方明确这一点，并把责任交给消费重试与幂等（第 13 讲、第 30 讲）。所以事务消息的正确用法是：上游一致 → 下游靠重试与幂等收敛。</p>
+<h3 id="3-事务超时是一把双刃剑"><a href="#3-事务超时是一把双刃剑" class="headerlink" title="3. 事务超时是一把双刃剑"></a>3. 事务超时是一把双刃剑</h3><p>半消息发出后，若在超时时间内拿不到 Commit&#x2F;Rollback，服务端默认<strong>回滚</strong>。这意味着：本地事务执行时间必须显著小于事务超时时间，否则会出现「本地已提交、消息被回滚」的丢消息——这是事务消息最危险的配置错位。</p>
+<h3 id="4-回查的成本"><a href="#4-回查的成本" class="headerlink" title="4. 回查的成本"></a>4. 回查的成本</h3><p>回查是服务端主动发起的 RPC，生产者要处理并发回查、要能识别「事务仍在进行中」。官方建议：进行中的事务返回 Unknown 而不是猜测结果；同时尽量避免大量未决事务，否则回查风暴会拖慢生产端。</p>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">场景</div><div class="grid-cell">本地事务做什么</div><div class="grid-cell">下游消费什么</div><div class="grid-cell">关键约束</div></div><div class="grid-row"><div class="grid-cell">下单支付成功</div><div class="grid-cell">更新订单状态为已支付</div><div class="grid-cell">履约、积分、清购物车</div><div class="grid-cell">事务超时 &gt; 本地事务耗时</div></div><div class="grid-row"><div class="grid-cell">账户转账</div><div class="grid-cell">扣减余额 + 记账</div><div class="grid-cell">通知对账系统</div><div class="grid-cell">回查按流水号查库</div></div><div class="grid-row"><div class="grid-cell">库存预占</div><div class="grid-cell">写预占记录</div><div class="grid-cell">生成出库单</div><div class="grid-cell">消费端必须幂等</div></div><div class="grid-row"><div class="grid-cell">优惠券发放</div><div class="grid-cell">写发放记录</div><div class="grid-cell">推送权益</div><div class="grid-cell">回查要能区分发放中</div></div><div class="grid-row"><div class="grid-cell">强一致要求（同步返回）</div><div class="grid-cell">不适合</div><div class="grid-cell">—</div><div class="grid-cell">事务消息是异步最终一致</div></div></div>
+
+<h2 id="六、示例代码（官方-5-x-片段）"><a href="#六、示例代码（官方-5-x-片段）" class="headerlink" title="六、示例代码（官方 5.x 片段）"></a>六、示例代码（官方 5.x 片段）</h2><p>建事务主题：</p>
+<pre class="line-numbers language-bash" data-language="bash"><code class="language-bash">NORMAL类型Topic不支持TRANSACTION类型消息，生产消息会报错。
+./bin/mqadmin updatetopic <span class="token parameter variable">-n</span> localhost:9876 <span class="token parameter variable">-t</span> TestTopic <span class="token parameter variable">-c</span> DefaultCluster <span class="token parameter variable">-a</span> +message.type<span class="token operator">=</span>TRANSACTION<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<p>官方示例的核心结构（事务检查器 + 开事务 + 发半消息 + 提交&#x2F;回滚）：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token class-name">ClientServiceProvider</span> provider <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">ClientServiceProvider</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token class-name">MessageBuilder</span> messageBuilder <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">MessageBuilderImpl</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token comment">//构造事务生产者：事务消息需要生产者构建一个事务检查器，用于检查确认异常半事务的中间状态。</span>
+<span class="token class-name">Producer</span> producer <span class="token operator">=</span> provider<span class="token punctuation">.</span><span class="token function">newProducerBuilder</span><span class="token punctuation">(</span><span class="token punctuation">)</span>
+<span class="token punctuation">.</span><span class="token function">setTransactionChecker</span><span class="token punctuation">(</span>messageView <span class="token operator">-></span> <span class="token punctuation">&#123;</span>
+<span class="token comment">/**
+* 事务检查器一般是根据业务的ID去检查本地事务是否正确提交还是回滚，此处以订单ID属性为例。
+*/</span>
+<span class="token keyword">final</span> <span class="token class-name">String</span> orderId <span class="token operator">=</span> messageView<span class="token punctuation">.</span><span class="token function">getProperties</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">.</span><span class="token function">get</span><span class="token punctuation">(</span><span class="token string">"OrderId"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token keyword">if</span> <span class="token punctuation">(</span><span class="token class-name">Strings</span><span class="token punctuation">.</span><span class="token function">isNullOrEmpty</span><span class="token punctuation">(</span>orderId<span class="token punctuation">)</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+<span class="token comment">// 错误的消息，直接返回Rollback。</span>
+<span class="token keyword">return</span> <span class="token class-name">TransactionResolution</span><span class="token punctuation">.</span><span class="token constant">ROLLBACK</span><span class="token punctuation">;</span>
+<span class="token punctuation">&#125;</span>
+<span class="token keyword">return</span> <span class="token function">checkOrderById</span><span class="token punctuation">(</span>orderId<span class="token punctuation">)</span> <span class="token operator">?</span> <span class="token class-name">TransactionResolution</span><span class="token punctuation">.</span><span class="token constant">COMMIT</span> <span class="token operator">:</span> <span class="token class-name">TransactionResolution</span><span class="token punctuation">.</span><span class="token constant">ROLLBACK</span><span class="token punctuation">;</span>
+<span class="token punctuation">&#125;</span><span class="token punctuation">)</span>
+<span class="token punctuation">.</span><span class="token function">build</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token comment">//开启事务分支。</span>
+<span class="token keyword">final</span> <span class="token class-name">Transaction</span> transaction<span class="token punctuation">;</span>
+<span class="token keyword">try</span> <span class="token punctuation">&#123;</span>
+transaction <span class="token operator">=</span> producer<span class="token punctuation">.</span><span class="token function">beginTransaction</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token punctuation">&#125;</span> <span class="token keyword">catch</span> <span class="token punctuation">(</span><span class="token class-name">ClientException</span> e<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+e<span class="token punctuation">.</span><span class="token function">printStackTrace</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token comment">//事务分支开启失败，直接退出。</span>
+<span class="token keyword">return</span><span class="token punctuation">;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token class-name">Message</span> message <span class="token operator">=</span> messageBuilder<span class="token punctuation">.</span><span class="token function">setTopic</span><span class="token punctuation">(</span><span class="token string">"topic"</span><span class="token punctuation">)</span>
+<span class="token comment">//设置消息索引键，可根据关键字精确查找某条消息。</span>
+<span class="token punctuation">.</span><span class="token function">setKeys</span><span class="token punctuation">(</span><span class="token string">"messageKey"</span><span class="token punctuation">)</span>
+<span class="token comment">//设置消息Tag，用于消费端根据指定Tag过滤消息。</span>
+<span class="token punctuation">.</span><span class="token function">setTag</span><span class="token punctuation">(</span><span class="token string">"messageTag"</span><span class="token punctuation">)</span>
+<span class="token comment">//一般事务消息都会设置一个本地事务关联的唯一ID，用来做本地事务回查的校验。</span>
+<span class="token punctuation">.</span><span class="token function">addProperty</span><span class="token punctuation">(</span><span class="token string">"OrderId"</span><span class="token punctuation">,</span> <span class="token string">"xxx"</span><span class="token punctuation">)</span>
+<span class="token comment">//消息体。</span>
+<span class="token punctuation">.</span><span class="token function">setBody</span><span class="token punctuation">(</span><span class="token string">"messageBody"</span><span class="token punctuation">.</span><span class="token function">getBytes</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">)</span>
+<span class="token punctuation">.</span><span class="token function">build</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token comment">//发送半事务消息</span>
+<span class="token keyword">final</span> <span class="token class-name">SendReceipt</span> sendReceipt<span class="token punctuation">;</span>
+<span class="token keyword">try</span> <span class="token punctuation">&#123;</span>
+sendReceipt <span class="token operator">=</span> producer<span class="token punctuation">.</span><span class="token function">send</span><span class="token punctuation">(</span>message<span class="token punctuation">,</span> transaction<span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token punctuation">&#125;</span> <span class="token keyword">catch</span> <span class="token punctuation">(</span><span class="token class-name">ClientException</span> e<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+<span class="token comment">//半事务消息发送失败，事务可以直接退出并回滚。</span>
+<span class="token keyword">return</span><span class="token punctuation">;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token comment">/**
+* 执行本地事务，并确定本地事务结果。
+* 1. 如果本地事务提交成功，则提交消息事务。
+* 2. 如果本地事务提交失败，则回滚消息事务。
+* 3. 如果本地事务未知异常，则不处理，等待事务消息回查。
+*/</span>
+<span class="token keyword">boolean</span> localTransactionOk <span class="token operator">=</span> <span class="token function">doLocalTransaction</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token keyword">if</span> <span class="token punctuation">(</span>localTransactionOk<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+<span class="token keyword">try</span> <span class="token punctuation">&#123;</span>
+transaction<span class="token punctuation">.</span><span class="token function">commit</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token punctuation">&#125;</span> <span class="token keyword">catch</span> <span class="token punctuation">(</span><span class="token class-name">ClientException</span> e<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+<span class="token comment">// 业务可以自身对实时性的要求选择是否重试，如果放弃重试，可以依赖事务消息回查机制进行事务状态的提交。</span>
+e<span class="token punctuation">.</span><span class="token function">printStackTrace</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token punctuation">&#125;</span>
+<span class="token punctuation">&#125;</span> <span class="token keyword">else</span> <span class="token punctuation">&#123;</span>
+<span class="token keyword">try</span> <span class="token punctuation">&#123;</span>
+transaction<span class="token punctuation">.</span><span class="token function">rollback</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token punctuation">&#125;</span> <span class="token keyword">catch</span> <span class="token punctuation">(</span><span class="token class-name">ClientException</span> e<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+<span class="token comment">// 建议记录异常信息，回滚异常时可以无需重试，依赖事务消息回查机制进行事务状态的提交。</span>
+e<span class="token punctuation">.</span><span class="token function">printStackTrace</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token punctuation">&#125;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h2 id="七、常见坑"><a href="#七、常见坑" class="headerlink" title="七、常见坑"></a>七、常见坑</h2><ol>
+<li><strong>把本地事务状态放进程内存</strong>：回查落到别的实例就查不到，直接 Rollback 丢消息。</li>
+<li><strong>本地事务耗时 &gt; 事务超时</strong>：本地已提交，消息被回滚，系统性丢消息。</li>
+<li><strong>回查里对「进行中」的事务直接猜结果</strong>：官方要求返回 Unknown，不能猜测。</li>
+<li><strong>以为事务消息能保证消费成功</strong>：它只管投递，消费侧要重试 + 幂等。</li>
+<li><strong>事务消息承载需要同步返回的业务</strong>：它是异步最终一致，不提供实时性。</li>
+</ol>
+<h2 id="八、课后小结"><a href="#八、课后小结" class="headerlink" title="八、课后小结"></a>八、课后小结</h2><ul>
+<li>半消息 &#x3D; 先落盘、后解锁，把两个独立动作收敛到一个提交点。</li>
+<li>二次确认只有 Commit &#x2F; Rollback &#x2F; Unknown 三种，Unknown 触发回查。</li>
+<li>回查可落在任意实例，事务状态必须可跨实例查询。</li>
+<li>事务超时大于本地事务耗时，否则丢消息。</li>
+<li>只保证最终一致，消费侧一致要自己兜。</li>
+</ul>
+<h2 id="九、思考题"><a href="#九、思考题" class="headerlink" title="九、思考题"></a>九、思考题</h2><p><strong>1、为什么必须「先发半消息，再执行本地事务」，反过来行不行？</strong></p>
+<p>参考回答：反过来就是普通消息方案，本地成功后发消息失败无法回滚、也无从补偿；先落半消息才能让「消息是否存在」在本地事务之前被确定。</p>
+<p><strong>2、事务超时被回滚，但本地事务其实成功了，怎么发现？</strong></p>
+<p>参考回答：靠业务对账：本地流水与下游是否收到不一致即暴露；也可在事务检查器里按 ID 主动查库修正，但已回滚的消息无法复活，只能补发。</p>
+<p><strong>3、事务检查器里为什么建议按业务 ID 而不是消息 ID 查？</strong></p>
+<p>参考回答：消息 ID 由服务端生成，回查时业务侧难以用它定位本地记录；业务 ID（订单号、流水号）是双方都持有的共同锚点。</p>
+<h2 id="十、下一篇预告"><a href="#十、下一篇预告" class="headerlink" title="十、下一篇预告"></a>十、下一篇预告</h2><p><strong>下一篇标题</strong>：10 发送重试与流控：SDK 帮你重试，但不会帮你保证成功。</p>
+<p><strong>一句话内容</strong>：重试触发条件、指数退避参数、<code>530 TOO_MANY_REQUESTS</code> 的含义，以及为什么重试会造出重复消息。</p>
+<p><strong>承接关系</strong>：事务消息把一致性交给服务端，发送重试把「发失败怎么办」交给 SDK——但两者都不能替业务兜底。</p>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>事务消息：<a target="_blank" rel="noopener" href="https://rocketmq.apache.org/zh/docs/featureBehavior/04transactionmessage">https://rocketmq.apache.org/zh/docs/featureBehavior/04transactionmessage</a></li>
+<li>参数限制：<a target="_blank" rel="noopener" href="https://rocketmq.apache.org/zh/docs/quickStart/03parameter">https://rocketmq.apache.org/zh/docs/quickStart/03parameter</a></li>
+<li>消费者分组：<a target="_blank" rel="noopener" href="https://rocketmq.apache.org/zh/docs/domainModel/09consumer">https://rocketmq.apache.org/zh/docs/domainModel/09consumer</a></li>
+</ul>
+<p>上一篇：<a href="/2026/12/11/middleware/rocketmq/rocketmq-08-delay-message/">RMQK08 定时与延时消息</a> ｜ 下一篇：<a href="/2026/12/13/middleware/rocketmq/rocketmq-10-send-retry/">RMQK10 发送重试与流控</a> ｜ <a href="/2026/12/03/middleware/rocketmq/rocketmq-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>
