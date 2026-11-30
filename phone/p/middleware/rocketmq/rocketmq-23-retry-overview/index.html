@@ -1,0 +1,320 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>rocketmq-23-消息重试机制全景 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-12-26</span>
+  </div>
+
+  <h1 class="mb-title">rocketmq-23-消息重试机制全景</h1>
+  <div class="mb-sub">
+    分类：middleware · rocketmq
+     ｜ 标签：系统课 · RocketMQ · 可靠性 · 重试
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-rocketmq"></div>
+
+<h1 id="23-消息重试机制全景"><a href="#23-消息重试机制全景" class="headerlink" title="23 消息重试机制全景"></a>23 消息重试机制全景</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/rocketmq/rmqk-23-retry.svg" alt="四条重试路径：发送、投递、消费、事务回查"></p>
+<p><em>重试不是一个机制，是四条路径：发起者不同、退避策略不同、终点也不同｜依据官方重试策略文档自绘</em></p>
+
+<div class="ver-note"><p><strong>版本不一致提示</strong></p>
+<ul>
+<li>发送重试在客户端做，消费重试在服务端做，两者互不替代。</li>
+<li>消费重试的阶梯（从 10s 起逐级放大到 2h）与最大次数（默认 16 次）是 4.x&#x2F;5.x 通用口径，具体默认值以配置为准。</li>
+<li>事务回查是独立的回查任务，不属于「重试」，但排障时常被混为一谈。</li>
+</ul>
+</div>
+
+
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>把四条重试路径的主体、触发条件、终点说清楚；</li>
+<li>会估算最坏情况下的总耗时；</li>
+<li>知道哪些情况重试根本不解决问题（必须换手段）。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><ul>
+<li>第 09 讲：事务消息与回查；</li>
+<li>第 10 讲：发送重试与流控；</li>
+<li>第 13 讲：消费重试与死信队列。</li>
+</ul>
+<h2 id="三、理论讲解"><a href="#三、理论讲解" class="headerlink" title="三、理论讲解"></a>三、理论讲解</h2><p>官方文档把重试分在两处讲：<code>05sendretrypolicy</code>（发送侧）与 <code>10consumerretrypolicy</code>（消费侧）。理解全景的关键是先分清「谁在重试」：</p>
+<ul>
+<li><strong>发送重试</strong>：Producer 自己重发，服务端并不知道失败过；</li>
+<li><strong>消费重试</strong>：Broker 把失败消息重新投递，Producer 与此无关；</li>
+<li><strong>事务回查</strong>：Broker 主动问 Producer「那笔事务到底成没成」。</li>
+</ul>
+<p>三者的失败语义完全不同：发送重试失败意味着消息可能根本没进 Broker；消费重试失败意味着消息在 Broker 里但业务处理不了。</p>
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-发送重试"><a href="#1-发送重试" class="headerlink" title="1. 发送重试"></a>1. 发送重试</h3><p>同步发送在超时、<code>SEND_TOO_SLOW</code>、部分系统异常时重试，默认 2 次；异步发送的重试次数与版本实现有关。要点：<strong>重试可能造成重复投递</strong>，因为第一次可能其实已经成功。</p>
+<h3 id="2-消费重试"><a href="#2-消费重试" class="headerlink" title="2. 消费重试"></a>2. 消费重试</h3><p>Push 消费者返回 <code>RECONSUME_LATER</code> 或抛出异常，消息进入重试队列，按阶梯退避重新投递：10s、30s、1m、2m…直到 2h，共 16 档；超过次数进入 <code>%DLQ%&lt;Group&gt;</code>。</p>
+<h3 id="3-事务回查"><a href="#3-事务回查" class="headerlink" title="3. 事务回查"></a>3. 事务回查</h3><p>半消息提交后若迟迟未收到确认，Broker 定时回调 <code>checkLocalTransaction</code>。默认回查次数与间隔可配，超过上限按回滚处理。</p>
+<h3 id="4-总耗时估算"><a href="#4-总耗时估算" class="headerlink" title="4. 总耗时估算"></a>4. 总耗时估算</h3><p>最坏情况：发送重试 × 消费 16 档 ≈ 数小时，远超业务 SLA。所以<strong>重试是兜底，不是主路径</strong>：超时预算、失败告警、死信监控才是主手段。</p>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">故障</div><div class="grid-cell">重试能救吗</div><div class="grid-cell">该做什么</div><div class="grid-cell">说明</div></div><div class="grid-row"><div class="grid-cell">网络抖动</div><div class="grid-cell">能</div><div class="grid-cell">保留发送重试</div><div class="grid-cell">幂等必须做</div></div><div class="grid-row"><div class="grid-cell">Broker 抖动</div><div class="grid-cell">能</div><div class="grid-cell">重试 + 切换路由</div><div class="grid-cell">盯失败率</div></div><div class="grid-row"><div class="grid-cell">业务代码异常</div><div class="grid-cell">不能</div><div class="grid-cell">修代码 + 人工补偿</div><div class="grid-cell">重试只会堆积</div></div><div class="grid-row"><div class="grid-cell">下游超时</div><div class="grid-cell">不能</div><div class="grid-cell">解耦&#x2F;降级</div><div class="grid-cell">重试放大压力</div></div><div class="grid-row"><div class="grid-cell">数据格式错误</div><div class="grid-cell">不能</div><div class="grid-cell">进死信 + 告警</div><div class="grid-cell">重试无意义</div></div></div>
+
+<h2 id="六、示例代码（关键参数）"><a href="#六、示例代码（关键参数）" class="headerlink" title="六、示例代码（关键参数）"></a>六、示例代码（关键参数）</h2><pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token comment">// 发送重试次数（同步发送）</span>
+producer<span class="token punctuation">.</span><span class="token function">setRetryTimesWhenSendFailed</span><span class="token punctuation">(</span><span class="token number">2</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token comment">// 异步发送重试次数</span>
+producer<span class="token punctuation">.</span><span class="token function">setRetryTimesWhenSendAsyncFailed</span><span class="token punctuation">(</span><span class="token number">2</span><span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-properties" data-language="properties"><code class="language-properties"><span class="token comment"># 消费重试最大次数（与死信阈值相关）</span>
+<span class="token key attr-name">maxReconsumeTimes</span><span class="token punctuation">=</span><span class="token value attr-value">16</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<p>判断是否还能救，看消费端返回值语义而不是日志文字：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">switch</span> <span class="token punctuation">(</span>result<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+  <span class="token keyword">case</span> <span class="token constant">SUCCESS</span><span class="token operator">:</span>  <span class="token comment">// 提交位点</span>
+    <span class="token keyword">break</span><span class="token punctuation">;</span>
+  <span class="token keyword">case</span> <span class="token constant">SUSPEND</span><span class="token operator">:</span>  <span class="token comment">// 稍后再投递，不计入重试次数</span>
+    <span class="token keyword">break</span><span class="token punctuation">;</span>
+  <span class="token keyword">case</span> <span class="token constant">RECONSUME_LATER</span><span class="token operator">:</span>  <span class="token comment">// 计入重试，阶梯退避</span>
+    <span class="token keyword">break</span><span class="token punctuation">;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h2 id="七、常见坑"><a href="#七、常见坑" class="headerlink" title="七、常见坑"></a>七、常见坑</h2><ol>
+<li><strong>以为重试一定成功</strong>：超过次数进死信，没人看就是丢。</li>
+<li><strong>业务异常也重试</strong>：把代码 bug 变成消息堆积。</li>
+<li><strong>重试次数调得极大</strong>：故障期把 Broker 与下游一起拖垮。</li>
+<li><strong>不监控死信</strong>：死信队列是最重要的失败信号。</li>
+<li><strong>事务回查当重试</strong>：两者触发条件与处理方式完全不同。</li>
+</ol>
+<h2 id="八、课后小结"><a href="#八、课后小结" class="headerlink" title="八、课后小结"></a>八、课后小结</h2><ul>
+<li>四条路径：发送、消费、事务回查、（死信为终点）。</li>
+<li>发送重试在客户端，消费重试在服务端。</li>
+<li>阶梯 16 档、上限 2h，重试是兜底不是主路径。</li>
+<li>死信必须有告警与人工补偿通道。</li>
+</ul>
+<h2 id="九、思考题"><a href="#九、思考题" class="headerlink" title="九、思考题"></a>九、思考题</h2><p><strong>1、消费重试为什么放在服务端而不是客户端？</strong></p>
+<p>参考回答：客户端崩溃后重试就断了；放服务端才能保证「至少一次」的投递语义，与进程生命周期解耦。</p>
+<p><strong>2、发送重试与消费重试叠加，最大延迟大概多少？</strong></p>
+<p>参考回答：一次发送重试叠加完整消费阶梯，可达数小时量级；业务必须按自己的 SLA 设死信阈值与告警。</p>
+<p><strong>3、什么情况下应该直接进死信而不是重试？</strong></p>
+<p>参考回答：可判定为不可恢复的错误（数据格式、业务规则拒绝、权限失败）应快速失败并进死信，节省重试成本。</p>
+<h2 id="十、下一篇预告"><a href="#十、下一篇预告" class="headerlink" title="十、下一篇预告"></a>十、下一篇预告</h2><p><strong>下一篇标题</strong>：24 gRPC Proxy 与 5.x 客户端。</p>
+<p><strong>一句话内容</strong>：5.x 为什么把客户端全部改成 gRPC、Proxy 承担了什么、4.x 客户端还能用多久。</p>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>发送重试策略：<a target="_blank" rel="noopener" href="https://rocketmq.apache.org/zh/docs/featureBehavior/05sendretrypolicy">https://rocketmq.apache.org/zh/docs/featureBehavior/05sendretrypolicy</a></li>
+<li>消费重试策略：<a target="_blank" rel="noopener" href="https://rocketmq.apache.org/zh/docs/featureBehavior/10consumerretrypolicy">https://rocketmq.apache.org/zh/docs/featureBehavior/10consumerretrypolicy</a></li>
+<li>事务消息：<a target="_blank" rel="noopener" href="https://rocketmq.apache.org/zh/docs/featureBehavior/04transactionmessage">https://rocketmq.apache.org/zh/docs/featureBehavior/04transactionmessage</a></li>
+</ul>
+<p>上一篇：<a href="/2026/12/25/middleware/rocketmq/rocketmq-22-acl/">RMQK22 ACL与安全加固</a> ｜ 下一篇：<a href="/2026/12/27/middleware/rocketmq/rocketmq-24-grpc-proxy/">RMQK24 gRPC Proxy与5.x客户端</a> ｜ <a href="/2026/12/03/middleware/rocketmq/rocketmq-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>
