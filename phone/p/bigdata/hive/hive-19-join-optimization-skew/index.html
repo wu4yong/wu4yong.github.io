@@ -1,0 +1,343 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>hive-19-Join 优化与倾斜治理 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2024-06-20</span>
+  </div>
+
+  <h1 class="mb-title">hive-19-Join 优化与倾斜治理</h1>
+  <div class="mb-sub">
+    分类：bigdata · hive
+     ｜ 标签：系统课 · 大数据 · Hive
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-hive"></div>
+
+<h1 id="19-Join-优化与倾斜治理"><a href="#19-Join-优化与倾斜治理" class="headerlink" title="19 Join 优化与倾斜治理"></a>19 Join 优化与倾斜治理</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/hive/hive-19-join-optimization-skew.svg" alt="热 key 会把一个 reducer 拖成整条链路的尾巴"></p>
+<p><em>先看是不是倾斜，再决定广播还是打散｜依据 Join Optimization 与配置默认值自绘</em></p>
+
+<div class="ver-note"><p><strong>版本不一致提示</strong></p>
+<ul>
+<li><code>hive.optimize.skewjoin</code> 默认 <strong>false</strong>，倾斜不会自动处理。</li>
+<li><code>hive.skewjoin.key</code> 默认 <strong>100000</strong>：单 key 行数超过它就判定为热 key。</li>
+<li><code>hive.auto.convert.join</code> 默认 true，小表广播是首选手段，门槛见 18 讲的 25MB。</li>
+<li><code>hive.groupby.skewindata</code> 默认 false：分组阶段的倾斜同样不会自动处理。</li>
+</ul>
+</div>
+
+
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>判断一次慢 join 到底是「数据量大」还是「key 分布不均」；</li>
+<li>会用三个开关 + 两种手工手段处理倾斜；</li>
+<li>知道广播、打散、加盐各自代价，不把参数当万能药。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><ul>
+<li>18 讲的四种物理形态；</li>
+<li>16 讲的分组倾斜；</li>
+<li>会用 <code>EXPLAIN</code> 看算子与并行度。</li>
+</ul>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>官方 <em>Join Optimization</em> 章把优化分成两类：<strong>选对物理形态</strong>（map join &#x2F; bucket join）与<strong>处理倾斜</strong>（skew join）。</p>
+<p>倾斜的形式很具体：按 join key 做 hash 分发后，某个 reducer 拿到的行数远高于其他。表现是「大部分 task 早就结束，只剩一两个跑到最后」。</p>
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-先确认是不是倾斜"><a href="#1-先确认是不是倾斜" class="headerlink" title="1. 先确认是不是倾斜"></a>1. 先确认是不是倾斜</h3><div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">现象</div><div class="grid-cell">判断</div></div><div class="grid-row"><div class="grid-cell">少数 task 耗时远高于其余</div><div class="grid-cell">数据倾斜</div></div><div class="grid-row"><div class="grid-cell">所有 task 都慢、输入都大</div><div class="grid-cell">数据量大，不是倾斜</div></div><div class="grid-row"><div class="grid-cell">reduce 输入记录数极端不均</div><div class="grid-cell">倾斜，看 key 分布</div></div><div class="grid-row"><div class="grid-cell">只有某几个分区慢</div><div class="grid-cell">分区级倾斜，按分区拆作业</div></div></div>
+
+<p><code>EXPLAIN</code> 只能看计划，要看真实分布得查 reduce 的输入记录数（Tez&#x2F;MR 计数器）或直接 <code>GROUP BY key</code> 看 TopN。</p>
+<h3 id="2-三个开关"><a href="#2-三个开关" class="headerlink" title="2. 三个开关"></a>2. 三个开关</h3><ul>
+<li><code>hive.auto.convert.join=true</code>：小表广播，热 key 不再堆在一个 reducer；</li>
+<li><code>hive.optimize.skewjoin=true</code>：运行时识别热 key 并拆成额外作业处理；</li>
+<li><code>hive.skewjoin.key=100000</code>：判定热 key 的行数阈值，按数据量调。</li>
+</ul>
+<h3 id="3-两种手工手段"><a href="#3-两种手工手段" class="headerlink" title="3. 两种手工手段"></a>3. 两种手工手段</h3><ul>
+<li><strong>打散（加盐）</strong>：给热 key 拼随机后缀，先把数据分散到多个 reducer，再二次聚合；</li>
+<li><strong>拆开处理</strong>：热 key 单独走广播 join，其余走 common join，最后 <code>UNION ALL</code>。</li>
+</ul>
+<p>打散的代价是「多一次聚合」；拆开处理的代价是「多一次读写」。两者都比整体重跑便宜。</p>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ul>
+<li><strong>事实表 join 维表，维表有热门用户</strong>：广播维表即可；</li>
+<li><strong>两张大表按城市关联，某城市占 60% 行</strong>：加盐打散；</li>
+<li><strong>按 dt 分区倾斜</strong>：把大分区拆成子作业跑，别硬扛；</li>
+<li><strong>分组聚合倾斜</strong>：<code>hive.groupby.skewindata=true</code> 先两阶段聚合。</li>
+</ul>
+<h2 id="六、示例代码"><a href="#六、示例代码" class="headerlink" title="六、示例代码"></a>六、示例代码</h2><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 19 倾斜 —— 打开运行时倾斜处理，并调低热 key 阈值</span>
+<span class="token keyword">SET</span> hive<span class="token punctuation">.</span><span class="token keyword">optimize</span><span class="token punctuation">.</span>skewjoin<span class="token operator">=</span><span class="token boolean">true</span><span class="token punctuation">;</span>
+<span class="token keyword">SET</span> hive<span class="token punctuation">.</span>skewjoin<span class="token punctuation">.</span><span class="token keyword">key</span><span class="token operator">=</span><span class="token number">200000</span><span class="token punctuation">;</span>
+<span class="token keyword">SET</span> hive<span class="token punctuation">.</span>auto<span class="token punctuation">.</span><span class="token keyword">convert</span><span class="token punctuation">.</span><span class="token keyword">join</span><span class="token operator">=</span><span class="token boolean">true</span><span class="token punctuation">;</span>
+
+<span class="token keyword">SELECT</span> <span class="token comment">/*+ MAPJOIN(d) */</span> f<span class="token punctuation">.</span>user_id<span class="token punctuation">,</span> <span class="token function">sum</span><span class="token punctuation">(</span>f<span class="token punctuation">.</span>amount<span class="token punctuation">)</span>
+<span class="token keyword">FROM</span> dwd<span class="token punctuation">.</span>orders f <span class="token keyword">JOIN</span> dim<span class="token punctuation">.</span><span class="token keyword">user</span> d <span class="token keyword">ON</span> f<span class="token punctuation">.</span>user_id <span class="token operator">=</span> d<span class="token punctuation">.</span>user_id
+<span class="token keyword">WHERE</span> f<span class="token punctuation">.</span>dt<span class="token operator">=</span><span class="token string">'2024-06-18'</span>
+<span class="token keyword">GROUP</span> <span class="token keyword">BY</span> f<span class="token punctuation">.</span>user_id<span class="token punctuation">;</span>
+
+<span class="token comment">-- 19 倾斜 —— 加盐打散：先给热 key 加随机后缀，再二次聚合</span>
+<span class="token keyword">WITH</span> salted <span class="token keyword">AS</span> <span class="token punctuation">(</span>
+  <span class="token keyword">SELECT</span> concat<span class="token punctuation">(</span>user_id<span class="token punctuation">,</span> <span class="token string">'_'</span><span class="token punctuation">,</span> cast<span class="token punctuation">(</span>floor<span class="token punctuation">(</span>rand<span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token operator">*</span><span class="token number">16</span><span class="token punctuation">)</span> <span class="token keyword">AS</span> <span class="token keyword">INT</span><span class="token punctuation">)</span><span class="token punctuation">)</span> <span class="token keyword">AS</span> salt_key<span class="token punctuation">,</span>
+         amount
+  <span class="token keyword">FROM</span> dwd<span class="token punctuation">.</span>orders <span class="token keyword">WHERE</span> dt<span class="token operator">=</span><span class="token string">'2024-06-18'</span>
+<span class="token punctuation">)</span>
+<span class="token keyword">SELECT</span> split<span class="token punctuation">(</span>salt_key<span class="token punctuation">,</span><span class="token string">'_'</span><span class="token punctuation">)</span><span class="token punctuation">[</span><span class="token number">0</span><span class="token punctuation">]</span> <span class="token keyword">AS</span> user_id<span class="token punctuation">,</span> <span class="token function">sum</span><span class="token punctuation">(</span>amount<span class="token punctuation">)</span> <span class="token keyword">AS</span> gmv
+<span class="token keyword">FROM</span> salted
+<span class="token keyword">GROUP</span> <span class="token keyword">BY</span> split<span class="token punctuation">(</span>salt_key<span class="token punctuation">,</span><span class="token string">'_'</span><span class="token punctuation">)</span><span class="token punctuation">[</span><span class="token number">0</span><span class="token punctuation">]</span><span class="token punctuation">;</span>
+
+<span class="token comment">-- 19 倾斜 —— 分组倾斜的两阶段聚合</span>
+<span class="token keyword">SET</span> hive<span class="token punctuation">.</span>groupby<span class="token punctuation">.</span>skewindata<span class="token operator">=</span><span class="token boolean">true</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>判断热 key：</p>
+<pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 19 倾斜 —— 先看分布，再决定治不治</span>
+<span class="token keyword">SELECT</span> user_id<span class="token punctuation">,</span> <span class="token function">count</span><span class="token punctuation">(</span><span class="token number">1</span><span class="token punctuation">)</span> <span class="token keyword">AS</span> cnt
+<span class="token keyword">FROM</span> dwd<span class="token punctuation">.</span>orders <span class="token keyword">WHERE</span> dt<span class="token operator">=</span><span class="token string">'2024-06-18'</span>
+<span class="token keyword">GROUP</span> <span class="token keyword">BY</span> user_id
+<span class="token keyword">ORDER</span> <span class="token keyword">BY</span> cnt <span class="token keyword">DESC</span>
+<span class="token keyword">LIMIT</span> <span class="token number">20</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h2 id="七、常见坑（官方明确限制-版本差异）"><a href="#七、常见坑（官方明确限制-版本差异）" class="headerlink" title="七、常见坑（官方明确限制&#x2F;版本差异）"></a>七、常见坑（官方明确限制&#x2F;版本差异）</h2><ol>
+<li><strong>不确认就调参</strong>：数据量大时打开 skewjoin 只是多一轮开销。</li>
+<li><strong><code>hive.skewjoin.key</code> 设太小</strong>：大量 key 被判热，作业被拆得七零八落。</li>
+<li><strong>加盐后忘了二次聚合</strong>：结果按 salt_key 分组，行数直接翻倍。</li>
+<li><strong>广播一张 200MB 的表</strong>：阈值被手动调大后，map 容器 OOM。</li>
+<li><strong>统计信息缺失</strong>：优化器判不出小表，广播对象选错，慢得莫名其妙。</li>
+<li><strong>只治 join 不治 group by</strong>：两条链路都可能倾斜，参数是分开的。</li>
+</ol>
+<h2 id="八、课后小结"><a href="#八、课后小结" class="headerlink" title="八、课后小结"></a>八、课后小结</h2><ul>
+<li>倾斜的判据是「少数 task 远慢于其余」，不是「整体慢」。</li>
+<li>三个开关：自动广播、skewjoin、skewjoin.key 阈值。</li>
+<li>手工两招：加盐打散 + 二次聚合、热 key 拆开单独处理。</li>
+</ul>
+<h2 id="九、思考题"><a href="#九、思考题" class="headerlink" title="九、思考题"></a>九、思考题</h2><p><strong>1、为什么广播小表能缓解倾斜？</strong></p>
+<p>参考回答：广播把维表整份复制到每个 map，join 变成「本地探测」，不再按 key 把大表数据集中到一个 reducer，热 key 自然被摊到所有 map。</p>
+<p><strong>2、加盐打散为什么必须再做一次聚合？</strong></p>
+<p>参考回答：加盐改变了分组键，第一轮只是把数据摊开；要拿到原始 key 的汇总结果，必须去掉盐再按原 key 聚合一次。</p>
+<p><strong>3、什么情况下倾斜根本治不了？</strong></p>
+<p>参考回答：当单个 key 的数据本身超过单机可处理规模（例如一个用户几亿行）时，任何分发手段都无解，只能改业务口径（抽样、预聚合、拆表）。</p>
+<h2 id="十、下一篇预告"><a href="#十、下一篇预告" class="headerlink" title="十、下一篇预告"></a>十、下一篇预告</h2><p><strong>下一篇标题</strong>：20 子查询、Union、Lateral View。</p>
+<p><strong>一句话内容</strong>：四类写法的边界，以及 EXPLODE 与外部脚本的正确用法。</p>
+<p><strong>承接关系</strong>：join 与倾斜讲完，补齐查询里剩下的语法面。</p>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>Join Optimization：<a target="_blank" rel="noopener" href="https://cwiki.apache.org/confluence/display/Hive/LanguageManual+JoinOptimization">https://cwiki.apache.org/confluence/display/Hive/LanguageManual+JoinOptimization</a></li>
+<li>配置项（skewjoin 相关）：<a target="_blank" rel="noopener" href="https://cwiki.apache.org/confluence/display/Hive/Configuration+Properties">https://cwiki.apache.org/confluence/display/Hive/Configuration+Properties</a></li>
+<li>Explain：<a target="_blank" rel="noopener" href="https://cwiki.apache.org/confluence/display/Hive/LanguageManual+Explain">https://cwiki.apache.org/confluence/display/Hive/LanguageManual+Explain</a></li>
+</ul>
+<p>上一篇：<a href="/2024/06/16/bigdata/hive/hive-18-joins/">HIVE18 Joins 全家桶</a> ｜ 下一篇：<a href="/2024/06/24/bigdata/hive/hive-20-subquery-union-lateral/">HIVE20 子查询、Union、Lateral View</a> ｜ <a href="/2024/04/05/bigdata/hive/hive-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

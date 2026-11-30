@@ -1,0 +1,337 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>hive-16-GROUP BY 与增强聚合 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2024-06-08</span>
+  </div>
+
+  <h1 class="mb-title">hive-16-GROUP BY 与增强聚合</h1>
+  <div class="mb-sub">
+    分类：bigdata · hive
+     ｜ 标签：系统课 · 大数据 · Hive
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-hive"></div>
+
+<h1 id="16-GROUP-BY-与增强聚合"><a href="#16-GROUP-BY-与增强聚合" class="headerlink" title="16 GROUP BY 与增强聚合"></a>16 GROUP BY 与增强聚合</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/hive/hive-16-groupby-aggregation.svg" alt="聚合一定过 shuffle：map 端预聚合能少搬很多行"></p>
+<p><em>分组键决定 shuffle，组合基数决定作业数｜依据 Group By 与 Enhanced Aggregation 章自绘</em></p>
+
+<div class="ver-note"><p><strong>版本不一致提示</strong></p>
+<ul>
+<li><code>hive.map.aggr</code> 默认 <strong>true</strong>：map 端先做局部聚合，减少 shuffle 数据量。</li>
+<li><code>hive.groupby.skewindata</code> 默认 <strong>false</strong>：分组倾斜不会自动处理（19 讲展开）。</li>
+<li><code>hive.new.job.grouping.set.cardinality</code> 默认 <strong>30</strong>：<code>CUBE</code>&#x2F;<code>GROUPING SETS</code> 的组合基数超过它会拆成多个作业。</li>
+<li><code>GROUPING__ID</code> 用于标识当前行属于哪个组合，是增强聚合里区分小计行的唯一手段。</li>
+</ul>
+</div>
+
+
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>说清一次 <code>GROUP BY</code> 变成哪几个阶段，map 端预聚合省在哪；</li>
+<li>会写 <code>GROUPING SETS</code>、<code>CUBE</code>、<code>ROLLUP</code>，并用 <code>GROUPING__ID</code> 区分小计；</li>
+<li>知道组合基数与 <code>COUNT(DISTINCT)</code> 的代价，能提前判断作业规模。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><ul>
+<li>15 讲的执行顺序；</li>
+<li>知道 map&#x2F;reduce 两阶段与 shuffle；</li>
+<li>09&#x2F;10 讲的统计信息。</li>
+</ul>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>官方 <em>Group By</em> 章对语义的描述很简洁：按指定列分组，对每组计算聚合函数。物理上它必然是一次 shuffle——同组数据要落到同一个 reducer。</p>
+<p>官方 <em>Enhanced Aggregation, Cube, Grouping and Rollup</em> 章额外提供三种「一次算多组小计」的语法：</p>
+<pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">GROUP</span> <span class="token keyword">BY</span> a<span class="token punctuation">,</span> b GROUPING SETS <span class="token punctuation">(</span><span class="token punctuation">(</span>a<span class="token punctuation">,</span>b<span class="token punctuation">)</span><span class="token punctuation">,</span> <span class="token punctuation">(</span>a<span class="token punctuation">)</span><span class="token punctuation">,</span> <span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token keyword">GROUP</span> <span class="token keyword">BY</span> CUBE <span class="token punctuation">(</span>a<span class="token punctuation">,</span> b<span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token keyword">GROUP</span> <span class="token keyword">BY</span> ROLLUP <span class="token punctuation">(</span>a<span class="token punctuation">,</span> b<span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-三个阶段"><a href="#1-三个阶段" class="headerlink" title="1. 三个阶段"></a>1. 三个阶段</h3><div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">阶段</div><div class="grid-cell">做什么</div><div class="grid-cell">参数</div></div><div class="grid-row"><div class="grid-cell">Map 端</div><div class="grid-cell">局部聚合，先按 key 压行数</div><div class="grid-cell"><code>hive.map.aggr</code>（默认 true）</div></div><div class="grid-row"><div class="grid-cell">Shuffle</div><div class="grid-cell">按分组键分发到 reducer</div><div class="grid-cell"><code>hive.exec.reducers.bytes.per.reducer</code>（默认 256MB）</div></div><div class="grid-row"><div class="grid-cell">Reduce 端</div><div class="grid-cell">合并局部结果，输出每组一行</div><div class="grid-cell"><code>hive.groupby.skewindata</code></div></div></div>
+
+<p>map 端预聚合的意义：原始 1 亿行按 user_id 分组只剩 100 万组，shuffle 传的是 100 万条局部结果而不是 1 亿行。</p>
+<h3 id="2-三种增强聚合的差别"><a href="#2-三种增强聚合的差别" class="headerlink" title="2. 三种增强聚合的差别"></a>2. 三种增强聚合的差别</h3><ul>
+<li><code>GROUPING SETS ((a,b), (a), ())</code>：<strong>精确指定</strong>要哪些组合，最省；</li>
+<li><code>CUBE (a,b)</code>：所有组合（a,b）、(a)、(b)、()，共 2² 项；三列就是 8 项；</li>
+<li><code>ROLLUP (a,b)</code>：层级汇总 (a,b)、(a)、()，适合「省→市→全国」这种逐层上卷。</li>
+</ul>
+<p>三者都会输出「小计行」，此时分组键为 NULL。要区分「真的是 NULL」与「小计」，用 <code>GROUPING__ID</code>。</p>
+<h3 id="3-代价从哪来"><a href="#3-代价从哪来" class="headerlink" title="3. 代价从哪来"></a>3. 代价从哪来</h3><ul>
+<li>组合基数：<code>CUBE</code> 的项数按 2ⁿ 增长，超过 <code>hive.new.job.grouping.set.cardinality</code>（默认 30）会拆成多个作业；</li>
+<li><code>COUNT(DISTINCT)</code>：多列 distinct 会退化成一次全局去重，通常比 <code>GROUP BY</code> 更贵；</li>
+<li>分组键倾斜：某个 key 占 80% 行，一个 reducer 拖尾。</li>
+</ul>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ul>
+<li><strong>日报 + 周报 + 月报</strong>：<code>GROUPING SETS</code> 一次算三档，省两次扫描；</li>
+<li><strong>多维度汇总</strong>：<code>CUBE (province, channel)</code> 输出四类组合；</li>
+<li><strong>层级上卷</strong>：<code>ROLLUP (province, city)</code>；</li>
+<li><strong>精确去重</strong>：<code>COUNT(DISTINCT user_id)</code>，知道它贵，能预聚合就先预聚合。</li>
+</ul>
+<h2 id="六、示例代码"><a href="#六、示例代码" class="headerlink" title="六、示例代码"></a>六、示例代码</h2><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 16 聚合 —— 基础分组</span>
+<span class="token keyword">SELECT</span> dt<span class="token punctuation">,</span> channel<span class="token punctuation">,</span> <span class="token function">count</span><span class="token punctuation">(</span><span class="token number">1</span><span class="token punctuation">)</span> <span class="token keyword">AS</span> pv<span class="token punctuation">,</span> <span class="token function">sum</span><span class="token punctuation">(</span>amount<span class="token punctuation">)</span> <span class="token keyword">AS</span> gmv
+<span class="token keyword">FROM</span> dwd<span class="token punctuation">.</span>orders
+<span class="token keyword">WHERE</span> dt <span class="token operator">BETWEEN</span> <span class="token string">'2024-06-01'</span> <span class="token operator">AND</span> <span class="token string">'2024-06-07'</span>
+<span class="token keyword">GROUP</span> <span class="token keyword">BY</span> dt<span class="token punctuation">,</span> channel<span class="token punctuation">;</span>
+
+<span class="token comment">-- 16 聚合 —— GROUPING SETS：一次算明细与两级小计</span>
+<span class="token keyword">SELECT</span> dt<span class="token punctuation">,</span> channel<span class="token punctuation">,</span>
+       GROUPING__ID <span class="token keyword">AS</span> gid<span class="token punctuation">,</span>
+       <span class="token function">sum</span><span class="token punctuation">(</span>amount<span class="token punctuation">)</span> <span class="token keyword">AS</span> gmv
+<span class="token keyword">FROM</span> dwd<span class="token punctuation">.</span>orders
+<span class="token keyword">WHERE</span> dt <span class="token operator">BETWEEN</span> <span class="token string">'2024-06-01'</span> <span class="token operator">AND</span> <span class="token string">'2024-06-07'</span>
+<span class="token keyword">GROUP</span> <span class="token keyword">BY</span> dt<span class="token punctuation">,</span> channel
+GROUPING SETS <span class="token punctuation">(</span><span class="token punctuation">(</span>dt<span class="token punctuation">,</span> channel<span class="token punctuation">)</span><span class="token punctuation">,</span> <span class="token punctuation">(</span>dt<span class="token punctuation">)</span><span class="token punctuation">,</span> <span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+
+<span class="token comment">-- 16 聚合 —— ROLLUP：省 → 市 → 全国</span>
+<span class="token keyword">SELECT</span> province<span class="token punctuation">,</span> city<span class="token punctuation">,</span> <span class="token function">sum</span><span class="token punctuation">(</span>amount<span class="token punctuation">)</span> <span class="token keyword">AS</span> gmv
+<span class="token keyword">FROM</span> dwd<span class="token punctuation">.</span>orders <span class="token keyword">WHERE</span> dt<span class="token operator">=</span><span class="token string">'2024-06-01'</span>
+<span class="token keyword">GROUP</span> <span class="token keyword">BY</span> province<span class="token punctuation">,</span> city <span class="token keyword">WITH ROLLUP</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p><code>WITH ROLLUP</code> 是 <code>GROUP BY ... ROLLUP</code> 的简写形式，官方两种写法都接受。</p>
+<h2 id="七、常见坑（官方明确限制-版本差异）"><a href="#七、常见坑（官方明确限制-版本差异）" class="headerlink" title="七、常见坑（官方明确限制&#x2F;版本差异）"></a>七、常见坑（官方明确限制&#x2F;版本差异）</h2><ol>
+<li><strong>关掉 <code>hive.map.aggr</code> 想「更准」</strong>：聚合结果不会因此更准，只会让 shuffle 数据量翻几倍。</li>
+<li><strong><code>CUBE</code> 用在 4 列以上</strong>：组合数按 2ⁿ 涨，作业被拆成多个，调度时间比计算时间还长。</li>
+<li><strong>分组键为 NULL 当成数据错误</strong>：增强聚合的小计行天然是 NULL，靠 <code>GROUPING__ID</code> 区分。</li>
+<li><strong>多列 <code>COUNT(DISTINCT)</code></strong>：Hive 会走全局去重，数据量大时是慢查询主因。</li>
+<li><strong>分组键选了高基数 ID</strong>：分组数等于行数，聚合等于没聚合，还多一轮 shuffle。</li>
+</ol>
+<h2 id="八、课后小结"><a href="#八、课后小结" class="headerlink" title="八、课后小结"></a>八、课后小结</h2><ul>
+<li><code>GROUP BY</code> 三阶段：map 端预聚合、按 key shuffle、reduce 合并。</li>
+<li>三种增强聚合：<code>GROUPING SETS</code> 最省、<code>CUBE</code> 全组合、<code>ROLLUP</code> 逐层上卷。</li>
+<li>小计行靠 <code>GROUPING__ID</code> 区分；组合基数决定作业数。</li>
+</ul>
+<h2 id="九、思考题"><a href="#九、思考题" class="headerlink" title="九、思考题"></a>九、思考题</h2><p><strong>1、map 端预聚合为什么不会改变结果正确性？</strong></p>
+<p>参考回答：聚合函数（sum&#x2F;count&#x2F;max 等）满足结合律，先局部聚合再合并与一次性聚合等价；<code>COUNT(DISTINCT)</code> 这类不满足简单结合律的会被单独处理。</p>
+<p><strong>2、<code>GROUPING SETS</code> 与写三条 SQL 相比省在哪？</strong></p>
+<p>参考回答：省扫描。一次读源表就能算出所有组合，而三条 SQL 要读三遍；代价是单个作业更复杂、组合基数大时会被拆分。</p>
+<p><strong>3、为什么 <code>CUBE</code> 容易被滥用？</strong></p>
+<p>参考回答：它的组合数是 2ⁿ，列一多作业就爆；多数场景其实只需要其中几组，用 <code>GROUPING SETS</code> 精确指定更省。</p>
+<h2 id="十、下一篇预告"><a href="#十、下一篇预告" class="headerlink" title="十、下一篇预告"></a>十、下一篇预告</h2><p><strong>下一篇标题</strong>：17 SORT 家族四种排序。</p>
+<p><strong>一句话内容</strong>：ORDER BY 单 reducer、SORT BY 分区内有序、DISTRIBUTE BY 控分布、CLUSTER BY 二合一。</p>
+<p><strong>承接关系</strong>：聚合之后是排序，两者都是 shuffle 的重灾区。</p>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>Group By：<a target="_blank" rel="noopener" href="https://cwiki.apache.org/confluence/display/Hive/LanguageManual+GroupBy">https://cwiki.apache.org/confluence/display/Hive/LanguageManual+GroupBy</a></li>
+<li>Enhanced Aggregation：<a target="_blank" rel="noopener" href="https://cwiki.apache.org/confluence/display/Hive/Enhanced+Aggregation%2C+Cube%2C+Group+and+Rollup">https://cwiki.apache.org/confluence/display/Hive/Enhanced+Aggregation%2C+Cube%2C+Group+and+Rollup</a></li>
+<li>配置项：<a target="_blank" rel="noopener" href="https://cwiki.apache.org/confluence/display/Hive/Configuration+Properties">https://cwiki.apache.org/confluence/display/Hive/Configuration+Properties</a></li>
+</ul>
+<p>上一篇：<a href="/2024/06/04/bigdata/hive/hive-15-select-execution/">HIVE15 SELECT 与执行顺序</a> ｜ 下一篇：<a href="/2024/06/12/bigdata/hive/hive-17-sort-distribute/">HIVE17 SORT 家族四种排序</a> ｜ <a href="/2024/04/05/bigdata/hive/hive-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

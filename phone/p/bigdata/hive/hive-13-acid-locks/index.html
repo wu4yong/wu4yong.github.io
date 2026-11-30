@@ -1,0 +1,341 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>hive-13-ACID 表、事务与锁 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2024-05-27</span>
+  </div>
+
+  <h1 class="mb-title">hive-13-ACID 表、事务与锁</h1>
+  <div class="mb-sub">
+    分类：bigdata · hive
+     ｜ 标签：系统课 · 大数据 · Hive
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-hive"></div>
+
+<h1 id="13-ACID-表、事务与锁"><a href="#13-ACID-表、事务与锁" class="headerlink" title="13 ACID 表、事务与锁"></a>13 ACID 表、事务与锁</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/hive/hive-13-acid-locks.svg" alt="更新能力是有代价的：只支持 ORC，写入变成 delta，靠 compactor 收"></p>
+<p><em>先把四行配置配齐，再谈 UPDATE 与 MERGE｜依据 Hive Transactions 与 Locks 章自绘</em></p>
+
+<div class="ver-note"><p><strong>版本不一致提示</strong></p>
+<ul>
+<li>ACID 表必须同时满足：<code>TBLPROPERTIES(&#39;transactional&#39;=&#39;true&#39;)</code> + ORC 存储，这条在官方 Transactions 文档里是硬约束。</li>
+<li><code>hive.txn.manager</code> 必须是 <code>org.apache.hadoop.hive.ql.lockmgr.DbTxnManager</code>，否则写操作直接被拒（HIVE-11716 之后）。</li>
+<li><code>LOAD DATA</code> 不支持 ACID 表（官方 Limitations 原文），ACID 表只能走 <code>INSERT</code> &#x2F; <code>UPDATE</code> &#x2F; <code>DELETE</code> &#x2F; <code>MERGE</code>。</li>
+<li>4.0 的 ACID 实现沿用 Hive 3 的「base + delta」模型，delta 合并仍靠 Compactor。</li>
+</ul>
+</div>
+
+
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>说清 ACID 表的三个前置条件与「base + delta」的存储模型；</li>
+<li>配齐四行关键配置，让 <code>UPDATE</code> &#x2F; <code>DELETE</code> &#x2F; <code>MERGE</code> 真的能跑；</li>
+<li>知道锁的两种模式与 ACID 表的性能代价在哪。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><ul>
+<li>05 讲的 ORC；</li>
+<li>12 讲的 INSERT 语义；</li>
+<li>知道关系库的事务与锁大致是什么。</li>
+</ul>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>官方 <em>Hive Transactions</em> 文档（HIVE ACID）定义：ACID 表是「支持行级 INSERT &#x2F; UPDATE &#x2F; DELETE 的托管表」，数据必须存成 ORC，且表属性 <code>transactional</code> 必须为 true。</p>
+<p>写入不再是「覆盖文件」，而是<strong>追加一个 delta 目录</strong>：读的时候把 base 文件与若干 delta 合并成快照。Compactor 在后台把 delta 合并回 base（major compaction）或把多个 delta 合成一个（minor compaction）。</p>
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-四行配置，缺一不可"><a href="#1-四行配置，缺一不可" class="headerlink" title="1. 四行配置，缺一不可"></a>1. 四行配置，缺一不可</h3><div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">配置</div><div class="grid-cell">值</div><div class="grid-cell">作用</div></div><div class="grid-row"><div class="grid-cell"><code>hive.support.concurrency</code></div><div class="grid-cell">true</div><div class="grid-cell">打开并发与锁管理</div></div><div class="grid-row"><div class="grid-cell"><code>hive.txn.manager</code></div><div class="grid-cell"><code>org.apache.hadoop.hive.ql.lockmgr.DbTxnManager</code></div><div class="grid-cell">用元数据库管事务</div></div><div class="grid-row"><div class="grid-cell"><code>hive.compactor.initiator.on</code></div><div class="grid-cell">true</div><div class="grid-cell">自动发起合并</div></div><div class="grid-row"><div class="grid-cell"><code>hive.compactor.worker.threads</code></div><div class="grid-cell">≥1</div><div class="grid-cell">合并线程数</div></div></div>
+
+<p><code>hive.txn.strict.locking.mode</code> 默认 true，意思是「非 ACID 表也按 ACID 规则加锁」，可以避免混写带来的不一致。</p>
+<h3 id="2-base-与-delta"><a href="#2-base-与-delta" class="headerlink" title="2. base 与 delta"></a>2. base 与 delta</h3><ul>
+<li><strong>base</strong>：一次 major compaction 之后的完整 ORC 文件（目录形如 <code>base_0000001</code>）；</li>
+<li><strong>delta</strong>：每次写入生成的增量目录（<code>delta_0000001_0000001</code>），里面记录插入与删除的行；</li>
+<li><strong>读</strong>：按事务快照合并 base + 可见 delta，读不阻塞写；</li>
+<li><strong>写</strong>：只追加 delta，所以小批量高频写会让 delta 数量爆炸。</li>
+</ul>
+<h3 id="3-锁"><a href="#3-锁" class="headerlink" title="3. 锁"></a>3. 锁</h3><p>官方 <em>Locks</em> 章给出两种模式：<code>SHARED</code>（读）与 <code>EXCLUSIVE</code>（写）。ACID 表上由 <code>DbTxnManager</code> 管理，<code>SHOW LOCKS</code> 可查当前持锁情况。等锁超时由 <code>hive.lock.numretries</code> 与 <code>hive.lock.sleep.between.retries</code> 控制。</p>
+<p>非 ACID 表在 <code>hive.support.concurrency=true</code> 下同样能加锁，但那时锁的是整表，并发能力有限。</p>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ul>
+<li><strong>缓慢变化的维表</strong>：用户标签、商品属性，用 <code>MERGE INTO</code> 做批量更新；</li>
+<li><strong>CDC 落地</strong>：上游变更日志按批 MERGE，而不是一条条 UPDATE；</li>
+<li><strong>不该用的场景</strong>：高频点更新（每秒几千条）、大范围全表更新、需要实时可见的强一致读。</li>
+</ul>
+<h2 id="六、示例代码"><a href="#六、示例代码" class="headerlink" title="六、示例代码"></a>六、示例代码</h2><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 13 ACID —— 建表：ORC + transactional</span>
+<span class="token keyword">CREATE</span> <span class="token keyword">TABLE</span> dim<span class="token punctuation">.</span>user_tag_acid <span class="token punctuation">(</span>
+  user_id <span class="token keyword">BIGINT</span><span class="token punctuation">,</span> tag STRING<span class="token punctuation">,</span> updated_at <span class="token keyword">TIMESTAMP</span>
+<span class="token punctuation">)</span>
+<span class="token keyword">CLUSTERED</span> <span class="token keyword">BY</span> <span class="token punctuation">(</span>user_id<span class="token punctuation">)</span> <span class="token keyword">INTO</span> <span class="token number">16</span> BUCKETS
+STORED <span class="token keyword">AS</span> ORC
+TBLPROPERTIES <span class="token punctuation">(</span><span class="token string">'transactional'</span><span class="token operator">=</span><span class="token string">'true'</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+
+<span class="token comment">-- 13 ACID —— 写入与更新</span>
+<span class="token keyword">INSERT</span> <span class="token keyword">INTO</span> dim<span class="token punctuation">.</span>user_tag_acid <span class="token keyword">VALUES</span> <span class="token punctuation">(</span><span class="token number">1001</span><span class="token punctuation">,</span> <span class="token string">'new'</span><span class="token punctuation">,</span> CAST<span class="token punctuation">(</span><span class="token string">'2024-05-01 10:00:00'</span> <span class="token keyword">AS</span> <span class="token keyword">TIMESTAMP</span><span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+
+<span class="token keyword">UPDATE</span> dim<span class="token punctuation">.</span>user_tag_acid <span class="token keyword">SET</span> tag<span class="token operator">=</span><span class="token string">'high_value'</span><span class="token punctuation">,</span> updated_at<span class="token operator">=</span><span class="token keyword">current_timestamp</span><span class="token punctuation">(</span><span class="token punctuation">)</span>
+<span class="token keyword">WHERE</span> user_id<span class="token operator">=</span><span class="token number">1001</span><span class="token punctuation">;</span>
+
+<span class="token keyword">DELETE</span> <span class="token keyword">FROM</span> dim<span class="token punctuation">.</span>user_tag_acid <span class="token keyword">WHERE</span> user_id<span class="token operator">=</span><span class="token number">1002</span><span class="token punctuation">;</span>
+
+<span class="token comment">-- 13 ACID —— 批量合并（推荐姿势）</span>
+<span class="token keyword">MERGE</span> <span class="token keyword">INTO</span> dim<span class="token punctuation">.</span>user_tag_acid <span class="token keyword">AS</span> t
+<span class="token keyword">USING</span> <span class="token punctuation">(</span><span class="token keyword">SELECT</span> user_id<span class="token punctuation">,</span> tag <span class="token keyword">FROM</span> ods<span class="token punctuation">.</span>user_tag_delta <span class="token keyword">WHERE</span> dt<span class="token operator">=</span><span class="token string">'2024-05-27'</span><span class="token punctuation">)</span> <span class="token keyword">AS</span> s
+<span class="token keyword">ON</span> t<span class="token punctuation">.</span>user_id <span class="token operator">=</span> s<span class="token punctuation">.</span>user_id
+<span class="token keyword">WHEN</span> <span class="token keyword">MATCHED</span> <span class="token keyword">THEN</span> <span class="token keyword">UPDATE</span> <span class="token keyword">SET</span> t<span class="token punctuation">.</span>tag <span class="token operator">=</span> s<span class="token punctuation">.</span>tag
+<span class="token keyword">WHEN</span> <span class="token operator">NOT</span> <span class="token keyword">MATCHED</span> <span class="token keyword">THEN</span> <span class="token keyword">INSERT</span> <span class="token keyword">VALUES</span> <span class="token punctuation">(</span>s<span class="token punctuation">.</span>user_id<span class="token punctuation">,</span> s<span class="token punctuation">.</span>tag<span class="token punctuation">,</span> <span class="token keyword">current_timestamp</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+
+<span class="token comment">-- 13 ACID —— 看锁与手动合并</span>
+<span class="token keyword">SHOW</span> LOCKS dim<span class="token punctuation">.</span>user_tag_acid<span class="token punctuation">;</span>
+<span class="token keyword">ALTER</span> <span class="token keyword">TABLE</span> dim<span class="token punctuation">.</span>user_tag_acid COMPACT <span class="token string">'MAJOR'</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>会话级至少要能看到这几项生效：</p>
+<pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">SET</span> hive<span class="token punctuation">.</span>txn<span class="token punctuation">.</span>manager<span class="token punctuation">;</span>
+<span class="token keyword">SET</span> hive<span class="token punctuation">.</span>support<span class="token punctuation">.</span>concurrency<span class="token punctuation">;</span>
+<span class="token keyword">SET</span> hive<span class="token punctuation">.</span>compactor<span class="token punctuation">.</span>initiator<span class="token punctuation">.</span><span class="token keyword">on</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<h2 id="七、常见坑（官方明确限制-版本差异）"><a href="#七、常见坑（官方明确限制-版本差异）" class="headerlink" title="七、常见坑（官方明确限制&#x2F;版本差异）"></a>七、常见坑（官方明确限制&#x2F;版本差异）</h2><ol>
+<li><strong>Parquet 表开 <code>transactional=true</code></strong>：ACID 只支持 ORC，配了也不生效，更新语句报错。</li>
+<li><strong><code>hive.txn.manager</code> 没配</strong>：UPDATE&#x2F;DELETE 被拒，报「transaction manager not configured」一类错误。</li>
+<li><strong>compactor 没开</strong>：delta 只增不减，读越来越慢，最后查询直接超时。</li>
+<li><strong>高频小批量 UPDATE</strong>：每次一个 delta，compaction 永远追不上。</li>
+<li><strong><code>LOAD DATA</code> 灌 ACID 表</strong>：官方明确不支持，直接失败。</li>
+<li><strong>把 ACID 表当 OLTP 用</strong>：它的设计目标是「低频、批量、可合并」，不是行级高并发。</li>
+</ol>
+<h2 id="八、课后小结"><a href="#八、课后小结" class="headerlink" title="八、课后小结"></a>八、课后小结</h2><ul>
+<li>ACID 表 &#x3D; ORC + <code>transactional=true</code> + <code>DbTxnManager</code> + compactor 开。</li>
+<li>写入追加 delta，读时合并快照，后台 compactor 收 delta。</li>
+<li>更新要用批量 <code>MERGE</code>，别一条条 UPDATE；高频写会拖垮 compaction。</li>
+</ul>
+<h2 id="九、思考题"><a href="#九、思考题" class="headerlink" title="九、思考题"></a>九、思考题</h2><p><strong>1、为什么 ACID 表只支持 ORC？</strong></p>
+<p>参考回答：行级增删需要按行定位与列级元信息，ORC 的 stripe&#x2F;row group 索引与稳定 schema 能满足；官方 Transactions 文档把「只支持 ORC」写成硬约束，其它格式没有这套追踪能力。</p>
+<p><strong>2、<code>MERGE INTO</code> 比逐条 <code>UPDATE</code> 好在哪里？</strong></p>
+<p>参考回答：一次扫描完成匹配与更新，写一个 delta；逐条 UPDATE 每条一个事务一个 delta，compaction 与元数据压力呈数量级增长。</p>
+<p><strong>3、delta 堆积会带来什么现象？</strong></p>
+<p>参考回答：读时要合并更多 delta 文件，扫描放大、延迟上升；同时 NameNode 文件数增长。表现为「表不大但查询越来越慢」。</p>
+<h2 id="十、下一篇预告"><a href="#十、下一篇预告" class="headerlink" title="十、下一篇预告"></a>十、下一篇预告</h2><p><strong>下一篇标题</strong>：14 小文件与 Compaction。</p>
+<p><strong>一句话内容</strong>：文件数决定 task 数，合并手段有四种，各有适用面。</p>
+<p><strong>承接关系</strong>：ACID 的 delta 就是小文件的一种，接着系统讲合并。</p>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>Hive Transactions（HIVE ACID）：<a target="_blank" rel="noopener" href="https://cwiki.apache.org/confluence/display/Hive/Hive+Transactions">https://cwiki.apache.org/confluence/display/Hive/Hive+Transactions</a></li>
+<li>Locks：<a target="_blank" rel="noopener" href="https://cwiki.apache.org/confluence/display/Hive/Locking">https://cwiki.apache.org/confluence/display/Hive/Locking</a></li>
+<li>配置项：<a target="_blank" rel="noopener" href="https://cwiki.apache.org/confluence/display/Hive/Configuration+Properties">https://cwiki.apache.org/confluence/display/Hive/Configuration+Properties</a></li>
+</ul>
+<p>上一篇：<a href="/2024/05/23/bigdata/hive/hive-12-insert-multitable/">HIVE12 INSERT 与多表插入</a> ｜ 下一篇：<a href="/2024/05/31/bigdata/hive/hive-14-smallfiles-compaction/">HIVE14 小文件与 Compaction</a> ｜ <a href="/2024/04/05/bigdata/hive/hive-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>
