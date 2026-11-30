@@ -1,0 +1,330 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>kafka-23-幂等消费与去重 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2025-06-15</span>
+  </div>
+
+  <h1 class="mb-title">kafka-23-幂等消费与去重</h1>
+  <div class="mb-sub">
+    分类：middleware · kafka
+     ｜ 标签：系统课 · 消息队列 · Kafka
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-kafka"></div>
+
+<h1 id="23-幂等消费与去重"><a href="#23-幂等消费与去重" class="headerlink" title="23 幂等消费与去重"></a>23 幂等消费与去重</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/kafka/kafka-23-idempotent-consumer.svg" alt="去重键怎么选、落在哪、留多久，是三个独立决定"></p>
+<p><em>同一条消息可能因重放、重试、多消费者并行到达多次；去重是业务侧的必然成本｜依据 4.0 可靠性文档自绘</em></p>
+
+<div class="ver-note"><p><strong>版本不一致提示</strong></p>
+<ul>
+<li>4.0 没有「消费端幂等」的内置能力，Kafka 只保证「至少一次」；去重必须在业务侧实现。</li>
+<li>事务可以把「位移提交 + 业务写 Kafka」绑定，但业务写数据库仍需自己的唯一键。</li>
+<li>4.0 的消费组位移存在 <code>__consumer_offsets</code>，与业务去重表是两套状态，不能互相替代。</li>
+</ul>
+</div>
+
+
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><p>学完这一讲，你要能做到三件事：</p>
+<ol>
+<li>选出一个稳定的去重键，并说明为什么不能用 offset；</li>
+<li>在 Redis、数据库、事务表三种落点之间做出取舍；</li>
+<li>定出覆盖重放窗口的去重记录保留时长。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><ul>
+<li>第 22 讲的投递语义；</li>
+<li>第 11 讲的位移提交；</li>
+<li>知道唯一索引与乐观锁的基本用法。</li>
+</ul>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>官方对消费端的表述是「at-least-once，消费者需要自己保证幂等」。常见重复来源有四类：</p>
+<ul>
+<li>处理成功后提交位移失败，重启重读；</li>
+<li>rebalance 后分区转移，新成员从上次提交位置重读；</li>
+<li>生产端重试导致 broker 里出现重复消息（幂等生产者只能挡会话内）；</li>
+<li>人工 reset offset 回放历史。</li>
+</ul>
+<p>这四类都不可能靠客户端配置消除，只能在业务侧用「唯一键 + 状态判断」挡住。</p>
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-三种去重落点"><a href="#1-三种去重落点" class="headerlink" title="1. 三种去重落点"></a>1. 三种去重落点</h3><div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">落点</div><div class="grid-cell">优点</div><div class="grid-cell">缺点</div><div class="grid-cell">适用</div></div><div class="grid-row"><div class="grid-cell">本地 LRU</div><div class="grid-cell">零依赖、最快</div><div class="grid-cell">重启即丢，多实例不共享</div><div class="grid-cell">可容忍重复的日志类</div></div><div class="grid-row"><div class="grid-cell">Redis SETNX</div><div class="grid-cell">快、支持 TTL</div><div class="grid-cell">需处理 Redis 故障与过期</div><div class="grid-cell">高频短窗口去重</div></div><div class="grid-row"><div class="grid-cell">DB 唯一键&#x2F;去重表</div><div class="grid-cell">强一致、可审计</div><div class="grid-cell">一次额外写、需清理</div><div class="grid-cell">资金、订单类</div></div></div>
+
+<h3 id="2-去重键的选择"><a href="#2-去重键的选择" class="headerlink" title="2. 去重键的选择"></a>2. 去重键的选择</h3><p>好的去重键满足三点：<strong>业务唯一、可重现、不随分区变化</strong>。推荐 <code>业务ID + 事件类型</code>（如 <code>order-1:paid</code>），不要用 offset——分区重分配或 reset 之后 offset 完全变样。</p>
+<h3 id="3-去重窗口怎么定"><a href="#3-去重窗口怎么定" class="headerlink" title="3. 去重窗口怎么定"></a>3. 去重窗口怎么定</h3><p>窗口要覆盖「最大可能重放范围」：<code>保留期内的最大 lag + 最长故障恢复时间</code>。定 24 小时往往不够——一次磁盘故障的 lag 可能超过一天。</p>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ul>
+<li><strong>订单状态机</strong>：去重表 + 状态流转校验（<code>created → paid → shipped</code>），重复的 <code>paid</code> 直接跳过；</li>
+<li><strong>余额变动</strong>：DB 唯一键（流水号），冲突即忽略，杜绝重复扣款；</li>
+<li><strong>通知推送</strong>：Redis <code>SETNX</code> + 1 小时 TTL，允许极端情况重复一次推送；</li>
+<li><strong>指标累加</strong>：不做去重，改用「按批次幂等覆盖」的聚合方式。</li>
+</ul>
+<h2 id="六、示例代码"><a href="#六、示例代码" class="headerlink" title="六、示例代码"></a>六、示例代码</h2><p>数据库去重 + 状态校验的标准写法：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token comment">// 23 幂等消费与去重 —— 同一个事务里完成「去重 + 业务 + 位移」</span>
+<span class="token annotation punctuation">@Transactional</span>
+<span class="token keyword">public</span> <span class="token keyword">void</span> <span class="token function">handle</span><span class="token punctuation">(</span><span class="token class-name">ConsumerRecord</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token class-name">String</span><span class="token punctuation">,</span> <span class="token class-name">String</span><span class="token punctuation">></span></span> r<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+    <span class="token class-name">String</span> dedupKey <span class="token operator">=</span> r<span class="token punctuation">.</span><span class="token function">key</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">+</span> <span class="token string">":"</span> <span class="token operator">+</span> <span class="token function">eventType</span><span class="token punctuation">(</span>r<span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token keyword">if</span> <span class="token punctuation">(</span>dedupMapper<span class="token punctuation">.</span><span class="token function">exists</span><span class="token punctuation">(</span>dedupKey<span class="token punctuation">)</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>     <span class="token comment">// 唯一索引冲突即返回</span>
+        <span class="token keyword">return</span><span class="token punctuation">;</span>                              <span class="token comment">// 已处理，直接跳过</span>
+    <span class="token punctuation">&#125;</span>
+    dedupMapper<span class="token punctuation">.</span><span class="token function">insert</span><span class="token punctuation">(</span>dedupKey<span class="token punctuation">)</span><span class="token punctuation">;</span>            <span class="token comment">// 唯一索引冲突会抛异常</span>
+    orderMapper<span class="token punctuation">.</span><span class="token function">updateStatus</span><span class="token punctuation">(</span><span class="token function">orderId</span><span class="token punctuation">(</span>r<span class="token punctuation">)</span><span class="token punctuation">,</span> <span class="token function">nextStatus</span><span class="token punctuation">(</span>r<span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token comment">// 位移提交放在事务提交之后，或用 Kafka 事务把位移写进同一事务</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 23 幂等消费与去重 —— 去重表</span>
+<span class="token keyword">CREATE</span> <span class="token keyword">TABLE</span> consume_dedup <span class="token punctuation">(</span>
+  dedup_key   <span class="token keyword">VARCHAR</span><span class="token punctuation">(</span><span class="token number">128</span><span class="token punctuation">)</span> <span class="token keyword">PRIMARY</span> <span class="token keyword">KEY</span><span class="token punctuation">,</span>
+  created_at  <span class="token keyword">DATETIME</span> <span class="token operator">NOT</span> <span class="token boolean">NULL</span><span class="token punctuation">,</span>
+  <span class="token keyword">KEY</span> idx_created <span class="token punctuation">(</span>created_at<span class="token punctuation">)</span>
+<span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>定期清理超过窗口的记录（<code>DELETE WHERE created_at &lt; now() - interval</code>），否则表会无限增长。</p>
+<h2 id="七、常见坑（官方明确限制-版本差异）"><a href="#七、常见坑（官方明确限制-版本差异）" class="headerlink" title="七、常见坑（官方明确限制&#x2F;版本差异）"></a>七、常见坑（官方明确限制&#x2F;版本差异）</h2><ol>
+<li><strong>用 offset 做去重键</strong>：reset 或重分区后完全失效。</li>
+<li><strong>先查再插（无唯一索引）</strong>：并发下两个线程同时通过检查，重复写入。</li>
+<li><strong>Redis 去重不设 TTL</strong>：内存无限增长；设得太短又挡不住慢重放。</li>
+<li><strong>去重表与业务表不在同一事务</strong>：去重记录写成功、业务失败，消息被永久跳过。</li>
+<li><strong>以为「开了幂等生产者」就万事大吉</strong>：只覆盖生产端会话内重复。</li>
+</ol>
+<h2 id="八、课后小结"><a href="#八、课后小结" class="headerlink" title="八、课后小结"></a>八、课后小结</h2><ul>
+<li>重复有四个来源，配置消不掉，只能业务挡。</li>
+<li>去重键用业务唯一标识，不用 offset。</li>
+<li>DB 唯一键最可靠，Redis 适合短窗口，LRU 只适合可容忍重复。</li>
+<li>去重窗口按「最大重放范围」定，不拍脑袋。</li>
+</ul>
+<h2 id="九、思考题"><a href="#九、思考题" class="headerlink" title="九、思考题"></a>九、思考题</h2><p><strong>1、去重表写成功但业务写失败，怎么补救？</strong></p>
+<p>参考回答：两者必须在同一本地事务里；若跨系统，则去重记录要带状态（<code>processing → done</code>），失败可重试，超过阈值转人工，不能直接跳过。</p>
+<p><strong>2、为什么「先查后插」在并发下会重复？</strong></p>
+<p>参考回答：两个消费者线程同时查到「不存在」，然后都执行插入；没有唯一索引就没有数据库层的互斥。必须靠唯一键让第二次插入失败。</p>
+<p><strong>3、lag 达到 3 天，去重表只留 24 小时会怎样？</strong></p>
+<p>参考回答：重放时旧记录已被清理，去重失效，历史消息被重复处理。窗口至少覆盖「最长 lag + 故障恢复时间」。</p>
+<h2 id="十、下一篇预告"><a href="#十、下一篇预告" class="headerlink" title="十、下一篇预告"></a>十、下一篇预告</h2><p><strong>下一篇标题</strong>：24 延迟与定时消息方案。</p>
+<p><strong>一句话内容</strong>：Kafka 没有延迟消息，四种替代方案各自的精度、成本与丢消息风险。</p>
+<p><strong>承接关系</strong>：本篇解决「重复」，下一篇解决「什么时候投递」，是业务语义的另一半。</p>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>可靠性：<a target="_blank" rel="noopener" href="https://kafka.apache.org/documentation/#reliability">https://kafka.apache.org/documentation/#reliability</a></li>
+<li>消费者语义：<a target="_blank" rel="noopener" href="https://kafka.apache.org/documentation/#semantics">https://kafka.apache.org/documentation/#semantics</a></li>
+<li>位移管理：<a target="_blank" rel="noopener" href="https://kafka.apache.org/documentation/#consumergroup">https://kafka.apache.org/documentation/#consumergroup</a></li>
+</ul>
+<p>上一篇：<a href="/2025/06/12/middleware/kafka/kafka-22-delivery-semantics/">KFK22 投递语义与不丢不重</a> ｜ 下一篇：<a href="/2025/06/18/middleware/kafka/kafka-24-delay-message/">KFK24 延迟与定时消息方案</a> ｜ <a href="/2025/03/25/middleware/kafka/kafka-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

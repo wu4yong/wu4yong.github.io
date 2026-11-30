@@ -1,0 +1,330 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>kafka-18-集群搭建与扩缩容 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2025-05-31</span>
+  </div>
+
+  <h1 class="mb-title">kafka-18-集群搭建与扩缩容</h1>
+  <div class="mb-sub">
+    分类：middleware · kafka
+     ｜ 标签：系统课 · 消息队列 · Kafka
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-kafka"></div>
+
+<h1 id="18-集群搭建与扩缩容"><a href="#18-集群搭建与扩缩容" class="headerlink" title="18 集群搭建与扩缩容"></a>18 集群搭建与扩缩容</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/kafka/kafka-18-scale.svg" alt="扩容三步：加 broker、生成计划、执行并校验"></p>
+<p><em>加机器不等于加容量：分区得搬过去，搬迁期间业务会付延迟代价｜依据 4.0 分区重分配文档自绘</em></p>
+
+<div class="ver-note"><p><strong>版本不一致提示</strong></p>
+<ul>
+<li>新 broker 加入用的是同一个 <code>cluster.id</code>，但<strong>不要</strong>再执行 <code>kafka-storage.sh format</code>（会清空该节点目录）。</li>
+<li>4.0 的分区重分配仍用 <code>kafka-reassign-partitions.sh</code>，支持 <code>--generate</code> &#x2F; <code>--execute</code> &#x2F; <code>--verify</code> 与 <code>--throttle</code>。</li>
+<li><code>--throttle</code> 在 4.0 已改成按 broker 维度配置（<code>leader.replication.throttled.rate</code> &#x2F; <code>follower.replication.throttled.rate</code>），别照抄老文章的全局值。</li>
+</ul>
+</div>
+
+
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><p>学完这一讲，你要能做到三件事：</p>
+<ol>
+<li>完成一次「加 broker → 搬分区 → 验结果」的扩容；</li>
+<li>说清搬迁期间的延迟与带宽代价，并给出限速方案；</li>
+<li>用公式估下一个扩容节点该加几台。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><ul>
+<li>第 17 讲的 controller 与元数据；</li>
+<li>第 16 讲的副本与 ISR；</li>
+<li>会用 <code>kafka-topics.sh --describe</code> 看分配。</li>
+</ul>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>官方运维文档给出扩容流程：新 broker 以相同 <code>cluster.id</code> 启动并注册 → 用 <code>--generate</code> 基于现有 topic 生成重分配方案 → <code>--execute</code> 执行搬迁 → <code>--verify</code> 确认完成。</p>
+<p>关键事实：<strong>新 broker 默认不会自动分到分区</strong>。broker 只承载「被分配给它」的分区副本，加机器只是提供了容量，分配要显式触发。</p>
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-搬迁过程发生了什么"><a href="#1-搬迁过程发生了什么" class="headerlink" title="1. 搬迁过程发生了什么"></a>1. 搬迁过程发生了什么</h3><ol>
+<li>controller 更新元数据，把目标副本加到分区的副本集；</li>
+<li>新副本以 follower 身份拉取全量日志（可能很大量）；</li>
+<li>追上后进入 ISR；</li>
+<li>controller 按新分配调整 leader，旧副本被标记删除。</li>
+</ol>
+<p>期间分区一直可读写，但复制流量会与业务流量争带宽。</p>
+<h3 id="2-限速怎么做"><a href="#2-限速怎么做" class="headerlink" title="2. 限速怎么做"></a>2. 限速怎么做</h3><p><code>--throttle</code> 用于限制搬迁带宽。4.0 的推荐做法是同时设置：</p>
+<ul>
+<li><code>leader.replication.throttled.rate</code>：leader 端复制限速；</li>
+<li><code>follower.replication.throttled.rate</code>：follower 端拉取限速；</li>
+<li>配合 <code>--throttled-replicas</code> 指定被限速的副本。</li>
+</ul>
+<h3 id="3-容量估算"><a href="#3-容量估算" class="headerlink" title="3. 容量估算"></a>3. 容量估算</h3><div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">项</div><div class="grid-cell">公式</div><div class="grid-cell">备注</div></div><div class="grid-row"><div class="grid-cell">磁盘</div><div class="grid-cell">日写入 × 保留天数 × 副本因子</div><div class="grid-cell">加 20% 余量</div></div><div class="grid-row"><div class="grid-cell">吞吐</div><div class="grid-cell">峰值写入 ÷ 单 broker 可持续写入</div><div class="grid-cell">单 broker 按压测值取</div></div><div class="grid-row"><div class="grid-cell">分区</div><div class="grid-cell">峰值并行需求 ÷ 单分区吞吐</div><div class="grid-cell">同时受 controller 规模约束</div></div><div class="grid-row"><div class="grid-cell">冗余</div><div class="grid-cell">至少容忍 1 台 broker 故障</div><div class="grid-cell">N+1 起，重要业务 N+2</div></div></div>
+
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ul>
+<li><strong>业务增长</strong>：先加 broker，再按月分批搬分区，避免一次性搬空；</li>
+<li><strong>磁盘告急</strong>：优先扩 broker 并把高写入 topic 的副本搬过去，不要只加盘（分区不会自动均衡）；</li>
+<li><strong>缩容</strong>：先把待下线 broker 上的副本全部搬走，确认 <code>--verify</code> 通过再停进程。</li>
+</ul>
+<h2 id="六、示例代码"><a href="#六、示例代码" class="headerlink" title="六、示例代码"></a>六、示例代码</h2><p>生成并执行重分配计划：</p>
+<pre class="line-numbers language-bash" data-language="bash"><code class="language-bash"><span class="token comment"># 18 集群搭建与扩缩容 —— 先生成计划（topics.json 里写要搬的 topic 列表）</span>
+<span class="token builtin class-name">echo</span> <span class="token string">'&#123;"topics":[&#123;"topic":"order-events"&#125;],"version":1&#125;'</span> <span class="token operator">></span> topics.json
+bin/kafka-reassign-partitions.sh --bootstrap-server localhost:9092 <span class="token punctuation">\</span>
+  --topics-to-move-json-file topics.json <span class="token punctuation">\</span>
+  --broker-list <span class="token string">"1,2,3,4"</span> <span class="token parameter variable">--generate</span> <span class="token operator">></span> reassign.json
+
+<span class="token comment"># 执行（带限速，单位 bytes/s）</span>
+bin/kafka-reassign-partitions.sh --bootstrap-server localhost:9092 <span class="token punctuation">\</span>
+  --reassignment-json-file reassign.json <span class="token parameter variable">--execute</span> <span class="token punctuation">\</span>
+  <span class="token parameter variable">--throttle</span> <span class="token number">10485760</span>
+
+<span class="token comment"># 校验</span>
+bin/kafka-reassign-partitions.sh --bootstrap-server localhost:9092 <span class="token punctuation">\</span>
+  --reassignment-json-file reassign.json <span class="token parameter variable">--verify</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p><code>--generate</code> 的输出里包含「当前分配」和「目标分配」两段，执行前先人工看一眼目标是否把副本摊到了新 broker。</p>
+<h2 id="七、常见坑（官方明确限制-版本差异）"><a href="#七、常见坑（官方明确限制-版本差异）" class="headerlink" title="七、常见坑（官方明确限制&#x2F;版本差异）"></a>七、常见坑（官方明确限制&#x2F;版本差异）</h2><ol>
+<li><strong>给新 broker 重复 format</strong>：该节点数据被清空，等于白加一台。</li>
+<li><strong>一次性搬全部分区</strong>：复制流量打满带宽，业务延迟飙升，甚至触发 ISR 收缩。</li>
+<li><strong>搬完不 verify</strong>：部分分区搬迁失败但无感知，容量评估全错。</li>
+<li><strong>缩容先停进程</strong>：副本数下降，<code>min.insync.replicas</code> 不满足时直接拒写。</li>
+<li><strong>只看磁盘不看分区数</strong>：单 broker 分区过多会让 controller 与 rebalance 变慢。</li>
+</ol>
+<h2 id="八、课后小结"><a href="#八、课后小结" class="headerlink" title="八、课后小结"></a>八、课后小结</h2><ul>
+<li>扩容 &#x3D; 加 broker + 搬分区，两步都不能省。</li>
+<li>搬迁以副本为单位，期间分区可读写但要多付带宽。</li>
+<li>限速要按 leader&#x2F;follower 两侧配置，别用老的全局 throttle。</li>
+<li>缩容先搬后停，容量按「保留窗口 × 写入 × 副本」估。</li>
+</ul>
+<h2 id="九、思考题"><a href="#九、思考题" class="headerlink" title="九、思考题"></a>九、思考题</h2><p><strong>1、加了 2 台 broker，为什么磁盘使用率一点没降？</strong></p>
+<p>参考回答：新 broker 没有分到任何分区副本，数据仍在老节点。需要生成并执行重分配计划，把部分副本搬到新节点。</p>
+<p><strong>2、搬迁期间 <code>UnderReplicatedPartitions</code> 升高，正常吗？</strong></p>
+<p>参考回答：正常。新副本追数据期间不在 ISR，指标会短暂上升；若搬迁结束后仍持续偏高，说明副本追不上（带宽或磁盘问题）。</p>
+<p><strong>3、为什么缩容必须先搬分区？</strong></p>
+<p>参考回答：直接停机会让该 broker 上的副本消失，副本数下降；若低于 <code>min.insync.replicas</code>，写入直接被拒，且部分分区可能失去 leader。</p>
+<h2 id="十、下一篇预告"><a href="#十、下一篇预告" class="headerlink" title="十、下一篇预告"></a>十、下一篇预告</h2><p><strong>下一篇标题</strong>：19 机架感知与分区分配。</p>
+<p><strong>一句话内容</strong>：<code>broker.rack</code> 怎么让副本跨机架，为什么它解决不了跨机房问题。</p>
+<p><strong>承接关系</strong>：本篇讲「规模怎么长」，下一篇讲「长起来之后副本怎么摆」，是硬件故障域的最后一层设计。</p>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>分区重分配：<a target="_blank" rel="noopener" href="https://kafka.apache.org/documentation/#basic_ops">https://kafka.apache.org/documentation/#basic_ops</a></li>
+<li>Broker Configs：<a target="_blank" rel="noopener" href="https://kafka.apache.org/documentation/#brokerconfigs">https://kafka.apache.org/documentation/#brokerconfigs</a></li>
+<li>集群规划：<a target="_blank" rel="noopener" href="https://kafka.apache.org/documentation/#hw">https://kafka.apache.org/documentation/#hw</a></li>
+</ul>
+<p>上一篇：<a href="/2025/05/28/middleware/kafka/kafka-17-controller-and-metadata/">KFK17 Controller选举与元数据</a> ｜ 下一篇：<a href="/2025/06/03/middleware/kafka/kafka-19-rack-awareness/">KFK19 机架感知与分区分配</a> ｜ <a href="/2025/03/25/middleware/kafka/kafka-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>
