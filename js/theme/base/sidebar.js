@@ -429,12 +429,22 @@
     }
     localStorage.setItem('sidebarCollapsed', collapsed ? '1' : '0');
   }
+  /* 折叠只是 .main-content 的 margin-left 过渡，不会触发 window resize；
+     但星云 / 雷达 / 星轨都只监听 resize 重排。这里在过渡中与结束各派发一次，
+     让场景按最终容器尺寸重算，避免点云挤在一侧、右侧留空。 */
+  function notifySceneResize() {
+    window.dispatchEvent(new Event('resize'));
+    setTimeout(function () { window.dispatchEvent(new Event('resize')); }, 320);
+  }
   setUi(isCollapsed);
+  // 进站若记忆为折叠，场景脚本测量时容器可能已是折叠态，兜底再重排一次
+  if (isCollapsed) notifySceneResize();
   // click：折叠/展开侧栏，状态写 localStorage（下次进站保持上次选择）；
   // stopPropagation 拦住 document 上的连点保护，避免「折叠」这种非导航操作被当成换页点击
   toggleBtn.addEventListener('click', function (e) {
     e.stopPropagation();
     isCollapsed = !isCollapsed;
     setUi(isCollapsed);
+    notifySceneResize();
   });
 });
