@@ -1,0 +1,344 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>jvm-03-object-layout-allocation - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2018-01-03</span>
+  </div>
+
+  <h1 class="mb-title">jvm-03-object-layout-allocation</h1>
+  <div class="mb-sub">
+    分类：java · jvm
+     ｜ 标签：系统课 · 后端 · Java
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-java"></div>
+
+<h1 id="03-对象布局与分配：哪些规范，哪些-HotSpot"><a href="#03-对象布局与分配：哪些规范，哪些-HotSpot" class="headerlink" title="03 对象布局与分配：哪些规范，哪些 HotSpot"></a>03 对象布局与分配：哪些规范，哪些 HotSpot</h1><p>这一讲最容易讲错。因为「对象头 12 字节」「Mark Word 8 字节」「TLAB 默认占 Eden 1%」这些数字流传极广，但它们<strong>全部不是 JVM 规范的内容</strong>。先把边界画清楚，再谈细节。</p>
+<p><img src="https://wu4yong.github.io/starry-images/assets/img/java/jvm/jvm-03-object-layout-allocation.svg" alt="对象由对象头、实例数据、对齐填充三部分组成，具体字段由 HotSpot 决定"></p>
+<p><em>对象由对象头、实例数据、对齐填充三部分组成，具体字段由 HotSpot 决定｜依据 JVMS §2.3 + HotSpot 文档自绘</em></p>
+
+<div class="ver-note"><p><strong>版本不一致提示</strong></p>
+<ul>
+<li>JVMS §2.3 只说对象「由类实例表示」，<strong>不规定内存布局</strong>；下文所有字段与字节数都是 HotSpot 的实现。</li>
+<li>压缩指针（<code>-XX:+UseCompressedOops</code>）在 64 位 HotSpot 上默认开启，堆小于 32 GB 时生效。</li>
+<li>TLAB 默认开启，比例与大小由 <code>-XX:TLABSize</code> 等参数与自适应策略决定，数值随版本变化。</li>
+<li>「大对象直接进老年代」在 G1 里对应 Humongous Region，在其他收集器里规则不同。</li>
+</ul>
+</div>
+
+
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>分清「规范要求的对象语义」与「HotSpot 的对象布局」；</li>
+<li>说出对象头三部分各存什么，为什么 Mark Word 能复用；</li>
+<li>理解一次 <code>new</code> 从指令到可用对象的完整路径；</li>
+<li>知道 TLAB、逃逸分析分别在解决什么问题。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><ul>
+<li>上一篇的栈帧与操作数栈；</li>
+<li>知道堆是对象分配区（第 01 讲）；</li>
+<li>对「指针压缩」「对齐」有直觉即可。</li>
+</ul>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>JVMS §2.3 的措辞很短：对象由<strong>类实例</strong>或<strong>数组</strong>表示，引用指向这些对象。规范没有规定对象里有哪些字段、字段怎么排、多大字节。也就是说，<strong>对象布局是实现自由</strong>。</p>
+<p>HotSpot 的实现（官方 HotSpot 文档与源码注释）把对象分成三块：</p>
+<ul>
+<li><strong>对象头</strong>：Mark Word（运行时元数据：哈希、GC 年龄、锁状态）、类型指针（指向方法区的类元数据）；数组对象再加一个长度字段；</li>
+<li><strong>实例数据</strong>：父类与子类的字段按声明顺序与宽度重排；</li>
+<li><strong>对齐填充</strong>：保证对象起始地址按 8 字节对齐。</li>
+</ul>
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-Mark-Word-为什么要复用"><a href="#1-Mark-Word-为什么要复用" class="headerlink" title="1. Mark Word 为什么要复用"></a>1. Mark Word 为什么要复用</h3><p>一个 64 位字里要同时放哈希、年龄、锁标志、偏向线程 ID，空间不够，于是按状态切换含义：</p>
+<div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">状态</div><div class="grid-cell">Mark Word 主要用途</div><div class="grid-cell">触发条件</div></div><div class="grid-row"><div class="grid-cell">无锁</div><div class="grid-cell">哈希 + 分代年龄 + 标志位</div><div class="grid-cell">默认</div></div><div class="grid-row"><div class="grid-cell">偏向锁</div><div class="grid-cell">偏向线程 ID + epoch</div><div class="grid-cell">Java 15 起默认禁用（JEP 374），17 上不再启用</div></div><div class="grid-row"><div class="grid-cell">轻量级锁</div><div class="grid-cell">指向栈中锁记录的指针</div><div class="grid-cell">有竞争但很短</div></div><div class="grid-row"><div class="grid-cell">重量级锁</div><div class="grid-cell">指向监视器对象的指针</div><div class="grid-cell">竞争激烈，进入阻塞</div></div><div class="grid-row"><div class="grid-cell">GC 标记</div><div class="grid-cell">转发指针 &#x2F; 标记位</div><div class="grid-cell">对象被移动或标记期间</div></div></div>
+
+<p>「锁升级」这条链路属于 HotSpot 实现，且 17 已经没有偏向锁，讲锁时不能照搬 JDK 8 的说法（并发系列 T06 会展开）。</p>
+<h3 id="2-一次-new-的完整路径"><a href="#2-一次-new-的完整路径" class="headerlink" title="2. 一次 new 的完整路径"></a>2. 一次 new 的完整路径</h3><p><code>new</code> 指令触发分配，HotSpot 的典型步骤是：解析常量池里的类符号 → 确认类已加载并初始化 → 在堆中分配内存（指针碰撞或空闲列表）→ 内存清零 → 设置对象头 → 执行构造器 → 把引用压入操作数栈。</p>
+<p>其中「内存清零」是规范保证的一部分：<strong>所有实例字段在构造器执行前都是默认值</strong>（0 &#x2F; false &#x2F; null），这也是「字段有默认值」的根源。</p>
+<h3 id="3-TLAB-解决什么问题"><a href="#3-TLAB-解决什么问题" class="headerlink" title="3. TLAB 解决什么问题"></a>3. TLAB 解决什么问题</h3><p>多线程同时 <code>new</code> 会争同一条分配指针，用 CAS 保证原子性代价高。TLAB 让每个线程先在 Eden 里领一块私有缓冲区，分配变成「本地指针 + 偏移」，无竞争；用完了再申请新的一块。</p>
+<h3 id="4-逃逸分析解决什么问题"><a href="#4-逃逸分析解决什么问题" class="headerlink" title="4. 逃逸分析解决什么问题"></a>4. 逃逸分析解决什么问题</h3><p>如果一个对象只在方法内使用、不被返回、不被写入静态字段、不被其他线程看到，JIT 就可以把它拆成若干标量放在寄存器或栈上（标量替换），甚至完全消除分配。这是「对象一定在堆上」这句话的例外——<strong>但它是优化结果，不是规范承诺</strong>。</p>
+<h3 id="5-对齐为什么是-8-字节"><a href="#5-对齐为什么是-8-字节" class="headerlink" title="5. 对齐为什么是 8 字节"></a>5. 对齐为什么是 8 字节</h3><p>HotSpot 要求对象大小按 8 字节对齐，配合压缩指针可以用 32 位偏移表示 64 位地址（偏移按 8 字节缩放，2³² × 8 &#x3D; 32 GB）。所以堆一旦超过 32 GB，压缩指针失效，指针变宽，实际可用内存反而可能变少。</p>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ul>
+<li><strong>估算对象大小</strong>：按「对象头 + 字段 + 对齐」手算，配合 JOL 工具验证，不要背固定数字；</li>
+<li><strong>堆为什么建议不超过 32 GB</strong>：压缩指针失效的临界点（工程结论，与具体 JDK 版本和参数有关）；</li>
+<li><strong>大量短命小对象</strong>：TLAB 与逃逸分析都在为这类场景服务；</li>
+<li><strong>超大数组</strong>：G1 下会进 Humongous 区，回收代价高，尽量避免频繁创建。</li>
+</ul>
+<h2 id="六、示例代码"><a href="#六、示例代码" class="headerlink" title="六、示例代码"></a>六、示例代码</h2><pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token comment">// 03 —— 对象大小实测（需要 JOL，仅作验证手段）</span>
+<span class="token comment">// 依赖：org.openjdk.jol:jol-core</span>
+<span class="token keyword">import</span> <span class="token import"><span class="token namespace">org<span class="token punctuation">.</span>openjdk<span class="token punctuation">.</span>jol<span class="token punctuation">.</span>info<span class="token punctuation">.</span></span><span class="token class-name">ClassLayout</span></span><span class="token punctuation">;</span>
+
+<span class="token keyword">public</span> <span class="token keyword">class</span> <span class="token class-name">SizeDemo</span> <span class="token punctuation">&#123;</span>
+    <span class="token keyword">static</span> <span class="token keyword">class</span> <span class="token class-name">Point</span> <span class="token punctuation">&#123;</span> <span class="token keyword">int</span> x<span class="token punctuation">;</span> <span class="token keyword">int</span> y<span class="token punctuation">;</span> <span class="token punctuation">&#125;</span>
+    <span class="token keyword">public</span> <span class="token keyword">static</span> <span class="token keyword">void</span> <span class="token function">main</span><span class="token punctuation">(</span><span class="token class-name">String</span><span class="token punctuation">[</span><span class="token punctuation">]</span> args<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+        <span class="token class-name">System</span><span class="token punctuation">.</span>out<span class="token punctuation">.</span><span class="token function">println</span><span class="token punctuation">(</span><span class="token class-name">ClassLayout</span><span class="token punctuation">.</span><span class="token function">parseInstance</span><span class="token punctuation">(</span><span class="token keyword">new</span> <span class="token class-name">Point</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">.</span><span class="token function">toPrintable</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token comment">// 64 位 + 压缩指针：对象头 12 字节 + 8 字节字段 = 20，补齐到 24</span>
+    <span class="token punctuation">&#125;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token comment">// 03 —— 逃逸分析：同一个方法，返回与不返回的差别</span>
+<span class="token keyword">static</span> <span class="token keyword">class</span> <span class="token class-name">Box</span> <span class="token punctuation">&#123;</span> <span class="token keyword">int</span> v<span class="token punctuation">;</span> <span class="token class-name">Box</span><span class="token punctuation">(</span><span class="token keyword">int</span> v<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span> <span class="token keyword">this</span><span class="token punctuation">.</span>v <span class="token operator">=</span> v<span class="token punctuation">;</span> <span class="token punctuation">&#125;</span> <span class="token punctuation">&#125;</span>
+
+<span class="token keyword">static</span> <span class="token keyword">int</span> <span class="token function">noEscape</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+    <span class="token class-name">Box</span> b <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">Box</span><span class="token punctuation">(</span><span class="token number">7</span><span class="token punctuation">)</span><span class="token punctuation">;</span>      <span class="token comment">// 不逃逸，可能被标量替换</span>
+    <span class="token keyword">return</span> b<span class="token punctuation">.</span>v<span class="token punctuation">;</span>
+<span class="token punctuation">&#125;</span>
+
+<span class="token keyword">static</span> <span class="token class-name">Box</span> <span class="token function">escapes</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+    <span class="token keyword">return</span> <span class="token keyword">new</span> <span class="token class-name">Box</span><span class="token punctuation">(</span><span class="token number">7</span><span class="token punctuation">)</span><span class="token punctuation">;</span>       <span class="token comment">// 逃逸，必须真实分配</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-bash" data-language="bash"><code class="language-bash"><span class="token comment"># 03 —— 观察 TLAB 与指针压缩相关参数</span>
+<span class="token function">java</span> <span class="token parameter variable">-XX:+PrintFlagsFinal</span> <span class="token parameter variable">-version</span> <span class="token operator">|</span> findstr /i <span class="token string">"UseTLAB UseCompressedOops TLABSize"</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<h2 id="七、常见坑（官方明确限制）"><a href="#七、常见坑（官方明确限制）" class="headerlink" title="七、常见坑（官方明确限制）"></a>七、常见坑（官方明确限制）</h2><ol>
+<li><strong>把对象头字节数当规范</strong>：12 字节是 64 位 + 压缩指针下的 HotSpot 结果，32 位或关闭压缩时不同。</li>
+<li><strong>认为 Mark Word 永远存哈希</strong>：只有调用 <code>hashCode()</code> 后才写入，且与锁状态共用空间。</li>
+<li><strong>说「对象一定在堆上」</strong>：规范层面对象由堆分配，但 JIT 的标量替换可以让它根本不存在。</li>
+<li><strong>用「偏向锁」讲 17 的锁</strong>：JEP 374 已在 15 禁用，17 默认不启用偏向锁。</li>
+<li><strong>堆开到 40 GB 期待更多可用内存</strong>：压缩指针失效后指针变宽，收益可能为负。</li>
+<li><strong>手算对象大小不复核</strong>：字段重排与填充规则复杂，务必用工具验证（工程结论，非官方原文）。</li>
+</ol>
+<h2 id="八、课后小结"><a href="#八、课后小结" class="headerlink" title="八、课后小结"></a>八、课后小结</h2><ul>
+<li>规范只要求对象「由类实例或数组表示」，布局是实现自由。</li>
+<li>HotSpot 对象三块：对象头（Mark Word + 类型指针 + 数组长度）、实例数据、对齐填充。</li>
+<li>Mark Word 按锁状态复用同一块空间；17 已禁用偏向锁。</li>
+<li><code>new</code> 的路径包含类初始化检查、分配、清零、设头、执行构造器。</li>
+<li>TLAB 降低分配竞争，逃逸分析可能消除分配；两者都是实现优化。</li>
+</ul>
+<h2 id="九、思考题"><a href="#九、思考题" class="headerlink" title="九、思考题"></a>九、思考题</h2><p><strong>1、为什么说「对象在堆上」这句话在规范层面成立，在实现层面可能被打破？</strong></p>
+<p>参考回答：规范规定对象由堆分配，这是语义约定；HotSpot 的 JIT 在不改变可观察行为的前提下，可以把不逃逸对象拆成标量、不真正分配。规范管「能看到什么」，优化管「怎么省掉开销」。</p>
+<p><strong>2、TLAB 为什么不影响对象可见性，却会影响分配效率？</strong></p>
+<p>参考回答：TLAB 只是把「分配指针」按线程切分，对象一旦分配完成就进入共享堆，可见性规则不变；它省掉的是多线程争抢同一指针的 CAS 开销。</p>
+<p><strong>3、为什么堆超过 32 GB 之后，压缩指针会失效？</strong></p>
+<p>参考回答：压缩指针用 32 位表示「按 8 字节缩放的偏移」，可表示范围是 2³² × 8 &#x3D; 32 GB。超过这个范围就需要更宽的表示，压缩失效，指针恢复 64 位，占用反而上升。</p>
+<h2 id="十、下一篇预告"><a href="#十、下一篇预告" class="headerlink" title="十、下一篇预告"></a>十、下一篇预告</h2><p><strong>下一篇标题</strong>：04 类加载三阶段。</p>
+<p><strong>一句话内容</strong>：加载、链接（验证&#x2F;准备&#x2F;解析）、初始化各自做什么，哪些语句会触发初始化。</p>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>JVMS SE 17 §2.3 对象表示：<a target="_blank" rel="noopener" href="https://docs.oracle.com/javase/specs/jvms/se17/html/jvms-2.html#jvms-2.3">https://docs.oracle.com/javase/specs/jvms/se17/html/jvms-2.html#jvms-2.3</a></li>
+<li>HotSpot 内存管理与对象布局说明（OpenJDK 文档）：<a target="_blank" rel="noopener" href="https://openjdk.org/groups/hotspot/">https://openjdk.org/groups/hotspot/</a></li>
+<li>JEP 374 弃用并禁用偏向锁：<a target="_blank" rel="noopener" href="https://openjdk.org/jeps/374">https://openjdk.org/jeps/374</a></li>
+<li>JOL 对象布局工具：<a target="_blank" rel="noopener" href="https://openjdk.org/projects/code-tools/jol/">https://openjdk.org/projects/code-tools/jol/</a></li>
+</ul>
+<p>上一篇：<a href="/2018/01/03/java/jvm/jvm-02-stack-frame-execution/">JVM02 栈帧与字节码执行</a> ｜ 下一篇：<a href="/2018/01/03/java/jvm/jvm-04-class-loading/">JVM04 类加载三阶段</a> ｜ <a href="/2018/01/03/java/jvm/jvm-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>
