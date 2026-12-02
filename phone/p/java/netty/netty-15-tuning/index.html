@@ -1,0 +1,341 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>netty-15-tuning - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2018-01-10</span>
+  </div>
+
+  <h1 class="mb-title">netty-15-tuning</h1>
+  <div class="mb-sub">
+    分类：java · netty
+     ｜ 标签：系统课 · Java · Netty
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-netty"></div>
+
+<h1 id="15-性能调优与压测"><a href="#15-性能调优与压测" class="headerlink" title="15 性能调优与压测"></a>15 性能调优与压测</h1><p>Netty 调优最容易被做成「抄参数」：抄一组水位线、抄一个线程数，然后发现换个场景全废。真正要抓的是三个问题——<strong>写不动时怎么办、线程是不是被阻塞、每次请求分配了多少</strong>。</p>
+<p><img src="https://wu4yong.github.io/starry-images/assets/img/java/netty/netty-15-tuning.svg" alt="写水位线：低水位恢复、高水位停止，isWritable 是背压闸门"></p>
+<p><em>高水位后停止读取，低水位后恢复，形成背压；其余参数按场景调，不套模板｜依据 Netty <code>ChannelOption</code> 与 <code>WriteBufferWaterMark</code> Javadoc 自绘</em></p>
+
+<div class="ver-note"><p><strong>版本不一致提示</strong></p>
+<ul>
+<li>4.1 用 <code>ChannelOption.WRITE_BUFFER_WATER_MARK</code> 配 <code>WriteBufferWaterMark</code>；4.0 早期是 <code>WRITE_BUFFER_HIGH_WATER_MARK</code> &#x2F; <code>LOW_WATER_MARK</code> 两个独立选项。</li>
+<li><code>WriteBufferWaterMark</code> 的默认值是 32KB 低水位、64KB 高水位（以 Javadoc 为准，版本间可能调整）。</li>
+<li><code>SO_BACKLOG</code>、<code>TCP_NODELAY</code>、<code>SO_KEEPALIVE</code> 的标准选项语义由 JDK 与操作系统决定，Netty 只做透传。</li>
+<li>Linux 原生 epoll 走 <code>EpollEventLoopGroup</code>，需要 <code>netty-transport-native-epoll</code> 依赖；否则用 <code>NioEventLoopGroup</code>。</li>
+</ul>
+</div>
+
+
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ul>
+<li>说清写水位线与 <code>isWritable()</code> 怎么形成背压；</li>
+<li>知道 <code>TCP_NODELAY</code> 的收益与代价；</li>
+<li>理解线程数、EventLoop 与阻塞任务的关系；</li>
+<li>会设计一次有意义的压测（看什么指标、怎么判定瓶颈）。</li>
+</ul>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><ul>
+<li>10 讲的 EventLoop 线程模型已掌握；</li>
+<li>14 讲的池化与分配成本已掌握。</li>
+</ul>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p><code>WriteBufferWaterMark</code> Javadoc 的说明：它是「写缓冲的水位线」，由低水位与高水位两个值构成。当 Channel 的待写字节数超过高水位时，<code>isWritable()</code> 返回 false；回落到低水位以下时恢复 true。</p>
+<p><code>ChannelOption</code> Javadoc 对 <code>TCP_NODELAY</code> 的说明是：禁用 Nagle 算法，减少小包延迟，代价是网络上小包数量增加。</p>
+<p>Netty 没有给「推荐参数表」，官方文档只描述这些选项的语义——参数该取多少，取决于你的业务特征。</p>
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-背压的完整闭环"><a href="#1-背压的完整闭环" class="headerlink" title="1. 背压的完整闭环"></a>1. 背压的完整闭环</h3><p>写不出去 → 待写字节堆积 → 超过高水位 → <code>isWritable()</code> 变 false → 业务停止从上游读（<code>autoRead=false</code> 或暂停读取）→ 下游消费后回落到低水位 → 恢复读。这一圈就是背压，缺任何一环都会把内存堆爆。</p>
+<h3 id="2-为什么要两个水位"><a href="#2-为什么要两个水位" class="headerlink" title="2. 为什么要两个水位"></a>2. 为什么要两个水位</h3><p>只用一个阈值会在边界反复抖动：刚超过就停、刚低于就恢复，频繁切换开销大。高低水位之间留出缓冲带，形成迟滞（hysteresis）。</p>
+<h3 id="3-autoRead-的意义"><a href="#3-autoRead-的意义" class="headerlink" title="3. autoRead 的意义"></a>3. autoRead 的意义</h3><p><code>Channel.config().setAutoRead(false)</code> 后，Netty 不再自动读取，需要业务在合适时机 <code>read()</code>。这是背压最直接的执行手段：对端发得再快，你不读，它的发送窗口就会收缩。</p>
+<h3 id="4-TCP-NODELAY-的取舍"><a href="#4-TCP-NODELAY-的取舍" class="headerlink" title="4. TCP_NODELAY 的取舍"></a>4. TCP_NODELAY 的取舍</h3><p>默认 TCP 有 Nagle 算法：小包会攒着等 ACK 再合并发送，降低网络开销但增加延迟。实时性要求高的场景（游戏、IM、RPC）通常关闭它；批量传输、日志上报可以保留。</p>
+<h3 id="5-线程数不是越多越好"><a href="#5-线程数不是越多越好" class="headerlink" title="5. 线程数不是越多越好"></a>5. 线程数不是越多越好</h3><p><code>workerGroup</code> 默认 <code>2 * CPU</code>。线程过多会增加上下文切换与内存占用，而 I&#x2F;O 处理的瓶颈往往在业务阻塞或下游依赖，不在线程数。先把阻塞调用挪出 EventLoop，再谈扩容。</p>
+<h3 id="6-压测要看什么"><a href="#6-压测要看什么" class="headerlink" title="6. 压测要看什么"></a>6. 压测要看什么</h3><ul>
+<li><strong>吞吐</strong>：每秒处理消息数（不是每秒连接数）；</li>
+<li><strong>延迟分布</strong>：P50 &#x2F; P99 &#x2F; P999，平均值会掩盖长尾；</li>
+<li><strong>资源</strong>：CPU、GC 次数与停顿、活跃 <code>ByteBuf</code> 数、待写字节；</li>
+<li><strong>错误率</strong>：超时、拒绝、断连的比例。</li>
+</ul>
+<p>只看 QPS 的压测会得出错误结论——P99 爆炸时 QPS 可能还很漂亮。</p>
+<h3 id="7-压测本身的陷阱"><a href="#7-压测本身的陷阱" class="headerlink" title="7. 压测本身的陷阱"></a>7. 压测本身的陷阱</h3><p>压测客户端可能先成为瓶颈（线程不够、GC 频繁）；网络单机回环掩盖真实 RTT；预热不足导致 JIT 未生效。结论要建立在「客户端不是瓶颈」的前提上。</p>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ul>
+<li><strong>高并发网关</strong>：背压 + 限流，防止下游慢拖垮内存；</li>
+<li><strong>实时推送</strong>：<code>TCP_NODELAY</code> 开，心跳周期缩短；</li>
+<li><strong>批量数据同步</strong>：可保留 Nagle，减少小包；</li>
+<li><strong>不适合</strong>：把参数当成万能药，不定位瓶颈就调参。</li>
+</ul>
+<h2 id="六、示例代码"><a href="#六、示例代码" class="headerlink" title="六、示例代码"></a>六、示例代码</h2><pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token comment">// 15 —— 配水位线 + 手动背压</span>
+<span class="token keyword">import</span> <span class="token import"><span class="token namespace">io<span class="token punctuation">.</span>netty<span class="token punctuation">.</span>channel<span class="token punctuation">.</span></span><span class="token class-name">ChannelOption</span></span><span class="token punctuation">;</span>
+<span class="token keyword">import</span> <span class="token import"><span class="token namespace">io<span class="token punctuation">.</span>netty<span class="token punctuation">.</span>channel<span class="token punctuation">.</span></span><span class="token class-name">WriteBufferWaterMark</span></span><span class="token punctuation">;</span>
+
+b<span class="token punctuation">.</span><span class="token function">childOption</span><span class="token punctuation">(</span><span class="token class-name">ChannelOption</span><span class="token punctuation">.</span><span class="token constant">WRITE_BUFFER_WATER_MARK</span><span class="token punctuation">,</span>
+        <span class="token keyword">new</span> <span class="token class-name">WriteBufferWaterMark</span><span class="token punctuation">(</span><span class="token number">32</span> <span class="token operator">*</span> <span class="token number">1024</span><span class="token punctuation">,</span> <span class="token number">128</span> <span class="token operator">*</span> <span class="token number">1024</span><span class="token punctuation">)</span><span class="token punctuation">)</span>   <span class="token comment">// 低 32KB，高 128KB</span>
+ <span class="token punctuation">.</span><span class="token function">childOption</span><span class="token punctuation">(</span><span class="token class-name">ChannelOption</span><span class="token punctuation">.</span><span class="token constant">TCP_NODELAY</span><span class="token punctuation">,</span> <span class="token boolean">true</span><span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token comment">// 15 —— 根据 isWritable 暂停/恢复读取</span>
+<span class="token keyword">import</span> <span class="token import"><span class="token namespace">io<span class="token punctuation">.</span>netty<span class="token punctuation">.</span>channel<span class="token punctuation">.</span></span><span class="token class-name">ChannelHandlerContext</span></span><span class="token punctuation">;</span>
+<span class="token keyword">import</span> <span class="token import"><span class="token namespace">io<span class="token punctuation">.</span>netty<span class="token punctuation">.</span>channel<span class="token punctuation">.</span></span><span class="token class-name">ChannelInboundHandlerAdapter</span></span><span class="token punctuation">;</span>
+
+<span class="token keyword">public</span> <span class="token keyword">class</span> <span class="token class-name">BackpressureHandler</span> <span class="token keyword">extends</span> <span class="token class-name">ChannelInboundHandlerAdapter</span> <span class="token punctuation">&#123;</span>
+    <span class="token annotation punctuation">@Override</span> <span class="token keyword">public</span> <span class="token keyword">void</span> <span class="token function">channelRead</span><span class="token punctuation">(</span><span class="token class-name">ChannelHandlerContext</span> ctx<span class="token punctuation">,</span> <span class="token class-name">Object</span> msg<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+        ctx<span class="token punctuation">.</span><span class="token function">writeAndFlush</span><span class="token punctuation">(</span>msg<span class="token punctuation">)</span><span class="token punctuation">.</span><span class="token function">addListener</span><span class="token punctuation">(</span>f <span class="token operator">-></span> <span class="token punctuation">&#123;</span>
+            <span class="token keyword">if</span> <span class="token punctuation">(</span>ctx<span class="token punctuation">.</span><span class="token function">channel</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">.</span><span class="token function">isWritable</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+                ctx<span class="token punctuation">.</span><span class="token function">channel</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">.</span><span class="token function">config</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">.</span><span class="token function">setAutoRead</span><span class="token punctuation">(</span><span class="token boolean">true</span><span class="token punctuation">)</span><span class="token punctuation">;</span>        <span class="token comment">// 回落到低水位，恢复读</span>
+            <span class="token punctuation">&#125;</span>
+        <span class="token punctuation">&#125;</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token keyword">if</span> <span class="token punctuation">(</span><span class="token operator">!</span>ctx<span class="token punctuation">.</span><span class="token function">channel</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">.</span><span class="token function">isWritable</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+            ctx<span class="token punctuation">.</span><span class="token function">channel</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">.</span><span class="token function">config</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">.</span><span class="token function">setAutoRead</span><span class="token punctuation">(</span><span class="token boolean">false</span><span class="token punctuation">)</span><span class="token punctuation">;</span>           <span class="token comment">// 超过高水位，先别读</span>
+        <span class="token punctuation">&#125;</span>
+    <span class="token punctuation">&#125;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h2 id="七、常见坑（官方明确限制）"><a href="#七、常见坑（官方明确限制）" class="headerlink" title="七、常见坑（官方明确限制）"></a>七、常见坑（官方明确限制）</h2><ol>
+<li><strong>只调水位线不做背压</strong>：<code>isWritable()</code> 返回 false 没人理，水位线形同虚设。</li>
+<li><strong><code>autoRead=false</code> 后忘了恢复</strong>：连接永久不再读，表现为「连上了但没数据」。</li>
+<li><strong>无脑开 <code>TCP_NODELAY</code></strong>：小包暴涨，带宽与 PPS 压力上升。</li>
+<li><strong>照抄别人线程数</strong>：机器规格、业务耗时不同，参数没有可比性。</li>
+<li><strong>压测只看 QPS</strong>：P99 与错误率被平均值掩盖。</li>
+<li><strong>压测客户端与服务器同机</strong>：CPU 争抢与回环网络让结论失真。</li>
+</ol>
+<h2 id="八、课后小结"><a href="#八、课后小结" class="headerlink" title="八、课后小结"></a>八、课后小结</h2><ul>
+<li>背压 &#x3D; 水位线 + <code>isWritable</code> + 暂停读取，三位一体。</li>
+<li>高低水位形成迟滞，避免边界抖动。</li>
+<li><code>TCP_NODELAY</code> 用延迟换小包数量，按场景取舍。</li>
+<li>线程数先解决阻塞问题，再考虑扩容。</li>
+<li>压测看吞吐、延迟分布、资源与错误率四类指标。</li>
+</ul>
+<h2 id="九、思考题"><a href="#九、思考题" class="headerlink" title="九、思考题"></a>九、思考题</h2><p><strong>1、只配水位线、不处理 <code>isWritable()</code> 会发生什么？</strong></p>
+<p>参考回答：水位线只是「状态标记」，真正停止读取要靠业务主动 <code>setAutoRead(false)</code> 或不再 <code>read()</code>。不处理的话，待写字节会继续增长，最终 OOM 或触发 <code>OutOfDirectMemoryError</code>。</p>
+<p><strong>2、为什么背压要用两个水位而不是一个？</strong></p>
+<p>参考回答：单阈值会在临界点反复切换读写状态，产生抖动与额外开销。高低水位之间留出缓冲带，让「停止」与「恢复」之间有时滞，系统更稳定。</p>
+<p><strong>3、压测时为什么要看 P99 而不只看平均值？</strong></p>
+<p>参考回答：平均值会被大量快请求拉低，掩盖少量极慢请求。线上超时、重试、用户感知往往由长尾决定，P99 &#x2F; P999 才能反映真实体验。</p>
+<h2 id="十、下一篇预告"><a href="#十、下一篇预告" class="headerlink" title="十、下一篇预告"></a>十、下一篇预告</h2><p><strong>下一篇标题</strong>：16 源码主链路（一）。</p>
+<p><strong>一句话内容</strong>：<code>bind()</code> 到 <code>initAndRegister</code>、boss 的 <code>accept</code>、子 Channel 注册到 worker 的完整链路。</p>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li><code>WriteBufferWaterMark</code> API：<a target="_blank" rel="noopener" href="https://netty.io/4.1/api/io/netty/channel/WriteBufferWaterMark.html">https://netty.io/4.1/api/io/netty/channel/WriteBufferWaterMark.html</a></li>
+<li><code>ChannelOption</code> API：<a target="_blank" rel="noopener" href="https://netty.io/4.1/api/io/netty/channel/ChannelOption.html">https://netty.io/4.1/api/io/netty/channel/ChannelOption.html</a></li>
+<li><code>ChannelConfig</code> API：<a target="_blank" rel="noopener" href="https://netty.io/4.1/api/io/netty/channel/ChannelConfig.html">https://netty.io/4.1/api/io/netty/channel/ChannelConfig.html</a></li>
+<li>Netty <em>User guide</em>（性能相关章节）：<a target="_blank" rel="noopener" href="https://netty.io/wiki/user-guide-for-4.x.html">https://netty.io/wiki/user-guide-for-4.x.html</a></li>
+</ul>
+<p>上一篇：<a href="/2018/01/10/java/netty/netty-14-memory-pool/">NETTY14 内存管理与池化</a> ｜ 下一篇：<a href="/2018/01/10/java/netty/netty-16-source-bootstrap/">NETTY16 源码主链路（一）</a> ｜ <a href="/2018/01/09/java/netty/netty-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>
