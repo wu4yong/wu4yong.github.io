@@ -22,7 +22,16 @@
   var ctx = canvas.getContext("2d");
   if (!ctx) return;
 
-  var DPR = Math.min(window.devicePixelRatio || 1, 2);
+  /* DPR 上限压到 1.5：星座是柔光线条，1.5 倍已经看不出像素化，
+     但全屏 clearRect + 逐帧描边的填充量比 2.0 少约 44% */
+  var DPR = Math.min(window.devicePixelRatio || 1, 1.5);
+  /* 星座漂移 0.045px/帧、闪烁周期 0.5~1.1rad/s，本质是「极慢」动画，
+     按 30fps 渲染肉眼无法分辨，但重绘次数直接减半 */
+  var FRAME_MS = 33;
+  var lastFrame = 0;
+  var rafId = null;
+  var reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (reduceMotion) return;
   var W = 0;
   var H = 0;
 
@@ -278,9 +287,11 @@
 
   var start = 0;
   function loop(now) {
+    rafId = requestAnimationFrame(loop);
     if (!start) start = now;
+    if (now - lastFrame < FRAME_MS) return;   /* 30fps 节流：不足 33ms 直接跳过这一帧 */
+    lastFrame = now;
     draw((now - start) / 1000);
-    requestAnimationFrame(loop);
   }
 
   resize();
@@ -291,5 +302,15 @@
     if (timer) clearTimeout(timer);
     timer = setTimeout(resize, 220);
   });
-  requestAnimationFrame(loop);
+  rafId = requestAnimationFrame(loop);
+
+  /* 切到后台标签页就停掉重绘：星座层是全屏 canvas，后台继续跑纯属白烧 CPU */
+  document.addEventListener("visibilitychange", function () {
+    if (document.hidden) {
+      if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
+    } else if (!rafId) {
+      lastFrame = 0;                 /* 恢复时重置帧间隔，避免立刻补画一帧 */
+      rafId = requestAnimationFrame(loop);
+    }
+  });
 })();

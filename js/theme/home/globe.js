@@ -97,6 +97,8 @@
   var t = 0;              /* 秒 */
   var last = 0;
   var rafId = null;
+  var lastFrame = 0;
+  var FRAME_MS = 33;      /* 30fps 节流间隔（毫秒） */
 
   /* 轨道上某点：先算椭圆坐标，再按 tilt 旋转；z = sin(ang) 决定前后（>0 为近侧） */
   function posOn(orbit, ang) {
@@ -234,8 +236,11 @@
   }
 
   function loop(now) {
-    draw(now || 0);
     rafId = window.requestAnimationFrame(loop);
+    /* 30fps 节流：公转速度 0.20~0.34rad/s（一圈 18~31 秒），60fps 与 30fps 肉眼无差别 */
+    if (now - lastFrame < FRAME_MS) return;
+    lastFrame = now;
+    draw(now || 0);
   }
 
   rafId = window.requestAnimationFrame(loop);
