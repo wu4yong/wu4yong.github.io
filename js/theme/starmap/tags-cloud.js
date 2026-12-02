@@ -1,13 +1,15 @@
 /*
   ============================================
-  诗云 · 小行星带（/tags/ 雷达区的 3D 飞行场）
+  诗云 · 星迹索引（/tags/ 雷达区的飞行星场）
   文件：source/js/theme/starmap/tags-cloud.js
-  作用：把雷达区做成「一路向前飞」的小行星带 ——
-        近处的岩石带拖尾扑面而来，远处的刚出现只是一个点；
-        标签是小行星（带名字与篇数），每篇文章是碎屑，外圈还有深空尘埃；
-        鼠标移动让整片星场轻微偏转（视差），滚轮调节飞行速度，
-        悬停出环形高亮 + 名称气泡，点击才有冲击波并就地打开正文。
-  依赖：无（纯 canvas 2D 手写透视投影，不引 three.js）
+  作用：雷达区做成「一路向前飘」的星场 ——
+        几千粒暖金细尘从远处缓缓涌来、越近越亮越散，飞过去就从远处重来；
+        标签是比细尘大一圈的光点（带名字与篇数），每篇文章是小碎屑；
+        鼠标移动给整片星场一点视差，滚轮调节飞行速度，
+        悬停出细环 + 名称气泡，点击才有冲击波并就地打开正文。
+  依赖：无（纯 canvas 2D 手写 1/z 透视，不引 three.js）
+  性能口径：每粒只算一次 1/z 投影 + 一次 fillRect / 贴缓存 sprite，
+            不做每帧渐变、不建临时对象；帧耗时偏高时自动隔粒抽样。
   数据：.stargate-node（标签：名称 / 计数 / 链接）
         .tag-dataset .tag-post-data（文章：标题 / 链接）
   ============================================
@@ -16,7 +18,12 @@
   var root = document.getElementById('radarView');
   if (!root || root.getAttribute('data-view') !== 'graph') return;
 
-  var HUES = [186, 264, 44, 332, 152, 206, 20, 290];
+  /* 2026-12-03 改版：整片星场向「诗云」靠 —— 暖金是主调，松绿 / 淡青做过渡，
+     冷紫只点缀；饱和度收下来，颜色只做极微弱的区分，不再让每个标签炸成一团艳色 */
+  var HUES = [42, 36, 48, 158, 168, 190, 210, 276];
+
+  /* 速度总系数：1 = 屏幕上匀速下落的基准速度 */
+  var FLY = 1;
 
   function hash32(str) {
     var h = 2166136261;
@@ -81,53 +88,99 @@
   root.classList.add('rv-cloud');
 
   var ctx = cv.getContext('2d');
-  var DPR = Math.min(2, window.devicePixelRatio || 1);
-  var W = 1, H = 1, cx = 0, cy = 0, FOCAL = 500;
+  /* DPR 收到 1.5：粒子都只有 1~2px，2 倍屏的像素质感提升有限，但每帧填充像素多八成，
+     低配机器上会直接掉帧 —— 这里优先保渲染性能 */
+  var DPR = Math.min(1.5, window.devicePixelRatio || 1);
+  var W = 1, H = 1, cx = 0, cy = 0, FOCAL = 520;
 
-  /* 飞行场参数：z 从 FAR 一路减到 NEAR 就算「飞过去了」，回收再放远 */
-  var FAR = 7.2, NEAR = 0.3;
+  /* 星雨：从上往下匀速落，跟诗云一样。
+     每颗只记「横向位置 + 纵向位置」，一帧就一个加法，没有透视、没有三角函数周期。 */
+  var FALL = 0.2;                     /* 每秒下落多少个屏高（约 5 秒穿完一屏，匀速） */
+  var SWAY = 2.4;                      /* 极轻的横向摆动幅度（px），防止看成竖条纹 */
 
-  /* 面内坐标 x/y：比画面稍宽一点，远处的小行星才会从画框外缘飘进来 */
-  function fieldPoint(seed) {
-    return {
-      x: (hash01(seed + ':x') * 2 - 1) * 0.86,
-      y: (hash01(seed + ':y') * 2 - 1) * 0.8
-    };
+  var rnd = (function () {
+    var s = 20261203;
+    return function () { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; };
+  })();
+
+  function spawn() {
+    return { x: rnd(), y: rnd() * 1.08 - 0.04, ph: rnd() * 6.283 };
   }
-  function fieldZ(seed) { return NEAR + hash01(seed + ':z') * (FAR - NEAR); }
 
+  function respawn(p) {
+    p.x = rnd();
+    p.y = -0.02 - rnd() * 0.12;        /* 从画框上方外面落进来 */
+    p.ph = rnd() * 6.283;
+  }
 
+  /* ---------- 云气：几千粒细尘，负责「涌来」的主体 ---------- */
+  var dust = [];
+  var DUST_N = 4200;
+  for (var f = 0; f < DUST_N; f++) {
+    var d0 = spawn();
+    var q = rnd();
+    var hueD = q < 0.5 ? 30 + Math.round(rnd() * 18)
+      : (q < 0.72 ? 152 + Math.round(rnd() * 22)
+      : (q < 0.9 ? 186 + Math.round(rnd() * 20)
+      : 262 + Math.round(rnd() * 16)));
+    dust.push({
+      x: d0.x, y: d0.y, ph: d0.ph,
+      sm: 0.7 + rnd() * 0.9,                       /* 恒定像素尺寸 */
+      hue: hueD,
+      c: 'hsl(' + hueD + ',' + Math.round(46 + rnd() * 16) + '%,' +
+        Math.round(62 + rnd() * 16) + '%)',        /* 颜色字符串预拼好，渲染时只赋值 */
+      al: 0.3 + rnd() * 0.34
+    });
+  }
+
+  /* ---------- 星点：比细尘亮一档，带极小光晕，会轻轻闪 ---------- */
+  var motes = [];
+  for (var m0 = 0; m0 < 150; m0++) {
+    var s0 = spawn();
+    var q2 = rnd();
+    var hueS = q2 < 0.62 ? 34 + Math.round(rnd() * 18)
+      : (q2 < 0.82 ? 154 + Math.round(rnd() * 24)
+      : 192 + Math.round(rnd() * 26));
+    motes.push({
+      x: s0.x, y: s0.y, ph: s0.ph,
+      hue: hueS,
+      sm: 0.8 + rnd() * 0.7,
+      al: 0.3 + rnd() * 0.4,
+      tw: rnd() * 6.283,
+      tws: 0.5 + rnd() * 1.4
+    });
+  }
+
+  /* ---------- 标签光点 + 文章碎屑 ---------- */
   var bodies = [];
   var maxCount = 1;
   tags.forEach(function (t) { if (t.count > maxCount) maxCount = t.count; });
 
   tags.forEach(function (t) {
-    var u = fieldPoint(t.name);
-    var w = Math.sqrt(t.count) / Math.sqrt(maxCount);
+    var b0 = spawn();
     bodies.push({
       kind: 'tag',
-      x: u.x, y: u.y, z: fieldZ(t.name),
-      /* 世界半径：投影后近处光斑约 20px 直径，远处只是一颗亮点 */
-      rs: 0.012 + w * 0.01 + hash01(t.name + ':r') * 0.003,
-      speed: 0.86 + hash01(t.name + ':s') * 0.22,
+      x: b0.x, y: b0.y, ph: b0.ph,
+      /* 篇数多的稍微大一圈，但上限也就 5px，不许长成球 */
+      sm: 1.5 + Math.sqrt(t.count / maxCount) * 1.5,
       hue: t.hue,
       label: t.label,
       sub: t.count + ' 篇',
       tagName: t.name,
       href: t.href,
-      tw: hash01(t.name + ':tw') * 6.28
+      tw: rnd() * 6.283
     });
   });
 
   posts.forEach(function (p) {
-    /* 细碎屑抽样：上千篇只留约四成，其余交给尘埃铺底 */
+    /* 碎屑抽样：上千篇只留四成，其余交给细尘铺底 */
     if (hash01(p.url + ':keep') > 0.42) return;
-    var u = fieldPoint(p.url);
+    var p0 = spawn();
     bodies.push({
       kind: 'post',
-      x: u.x, y: u.y, z: fieldZ(p.url),
-      rs: 0.006 + hash01(p.url + ':s') * 0.006,
-      speed: 0.95 + hash01(p.url + ':sp') * 0.5,
+      x: p0.x, y: p0.y, ph: p0.ph,
+      sm: 0.5 + rnd() * 0.5,
+      al: 0.2 + rnd() * 0.24,
       hue: p.hue,
       label: p.title,
       sub: '',
@@ -135,22 +188,24 @@
     });
   });
 
-  /* 深空尘埃：最底层，密度最高、跑得最快，负责「扑面」的速度感 */
-  var dust = [];
-  var DUST_N = 3200;
-  for (var f = 0; f < DUST_N; f++) {
-    var fu = fieldPoint('f' + f);
-    var q0 = hash01('fq' + f);
-    /* 尘埃配色偏青，掺少量暖色，贴近参考图那种彩色星尘 */
-    var hueD = q0 < 0.62 ? 176 + Math.round(q0 * 20) : (q0 < 0.86 ? 24 : (q0 < 0.95 ? 330 : 265));
-    dust.push({
-      x: fu.x, y: fu.y, z: fieldZ('f' + f),
-      rs: 0.0016 + hash01('fd' + f) * 0.0018,
-      speed: 1.15 + hash01('fs' + f) * 0.9,
-      a: 0.24 + hash01('fa' + f) * 0.24,
-      hue: hueD
-    });
+  /* ---------- 飞机大战：底部一架小机自动开火，敌机从上往下压 ----------
+     纯背景演出，不接管鼠标；数量控制在 11 架敌机 + 十几发子弹，开销可忽略 */
+  var gameT = 0;
+  var ship = { x: 0.5, fire: 0.2, hit: 0 };
+  var bullets = [], foes = [];
+  var GAME_FIRE = 0.1, GAME_BSPD = 1.0, GAME_FSPD = 0.26;
+
+  function newFoe(seeded) {
+    return {
+      x: 0.07 + rnd() * 0.86,
+      y: seeded ? rnd() * 0.92 - 0.02 : -0.05 - rnd() * 0.12,
+      s: 3.2 + rnd() * 2.0,
+      v: 0.7 + rnd() * 0.6,             /* 敌机各自快慢不同，但都在 0.26 屏/秒上下 */
+      sw: rnd() * 6.283,
+      hue: 2 + Math.round(rnd() * 12)
+    };
   }
+  for (var gi = 0; gi < 11; gi++) foes.push(newFoe(true));
 
   /* ---------- 光晕贴图缓存 ---------- */
   var spriteCache = {};
@@ -161,10 +216,10 @@
     c.width = c.height = s;
     var g = c.getContext('2d');
     var grd = g.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
-    grd.addColorStop(0, 'hsl(' + hue + ',100%,97%)');
-    grd.addColorStop(0.16, 'hsla(' + hue + ',100%,78%,0.95)');
-    grd.addColorStop(0.42, 'hsla(' + hue + ',96%,62%,0.42)');
-    grd.addColorStop(1, 'hsla(' + hue + ',96%,58%,0)');
+    grd.addColorStop(0, 'hsl(' + hue + ',100%,96%)');
+    grd.addColorStop(0.14, 'hsla(' + hue + ',92%,76%,0.9)');
+    grd.addColorStop(0.36, 'hsla(' + hue + ',84%,62%,0.32)');
+    grd.addColorStop(1, 'hsla(' + hue + ',84%,58%,0)');
     g.fillStyle = grd;
     g.fillRect(0, 0, s, s);
     spriteCache[key] = c;
@@ -187,37 +242,28 @@
 
   function measure() {
     var w = root.clientWidth, h = root.clientHeight;
-    if (!w || !h) return;
+    if (!w || !h) return false;
     W = w; H = h; cx = w / 2; cy = h / 2;
     cv.width = Math.round(w * DPR);
     cv.height = Math.round(h * DPR);
     cv.style.width = w + 'px';
     cv.style.height = h + 'px';
     ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-    /* 焦距：让 z=FAR 的物体落在画面边缘附近，z=NEAR 的基本铺满 */
-    FOCAL = Math.max(240, Math.min(W * 0.62, H * 0.92));
+    return true;
   }
 
-  /* 世界坐标 → 屏幕坐标（透视：越近偏得越开、长得越大） */
-  function project(b) {
-    var z = Math.max(NEAR * 0.8, b.z);
-    var k = FOCAL / z;
+  /* 投影：两个乘法。cross = 这颗星此刻在屏幕上的位置，只叠一点横向摆动 */
+  function project(p, t) {
     return {
-      x: cx + b.x * k + st.px * 26,
-      y: cy + b.y * k + st.py * 20,
-      k: k,
-      z: z
+      x: p.x * W + Math.sin(t * 0.35 + p.ph) * SWAY + st.px * 6,
+      y: p.y * H + st.py * 4
     };
   }
 
-  /* 回收：飞过去了就从远处再来一颗，横向位置做一点抖动，避免固定轨迹重复 */
-  function recycle(b, seed) {
-    b.z = FAR + hash01(seed + ':re') * 0.6;
-    b.x = (hash01(seed + ':rx') * 2 - 1);
-    b.y = (hash01(seed + ':ry') * 2 - 1) * 0.86;
-  }
-
   var last = 0, lastDrawn = 0;
+  /* 自适应降级：帧耗时长期偏高就把细尘隔一粒画一粒（肉眼几乎看不出），
+     先把帧率保住，别让这块背景拖慢整页 */
+  var frameEma = 0.016, dustSkip = 1;
 
   function frame(ts) {
     requestAnimationFrame(frame);
@@ -225,30 +271,167 @@
   }
 
   function step(ts) {
-    if (document.hidden) { last = 0; return; }
+    if (document.hidden || !onScreen) { last = 0; return; }
+    /* 首帧时机不巧（父级 grid 还没量出高度）时画布会是 0 尺寸，这里先等一等，
+       等 ResizeObserver 报出真实尺寸再动 */
+    if (W <= 2 || H <= 2) { if (!measure()) return; }
     var dt = last ? Math.min(0.05, (ts - last) / 1000) : 0.016;
     last = ts;
 
-    /* 只有真正把鼠标压在行星上时才冻结；鼠标移到左右菜单上就恢复飞行 */
-    var frozen = !!st.hover;
+    frameEma = frameEma * 0.9 + dt * 0.1;
+    dustSkip = frameEma > 0.03 ? 2 : 1;
 
-    st.speed += (st.speedTarget - st.speed) * Math.min(1, dt * 6);
+    advance(dt);
+    render(ts);
+  }
 
-    if (!frozen) {
-      var d;
-      for (d = 0; d < dust.length; d++) {
-        var dp = dust[d];
-        dp.z -= dp.speed * st.speed * dt;
-        if (dp.z < NEAR) recycle(dp, 'f' + d);
-      }
-      for (var i = 0; i < bodies.length; i++) {
-        var b = bodies[i];
-        b.z -= b.speed * st.speed * dt;
-        if (b.z < NEAR) recycle(b, (b.href || '') + ':' + i);
-      }
+  /* 只推进状态、不画：主循环和诊断都用它 */
+  function advance(dt) {
+    st.speed += (st.speedTarget - st.speed) * Math.min(1, dt * 4);
+    var step0 = dt * st.speed * FALL;   /* 匀速下落，全场同一个速度 */
+
+    /* 鼠标压在光点上时冻结，方便点开；移开立刻恢复 */
+    if (st.hover) return;
+    var d, dp;
+    for (d = 0; d < dust.length; d++) {
+      dp = dust[d];
+      dp.y += step0;
+      if (dp.y > 1.03) respawn(dp);        /* 落出画框就从顶上再来一颗 */
+    }
+    for (var i = 0; i < motes.length; i++) {
+      var mo = motes[i];
+      mo.y += step0;
+      if (mo.y > 1.03) respawn(mo);
+    }
+    for (var j = 0; j < bodies.length; j++) {
+      var b = bodies[j];
+      /* 标签是能点的目标，落得比星尘慢一截，不然还没瞄准就出去了 */
+      b.y += step0 * (b.kind === 'tag' ? 0.22 : 0.9);
+      if (b.y > 1.03) respawn(b);
     }
 
-    render(ts);
+    updateGame(dt, step0);
+  }
+
+  /* 飞机大战的状态推进：小机左右巡航、定时双管点射、子弹与敌机对撞 */
+  function updateGame(dt, step0) {
+    gameT += dt;
+    if (ship.hit > 0) ship.hit -= dt;
+
+    /* 小机在自己一侧横着游走，速度很慢，不抢星场的主角感 */
+    ship.x = 0.5 + 0.2 * Math.sin(gameT * 0.34);
+
+    ship.fire -= dt;
+    if (ship.fire <= 0 && bullets.length < 26) {
+      ship.fire = GAME_FIRE;
+      var sx = ship.x;
+      bullets.push({ x: sx - 0.006, y: 0.965 });
+      bullets.push({ x: sx + 0.006, y: 0.965 });
+    }
+
+    var i, bb;
+    for (i = bullets.length - 1; i >= 0; i--) {
+      bb = bullets[i];
+      bb.y -= dt * GAME_BSPD;
+      if (bb.y < -0.04) bullets.splice(i, 1);
+    }
+
+    var f, ff, hit;
+    for (f = 0; f < foes.length; f++) {
+      ff = foes[f];
+      ff.y += dt * GAME_FSPD * ff.v;
+      ff.sw += dt * 1.1;
+      /* 撞弹：归一化坐标里按宽高换算距离，命中就炸一下并重新从顶上放一架 */
+      for (i = bullets.length - 1; i >= 0; i--) {
+        bb = bullets[i];
+        var dx = (bb.x - ff.x) * W, dy = (bb.y - ff.y) * H;
+        if (dx * dx + dy * dy < (ff.s + 3) * (ff.s + 3)) {
+          bullets.splice(i, 1);
+          boom(ff.x, ff.y, ff.hue);
+          foes[f] = newFoe(false);
+          break;
+        }
+      }
+      /* 撞到小机脚下：炸一下，敌机重来 */
+      if (ff.y > 0.93 && Math.abs(ff.x - ship.x) < 0.03) {
+        boom(ff.x, 0.965, 6);
+        ship.hit = 0.45;
+        foes[f] = newFoe(false);
+        continue;
+      }
+      if (ff.y > 1.05) foes[f] = newFoe(false);
+    }
+  }
+
+  /* 爆炸：一圈涟漪 + 一下闪光，复用已有的特效池，不再新开数组 */
+  function boom(nx, ny, hue) {
+    var x = nx * W, y = ny * H, now = performance.now();
+    ripples.push({ x: x, y: y, t0: now, r0: 2, grow: 22 + rnd() * 10, hue: hue });
+    flashes.push({ x: x, y: y, t0: now, r: 4 + rnd() * 2, hue: hue });
+  }
+
+  /* 飞机大战的画面：敌机（下压的小三角）、点射弹道、底部小机 */
+  function drawGame(t) {
+    var i, f, ff, fx, fy, s;
+
+    /* 1) 子弹：短竖条，越往上越淡 */
+    ctx.fillStyle = 'hsla(48,88%,92%,0.92)';
+    for (i = 0; i < bullets.length; i++) {
+      ctx.globalAlpha = 0.9;
+      ctx.fillRect(bullets[i].x * W - 0.9, bullets[i].y * H - 8, 1.8, 8);
+    }
+
+    /* 2) 敌机：朝下的小三角 + 身后一点尾焰，颜色压暗免得抢标签 */
+    for (f = 0; f < foes.length; f++) {
+      ff = foes[f];
+      fx = (ff.x + Math.sin(ff.sw) * 0.012) * W;
+      fy = ff.y * H;
+      if (fy < -30 || fy > H + 30) continue;
+      s = ff.s;
+      ctx.globalAlpha = 0.32;
+      ctx.strokeStyle = 'hsla(' + ff.hue + ',62%,60%,1)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(fx, fy - s * 2.4);
+      ctx.lineTo(fx, fy - s * 0.6);
+      ctx.stroke();
+      ctx.globalAlpha = 0.9;
+      ctx.fillStyle = 'hsla(' + ff.hue + ',60%,58%,1)';
+      ctx.beginPath();
+      ctx.moveTo(fx, fy + s);
+      ctx.lineTo(fx - s * 0.85, fy - s * 0.75);
+      ctx.lineTo(fx + s * 0.85, fy - s * 0.75);
+      ctx.closePath();
+      ctx.fill();
+      ctx.globalAlpha = 0.5;
+      ctx.fillStyle = 'rgba(12,8,10,.9)';
+      ctx.beginPath();
+      ctx.arc(fx, fy - s * 0.1, s * 0.28, 0, 6.283185307);
+      ctx.fill();
+    }
+
+    /* 3) 小机：乳白机体 + 暖金光晕 + 引擎闪烁；被撞时闪两下红光 */
+    var sx = ship.x * W, sy = H - 26;
+    var hurt = ship.hit > 0 && (Math.floor(ship.hit * 16) % 2 === 0);
+    var hg = 20 + Math.sin(t * 12) * 2.5;
+    ctx.globalAlpha = hurt ? 0.5 : 0.34;
+    ctx.drawImage(sprite(hurt ? 6 : 48), sx - hg, sy - hg, hg * 2, hg * 2);
+    ctx.globalAlpha = 0.95;
+    ctx.fillStyle = hurt ? 'rgba(255,196,196,.95)' : 'rgba(255,246,228,.96)';
+    ctx.beginPath();
+    ctx.moveTo(sx, sy - 13);
+    ctx.lineTo(sx - 3.2, sy + 2);
+    ctx.lineTo(sx - 9, sy + 7);
+    ctx.lineTo(sx - 2.4, sy + 6);
+    ctx.lineTo(sx, sy + 9);
+    ctx.lineTo(sx + 2.4, sy + 6);
+    ctx.lineTo(sx + 9, sy + 7);
+    ctx.lineTo(sx + 3.2, sy + 2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.globalAlpha = 0.55 + 0.35 * Math.abs(Math.sin(t * 14));
+    ctx.fillStyle = 'hsla(48,92%,86%,1)';
+    ctx.fillRect(sx - 1.2, sy + 8, 2.4, 5 + (t * 9 % 3));
   }
 
   function render(ts) {
@@ -257,119 +440,105 @@
 
     ctx.clearRect(0, 0, W, H);
 
-    /* 1) 深空尘埃：只画点 + 短拖尾，负责速度感 */
-    for (var d = 0; d < dust.length; d++) {
-      var dp = dust[d];
-      var pr = project(dp);
-      if (pr.x < -60 || pr.x > W + 60 || pr.y < -60 || pr.y > H + 60) continue;
-      /* 远景淡入、近景淡出，避免「凭空出现 / 突然消失」 */
-      var fade = Math.min(1, (FAR - dp.z) / 1.6) * Math.min(1, (dp.z - NEAR) / 0.6);
-      if (fade <= 0.02) continue;
-      var rr = Math.min(2.6, Math.max(0.4, dp.rs * pr.k));
-      ctx.globalAlpha = dp.a * fade;
-      ctx.fillStyle = 'hsl(' + dp.hue + ',40%,86%)';
-      if (rr > 1.6) {
-        /* 近处拉一条与飞行方向一致的短拖尾 */
-        var tail = Math.min(80, rr * 7);
-        ctx.strokeStyle = 'hsla(' + dp.hue + ',60%,82%,' + (0.34 * fade) + ')';
-        ctx.lineWidth = Math.min(1.4, rr * 0.5);
+    /* 1) 细尘：从上往下匀速落，靠尾迹表现速度感（不是靠大小） */
+    var d, dp, p2, size, tw0;
+    for (d = 0; d < dust.length; d += dustSkip) {
+      dp = dust[d];
+      p2 = project(dp, t);
+      if (p2.x < -40 || p2.x > W + 40 || p2.y < -40 || p2.y > H + 40) continue;
+      size = dp.sm;
+      ctx.globalAlpha = dp.al;
+      ctx.fillStyle = dp.c;
+      ctx.fillRect(p2.x, p2.y, size, size);
+      /* 尾迹只给一部分粒子（约 1/4，上限 1000 条描边），负责速度感 */
+      if ((d % 4) === 0) {
+        tw0 = size * (5 + (d % 5) * 2.6);
+        ctx.strokeStyle = dp.c;
+        ctx.globalAlpha = dp.al * 0.5;
+        ctx.lineWidth = Math.min(1.1, size * 0.6);
         ctx.beginPath();
-        ctx.moveTo(pr.x, pr.y);
-        ctx.lineTo(pr.x - (pr.x - cx) * (tail / Math.max(1, pr.k * 40)), pr.y - (pr.y - cy) * (tail / Math.max(1, pr.k * 40)));
+        ctx.moveTo(p2.x, p2.y);
+        ctx.lineTo(p2.x, p2.y - tw0);          /* 尾迹拖在上方，看起来是往下落 */
         ctx.stroke();
       }
+    }
+
+    /* 2) 星点：小光晕 + 一点点闪烁 */
+    var m, mo, mp, tw2, halo2, msize;
+    for (m = 0; m < motes.length; m++) {
+      mo = motes[m];
+      mp = project(mo, t);
+      if (mp.x < -30 || mp.x > W + 30 || mp.y < -30 || mp.y > H + 30) continue;
+      msize = mo.sm;
+      tw2 = 0.72 + 0.28 * Math.sin(t * mo.tws + mo.tw);
+      halo2 = msize * 3.6;
+      ctx.globalAlpha = mo.al * 0.22 * tw2;
+      ctx.drawImage(sprite(mo.hue), mp.x - halo2, mp.y - halo2, halo2 * 2, halo2 * 2);
+      ctx.globalAlpha = mo.al * tw2;
+      ctx.fillStyle = 'hsla(' + mo.hue + ',52%,92%,1)';
       ctx.beginPath();
-      ctx.arc(pr.x, pr.y, rr, 0, Math.PI * 2);
+      ctx.arc(mp.x, mp.y, msize * 0.5, 0, 6.283185307);
       ctx.fill();
     }
 
-    /* 2) 小行星与碎屑：按 z 远到近排序，近的压在上面 */
-    var list = [];
-    for (var i = 0; i < bodies.length; i++) {
-      var b = bodies[i];
-      var p2 = project(b);
-      list.push({ b: b, x: p2.x, y: p2.y, k: p2.k, z: p2.z });
-    }
-    list.sort(function (m, n) { return n.z - m.z; });
+    /* 2.5) 飞机大战这一层：压在星尘之上，标签之下 */
+    drawGame(t);
 
-    var hover = null;
-    for (var k2 = 0; k2 < list.length; k2++) {
-      var it = list[k2];
-      var fade2 = Math.min(1, (FAR - it.z) / 2.2) * Math.min(1, (it.z - NEAR) / 0.5);
-      if (fade2 <= 0.02) continue;
-      var radius = it.b.rs * it.k;
+    /* 3) 标签光点与文章碎屑：屏上位置顺手记到对象上，供悬停 / 点击拾取 */
+    var hover = null, i, b, bp, bsize;
+    for (i = 0; i < bodies.length; i++) {
+      b = bodies[i];
+      bp = project(b, t);
+      b._x = bp.x; b._y = bp.y;
+      bsize = b.sm;
+      b._s = bsize;
+      if (bp.x < -40 || bp.x > W + 40 || bp.y < -40 || bp.y > H + 40) continue;
 
-      if (it.b.kind === 'tag') {
-        drawAsteroid(it, radius, fade2, t);
-      } else {
-        var pr2 = Math.min(2.6, Math.max(0.7, radius));
-        ctx.globalAlpha = fade2 * 0.5;
-        ctx.fillStyle = 'hsl(' + it.b.hue + ', 45%, 82%)';
+      if (b.kind === 'post') {
+        ctx.globalAlpha = b.al;
+        ctx.fillStyle = 'hsl(' + b.hue + ',38%,84%)';
         ctx.beginPath();
-        ctx.arc(it.x, it.y, pr2, 0, Math.PI * 2);
+        ctx.arc(bp.x, bp.y, bsize * 0.5, 0, 6.283185307);
+        ctx.fill();
+      } else {
+        var twk = 0.82 + 0.18 * Math.sin(t * 1.1 + b.tw);
+        var halo3 = bsize * 3;
+        ctx.globalAlpha = 0.2 * twk;
+        ctx.drawImage(sprite(b.hue), bp.x - halo3, bp.y - halo3, halo3 * 2, halo3 * 2);
+        ctx.globalAlpha = 0.8 * twk;
+        ctx.drawImage(sprite(b.hue), bp.x - bsize, bp.y - bsize, bsize * 2, bsize * 2);
+        ctx.globalAlpha = 0.85;
+        ctx.fillStyle = 'rgba(255, 250, 238, 0.9)';
+        ctx.beginPath();
+        ctx.arc(bp.x, bp.y, Math.min(1.1, bsize * 0.3), 0, 6.283185307);
         ctx.fill();
       }
 
-      if (st.mouseX > -900 && it.z < FAR - 1.2) {
-        var mt = Math.max(14, radius * 1.4);
-        var dx = it.x - st.mouseX, dy = it.y - st.mouseY;
-        if (dx * dx + dy * dy < mt * mt) {
-          if (!hover || it.z < hover.z) hover = it;
+      if (st.mouseX > -900) {
+        var hitR = Math.max(14, bsize * 2.8);
+        var dx = bp.x - st.mouseX, dy = bp.y - st.mouseY;
+        if (dx * dx + dy * dy < hitR * hitR) {
+          if (!hover || bsize > hover.k) hover = { b: b, x: bp.x, y: bp.y, k: bsize };
         }
       }
     }
 
-    st.hover = hover;
+    st.hover = hover ? hover.b : null;
 
-    /* 3) 悬停：环形高亮 + 名称气泡（与诗云一致） */
+    /* 4) 悬停：细环 + 名称气泡 */
     if (hover) {
       ctx.globalAlpha = 1;
-      ctx.save();
-      ctx.strokeStyle = 'hsla(' + hover.b.hue + ',100%,80%,0.85)';
-      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = 'hsla(' + hover.b.hue + ',58%,84%,0.55)';
+      ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.arc(hover.x, hover.y, Math.max(12, hover.b.rs * hover.k * 1.5), 0, Math.PI * 2);
+      ctx.arc(hover.x, hover.y, Math.min(12, Math.max(6, hover.b._s * 1.8)), 0, 6.283185307);
       ctx.stroke();
-      ctx.restore();
       drawTip(hover);
     }
 
-    /* 4) 点击冲击波 + 闪光 */
+    /* 5) 点击冲击波 + 闪光 */
     drawEffects();
     ctx.globalAlpha = 1;
-  }
-
-  /* 星点：一颗发光的小光斑（柔光晕 + 彩色核心 + 近处白心） */
-  function drawAsteroid(it, radius, fade, t) {
-    var b = it.b;
-    var r = Math.max(1.1, radius);
-    /* 轻微闪烁，避免一片点死板 */
-    var twk = 0.82 + 0.18 * Math.sin(t * 1.6 + (b.tw || 0));
-
-    /* 外层柔光晕：远处也靠它撑着亮度 */
-    var halo = Math.max(r * 3.4, 3);
-    ctx.globalAlpha = fade * 0.5 * twk;
-    ctx.drawImage(sprite(b.hue), it.x - halo, it.y - halo, halo * 2, halo * 2);
-
-    /* 彩色核心 */
-    ctx.globalAlpha = fade * 0.9 * twk;
-    var grd = ctx.createRadialGradient(it.x, it.y, 0, it.x, it.y, Math.max(1, r));
-    grd.addColorStop(0, 'hsl(' + b.hue + ', 100%, 96%)');
-    grd.addColorStop(0.45, 'hsl(' + b.hue + ', 95%, 78%)');
-    grd.addColorStop(1, 'hsla(' + b.hue + ', 92%, 62%, 0)');
-    ctx.fillStyle = grd;
-    ctx.beginPath();
-    ctx.arc(it.x, it.y, Math.max(1, r), 0, Math.PI * 2);
-    ctx.fill();
-
-    /* 白心：近处才有，像参考图里的大星点 */
-    if (r > 3.2) {
-      ctx.globalAlpha = fade * 0.92;
-      ctx.fillStyle = 'rgba(255,255,255,0.95)';
-      ctx.beginPath();
-      ctx.arc(it.x, it.y, r * 0.34, 0, Math.PI * 2);
-      ctx.fill();
-    }
   }
 
   function drawEffects() {
@@ -379,11 +548,11 @@
       var age = (now - r.t0) / 1000;
       if (age > 0.9) { ripples.splice(i, 1); continue; }
       var q = age / 0.9;
-      ctx.globalAlpha = (1 - q) * 0.9;
-      ctx.strokeStyle = 'hsla(' + r.hue + ',100%,78%,1)';
-      ctx.lineWidth = 1.6 * (1 - q) + 0.4;
+      ctx.globalAlpha = (1 - q) * 0.8;
+      ctx.strokeStyle = 'hsla(' + r.hue + ',72%,84%,1)';
+      ctx.lineWidth = 1.4 * (1 - q) + 0.3;
       ctx.beginPath();
-      ctx.arc(r.x, r.y, r.r0 + q * r.grow, 0, Math.PI * 2);
+      ctx.arc(r.x, r.y, r.r0 + q * r.grow, 0, 6.283185307);
       ctx.stroke();
     }
     for (var j = flashes.length - 1; j >= 0; j--) {
@@ -391,8 +560,8 @@
       var a2 = (now - f.t0) / 1000;
       if (a2 > 0.6) { flashes.splice(j, 1); continue; }
       var q2 = 1 - a2 / 0.6;
-      var rad = f.r * (1 + (1 - q2) * 2.4);
-      ctx.globalAlpha = q2 * 0.85;
+      var rad = f.r * (1 + (1 - q2) * 2.2);
+      ctx.globalAlpha = q2 * 0.7;
       ctx.drawImage(sprite(f.hue), f.x - rad * 3, f.y - rad * 3, rad * 6, rad * 6);
     }
     ctx.globalAlpha = 1;
@@ -401,25 +570,27 @@
   function drawTip(hit) {
     var txt = hit.b.label || '';
     var sub = hit.b.sub || '';
-    ctx.font = '600 12px "Noto Sans SC","PingFang SC",system-ui,sans-serif';
+    /* 标签名统一成「07-多租户…」这种连字符，气泡里换成「·」更好读 */
+    txt = txt.replace(/^(\d+)-/, '$1·');
+    ctx.font = '500 12px "Noto Serif SC","Songti SC","Noto Sans SC",serif';
     var tw = ctx.measureText(txt).width;
-    var padX = 8, padY = 6, hgt = sub ? 30 : 20;
+    var padX = 9, padY = 6, hgt = sub ? 30 : 21;
     var bx = Math.min(W - tw - 26, Math.max(6, hit.x - tw / 2 - padX));
-    var by = Math.max(6, hit.y - hit.b.rs * hit.k - 16 - hgt);
-    ctx.globalAlpha = 0.9;
-    ctx.fillStyle = 'rgba(4, 16, 28, 0.82)';
+    var by = Math.max(6, hit.y - Math.min(14, hit.b._s || 4) - 14 - hgt);
+    ctx.globalAlpha = 0.92;
+    ctx.fillStyle = 'rgba(6, 11, 18, 0.86)';
     ctx.beginPath();
     ctx.roundRect(bx, by, tw + padX * 2, hgt, 7);
     ctx.fill();
-    ctx.strokeStyle = 'hsla(' + hit.b.hue + ',96%,66%,0.55)';
+    ctx.strokeStyle = 'hsla(' + hit.b.hue + ',48%,74%,0.34)';
     ctx.lineWidth = 1;
     ctx.stroke();
-    ctx.fillStyle = 'hsl(' + hit.b.hue + ',100%,86%)';
+    ctx.fillStyle = 'hsl(' + hit.b.hue + ',42%,88%)';
     ctx.textBaseline = 'top';
     ctx.fillText(txt, bx + padX, by + padY);
     if (sub) {
       ctx.font = '11px "Noto Sans SC","PingFang SC",system-ui,sans-serif';
-      ctx.fillStyle = 'rgba(190, 232, 255, 0.75)';
+      ctx.fillStyle = 'rgba(226, 214, 190, 0.66)';
       ctx.fillText(sub, bx + padX, by + padY + 15);
     }
   }
@@ -547,7 +718,7 @@
     if (!openPanelEl) st.panelOpen = false;
   }
 
-  /* 行星上的标签 → 右栏 */
+  /* 光点上的标签 → 右栏 */
   function openRainPanel(b) {
     var items = tagPosts[b.tagName] || [];
     openPanel(rightPanel, {
@@ -657,7 +828,7 @@
       if (hit) {
         burst(hit);
         var b = hit.b;
-        /* 行星（标签）：展开右侧星轨菜单；碎屑（文章）：直接进阅读器 */
+        /* 标签光点：展开右侧星轨菜单；碎屑（文章）：直接进阅读器 */
         if (b.kind === 'tag') {
           openRainPanel(b);
         } else if (b.href && b.href !== '#') {
@@ -672,23 +843,23 @@
     try { cv.releasePointerCapture(e.pointerId); } catch (err) {}
   });
 
-  /* 滚轮：调飞行速度（上滚加速、下滚减速），继续保持「扑面」的节奏感 */
+  /* 滚轮：调飞行速度（上滚加速、下滚减速） */
   cv.addEventListener('wheel', function (e) {
     e.preventDefault();
-    st.speedTarget = Math.max(0.45, Math.min(2.4, st.speedTarget - e.deltaY * 0.0014));
+    st.speedTarget = Math.max(0.4, Math.min(2.2, st.speedTarget - e.deltaY * 0.0014));
   }, { passive: false });
 
-  /* 点击拾取：即时投影，只挑「还没飞出去、且在近处」的那颗 */
+  /* 点击拾取：用上一帧记下的屏幕位置，挑离鼠标最近的那颗 */
   function pick(mx, my) {
     var best = null;
     for (var i = 0; i < bodies.length; i++) {
       var b = bodies[i];
-      if (b.z > FAR - 1.6) continue;
-      var p = project(b);
-      var rad = Math.max(14, b.rs * p.k * 1.5);
-      var dx = p.x - mx, dy = p.y - my;
-      if (dx * dx + dy * dy > rad * rad) continue;
-      if (!best || p.z < best.z) best = { b: b, z: p.z, k: p.k, x: p.x, y: p.y };
+      if (b._x == null) continue;
+      var rad = Math.min(24, Math.max(13, b._s * 2.6));
+      var dx = b._x - mx, dy = b._y - my;
+      var d2 = dx * dx + dy * dy;
+      if (d2 > rad * rad) continue;
+      if (!best || d2 < best.d) best = { b: b, d: d2, x: b._x, y: b._y, k: b._s };
     }
     return best;
   }
@@ -697,15 +868,42 @@
     var now = performance.now();
     var hue = hit.b.hue;
     for (var i = 0; i < 3; i++) {
-      ripples.push({ x: hit.x, y: hit.y, t0: now + i * 90, r0: 6, grow: 58 + i * 26, hue: hue });
+      ripples.push({ x: hit.x, y: hit.y, t0: now + i * 90, r0: 5, grow: 46 + i * 22, hue: hue });
     }
-    flashes.push({ x: hit.x, y: hit.y, t0: now, r: Math.max(6, hit.b.rs * hit.k), hue: hue });
+    flashes.push({ x: hit.x, y: hit.y, t0: now, r: Math.min(14, Math.max(6, hit.k * 1.8)), hue: hue });
   }
 
   /* ---------- 启动 ---------- */
   measure();
   window.addEventListener('resize', measure);
-  requestAnimationFrame(frame);
+
+  /* 性能开关（2026-12-03）：
+     1) 系统开了「减少动态效果」→ 只静态画一帧，不跑 rAF 循环；
+     2) 雷达区滚出视口 → 循环空转跳过，回来立刻续上；
+     两条都只为少占 CPU，不影响悬停 / 点击。 */
+  var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var onScreen = true;
+  if ('IntersectionObserver' in window) {
+    new IntersectionObserver(function (entries) {
+      onScreen = entries[0].isIntersecting;
+      if (onScreen) last = 0;
+    }, { threshold: 0.01 }).observe(root);
+  }
+  /* 尺寸变化（首屏 grid 落位、收起侧栏、窗格拖动）都重新量一次，别让画布停在 0 尺寸 */
+  if ('ResizeObserver' in window) {
+    new ResizeObserver(function () {
+      if (measure() && reduceMotion) render(performance.now());
+    }).observe(root);
+  }
+
+  if (reduceMotion) {
+    FLY = 0;
+    render(performance.now());
+    cv.addEventListener('pointermove', function () { render(performance.now()); });
+    cv.addEventListener('pointerleave', function () { render(performance.now()); });
+  } else {
+    requestAnimationFrame(frame);
+  }
 
   /* 深链：#rain-<标签> 直接展开该标签的星轨菜单，方便分享与回看 */
   function openByHash() {
@@ -725,10 +923,14 @@
   openByHash();
   window.addEventListener('hashchange', openByHash);
 
-  /* 兜底：窗口被挡住 / 后台时浏览器会挂起 rAF，用定时器补帧，否则切回来画面是僵的 */
-  setInterval(function () {
-    if (performance.now() - lastDrawn > 380) step(performance.now());
-  }, 220);
+  /* 兜底：窗口被挡住 / 后台时浏览器会挂起 rAF，用定时器补帧，否则切回来画面是僵的
+     减少动态效果模式下没有循环，这里也跟着停，别白烧 CPU */
+  if (!reduceMotion) {
+    setInterval(function () {
+      if (performance.now() - lastDrawn > 380) step(performance.now());
+    }, 220);
+  }
 
   window.__cloud = st;   /* 调试口子：看速度 / 悬停状态 */
+  st.bodies = bodies;    /* 调试口子：看每个光点的屏上坐标 */
 })();
