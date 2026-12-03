@@ -1,0 +1,366 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>ch-66-监控与可观测 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2027-02-12</span>
+  </div>
+
+  <h1 class="mb-title">ch-66-监控与可观测</h1>
+  <div class="mb-sub">
+    分类：database · clickhouse
+     ｜ 标签：ClickHouse
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-clickhouse"></div>
+
+<h1 id="监控与可观测：system-表-Prometheus"><a href="#监控与可观测：system-表-Prometheus" class="headerlink" title="监控与可观测：system 表 + Prometheus"></a>监控与可观测：system 表 + Prometheus</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/clickhouse/ch-66-monitoring.svg" alt="监控"></p>
+<p><em>先看 system 表，再谈外部监控体系｜依据 ClickHouse 官方 system tables 与 Prometheus 文档自绘</em></p>
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>掌握四类核心 <code>system</code> 表：查询、存储、复制、指标；</li>
+<li>区分 <code>system.metrics</code>、<code>system.events</code>、<code>system.asynchronous_metrics</code>；</li>
+<li>会开 Prometheus 端点并设计最小告警集。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><p>CH46 EXPLAIN、CH63 复制、CH67 故障排查（本篇是它的数据来源）。</p>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>官方把可观测数据放在 <code>system</code> 库里，按用途分几族：</p>
+<div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">族</div><div class="grid-cell">表</div><div class="grid-cell">内容</div></div><div class="grid-row"><div class="grid-cell"><hr></div><div class="grid-cell"><hr></div><div class="grid-cell"><hr></div></div><div class="grid-row"><div class="grid-cell">查询</div><div class="grid-cell"><code>query_log</code>、<code>processes</code>、<code>query_thread_log</code></div><div class="grid-cell">已完成的查询、正在跑的查询、线程级耗时</div></div><div class="grid-row"><div class="grid-cell">存储</div><div class="grid-cell"><code>parts</code>、<code>parts_columns</code>、<code>merges</code>、<code>mutations</code>、<code>disks</code></div><div class="grid-cell">part 分布、合并、mutation、磁盘</div></div><div class="grid-row"><div class="grid-cell">复制</div><div class="grid-cell"><code>replicas</code>、<code>replication_queue</code>、<code>distributed_ddl_queue</code></div><div class="grid-cell">副本状态与队列</div></div><div class="grid-row"><div class="grid-cell">日志</div><div class="grid-cell"><code>text_log</code>、<code>error_log</code>、<code>metric_log</code>、<code>asynchronous_metric_log</code></div><div class="grid-cell">版本化落盘的历史记录</div></div><div class="grid-row"><div class="grid-cell">指标</div><div class="grid-cell"><code>metrics</code>、<code>events</code>、<code>asynchronous_metrics</code></div><div class="grid-cell">当前值 &#x2F; 累计计数 &#x2F; 周期采样</div></div></div>
+
+<p><code>query_log</code> 默认开启（<code>log_queries = 1</code>），其余日志表默认按需开启，配置在 <code>config.xml</code> 的 <code>&lt;query_log&gt;</code>、<code>&lt;metric_log&gt;</code> 等节点。</p>
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-三类指标的区别"><a href="#1-三类指标的区别" class="headerlink" title="1. 三类指标的区别"></a>1. 三类指标的区别</h3><div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">表</div><div class="grid-cell">语义</div><div class="grid-cell">示例</div><div class="grid-cell">用法</div></div><div class="grid-row"><div class="grid-cell"><hr></div><div class="grid-cell"><hr></div><div class="grid-cell"><hr></div><div class="grid-cell"><hr></div></div><div class="grid-row"><div class="grid-cell"><code>system.metrics</code></div><div class="grid-cell">当前瞬时值</div><div class="grid-cell"><code>Query</code>、<code>MemoryTracking</code>、<code>MaxPartCountForPartition</code></div><div class="grid-cell">直接当 gauge</div></div><div class="grid-row"><div class="grid-cell"><code>system.events</code></div><div class="grid-cell">进程启动以来累计</div><div class="grid-cell"><code>Query</code>、<code>InsertedRows</code>、<code>SelectedBytes</code></div><div class="grid-cell">做 rate()</div></div><div class="grid-row"><div class="grid-cell"><code>system.asynchronous_metrics</code></div><div class="grid-cell">周期性采样</div><div class="grid-cell"><code>MemoryResident</code>、<code>LoadAverage15</code>、<code>OSCPUUsage</code></div><div class="grid-cell">主机层指标</div></div></div>
+
+<p>监控配置里最常见的一个错误：<strong>把 <code>system.events</code> 当 gauge 看</strong>，得到一条只增不减的曲线，然后以为「QPS 一直涨」。</p>
+<h3 id="2-query-log-里最该看的列"><a href="#2-query-log-里最该看的列" class="headerlink" title="2. query_log 里最该看的列"></a>2. query_log 里最该看的列</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">SELECT</span>
+    event_time<span class="token punctuation">,</span> query_duration_ms<span class="token punctuation">,</span> read_rows<span class="token punctuation">,</span> read_bytes<span class="token punctuation">,</span>
+    result_rows<span class="token punctuation">,</span> memory_usage<span class="token punctuation">,</span> exception_code<span class="token punctuation">,</span> query
+<span class="token keyword">FROM</span> system<span class="token punctuation">.</span>query_log
+<span class="token keyword">WHERE</span> <span class="token keyword">type</span> <span class="token operator">=</span> <span class="token string">'QueryFinish'</span> <span class="token operator">AND</span> event_time <span class="token operator">></span> <span class="token function">now</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">-</span> <span class="token number">3600</span>
+<span class="token keyword">ORDER</span> <span class="token keyword">BY</span> query_duration_ms <span class="token keyword">DESC</span> <span class="token keyword">LIMIT</span> <span class="token number">20</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">列</div><div class="grid-cell">用途</div></div><div class="grid-row"><div class="grid-cell"><hr></div><div class="grid-cell"><hr></div></div><div class="grid-row"><div class="grid-cell"><code>read_rows</code> &#x2F; <code>read_bytes</code></div><div class="grid-cell">读放大（CH47）</div></div><div class="grid-row"><div class="grid-cell"><code>result_rows</code></div><div class="grid-cell">结果集大小，异常大说明缺过滤</div></div><div class="grid-row"><div class="grid-cell"><code>memory_usage</code></div><div class="grid-cell">单查询内存峰值</div></div><div class="grid-row"><div class="grid-cell"><code>ProfileEvents</code></div><div class="grid-cell">细分事件计数（选中多少 granule、跳过多少）</div></div><div class="grid-row"><div class="grid-cell"><code>exception_code</code></div><div class="grid-cell">失败查询分类统计</div></div></div>
+
+<p><code>ProfileEvents</code> 是个 Map，能直接取：</p>
+<pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">SELECT</span> ProfileEvents<span class="token punctuation">[</span><span class="token string">'SelectedMarks'</span><span class="token punctuation">]</span> <span class="token keyword">AS</span> marks <span class="token keyword">FROM</span> system<span class="token punctuation">.</span>query_log <span class="token keyword">LIMIT</span> <span class="token number">1</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span></span></code></pre>
+
+<h3 id="3-存储侧的关键指标"><a href="#3-存储侧的关键指标" class="headerlink" title="3. 存储侧的关键指标"></a>3. 存储侧的关键指标</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 每张表的 part 数与磁盘占用</span>
+<span class="token keyword">SELECT</span> <span class="token keyword">database</span><span class="token punctuation">,</span> <span class="token keyword">table</span><span class="token punctuation">,</span> <span class="token function">count</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token keyword">AS</span> parts<span class="token punctuation">,</span> <span class="token function">sum</span><span class="token punctuation">(</span>bytes_on_disk<span class="token punctuation">)</span> <span class="token keyword">AS</span> bytes
+<span class="token keyword">FROM</span> system<span class="token punctuation">.</span>parts <span class="token keyword">WHERE</span> active <span class="token keyword">GROUP</span> <span class="token keyword">BY</span> <span class="token keyword">database</span><span class="token punctuation">,</span> <span class="token keyword">table</span>
+<span class="token keyword">ORDER</span> <span class="token keyword">BY</span> parts <span class="token keyword">DESC</span> <span class="token keyword">LIMIT</span> <span class="token number">10</span><span class="token punctuation">;</span>
+
+<span class="token comment">-- 正在进行的合并</span>
+<span class="token keyword">SELECT</span> <span class="token keyword">database</span><span class="token punctuation">,</span> <span class="token keyword">table</span><span class="token punctuation">,</span> elapsed<span class="token punctuation">,</span> progress<span class="token punctuation">,</span> num_parts
+<span class="token keyword">FROM</span> system<span class="token punctuation">.</span>merges<span class="token punctuation">;</span>
+
+<span class="token comment">-- 磁盘水位</span>
+<span class="token keyword">SELECT</span> name<span class="token punctuation">,</span> path<span class="token punctuation">,</span> formatReadableSize<span class="token punctuation">(</span>free_space<span class="token punctuation">)</span> <span class="token keyword">AS</span> free<span class="token punctuation">,</span> formatReadableSize<span class="token punctuation">(</span>total_space<span class="token punctuation">)</span> <span class="token keyword">AS</span> total
+<span class="token keyword">FROM</span> system<span class="token punctuation">.</span>disks<span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p><code>MaxPartCountForPartition</code>（<code>system.metrics</code> 里）是判断「写入太碎」的直接依据，超过几百就该告警（CH56）。</p>
+<h3 id="4-Prometheus-端点"><a href="#4-Prometheus-端点" class="headerlink" title="4. Prometheus 端点"></a>4. Prometheus 端点</h3><pre class="line-numbers language-markup" data-language="markup"><code class="language-markup"><span class="token tag"><span class="token tag"><span class="token punctuation">&lt;</span>prometheus</span><span class="token punctuation">></span></span>
+    <span class="token tag"><span class="token tag"><span class="token punctuation">&lt;</span>endpoint</span><span class="token punctuation">></span></span>/metrics<span class="token tag"><span class="token tag"><span class="token punctuation">&lt;/</span>endpoint</span><span class="token punctuation">></span></span>
+    <span class="token tag"><span class="token tag"><span class="token punctuation">&lt;</span>port</span><span class="token punctuation">></span></span>9363<span class="token tag"><span class="token tag"><span class="token punctuation">&lt;/</span>port</span><span class="token punctuation">></span></span>
+    <span class="token tag"><span class="token tag"><span class="token punctuation">&lt;</span>metrics</span><span class="token punctuation">></span></span>true<span class="token tag"><span class="token tag"><span class="token punctuation">&lt;/</span>metrics</span><span class="token punctuation">></span></span>
+    <span class="token tag"><span class="token tag"><span class="token punctuation">&lt;</span>events</span><span class="token punctuation">></span></span>true<span class="token tag"><span class="token tag"><span class="token punctuation">&lt;/</span>events</span><span class="token punctuation">></span></span>
+    <span class="token tag"><span class="token tag"><span class="token punctuation">&lt;</span>asynchronous_metrics</span><span class="token punctuation">></span></span>true<span class="token tag"><span class="token tag"><span class="token punctuation">&lt;/</span>asynchronous_metrics</span><span class="token punctuation">></span></span>
+<span class="token tag"><span class="token tag"><span class="token punctuation">&lt;/</span>prometheus</span><span class="token punctuation">></span></span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>开启后 <code>curl http://ch01:9363/metrics</code> 得到标准 exposition 格式。三个开关分别对应三张指标表，全开会带来一定采集开销，大集群可按需裁剪。</p>
+<p>官方还提供 <code>system.prometheus</code> 表（部分版本）用于在 SQL 里看指标，以及 <code>clickhouse-exporter</code> 之类的社区组件把 <code>system</code> 表转成 Prometheus 指标——工具栏选一条即可。</p>
+<h3 id="5-最小告警集"><a href="#5-最小告警集" class="headerlink" title="5. 最小告警集"></a>5. 最小告警集</h3><div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">级别</div><div class="grid-cell">指标</div><div class="grid-cell">阈值</div></div><div class="grid-row"><div class="grid-cell"><hr></div><div class="grid-cell"><hr></div><div class="grid-cell"><hr></div></div><div class="grid-row"><div class="grid-cell">P0</div><div class="grid-cell"><code>system.replicas.is_readonly = 1</code></div><div class="grid-cell">任意出现</div></div><div class="grid-row"><div class="grid-cell">P0</div><div class="grid-cell">磁盘剩余 &lt; 15%</div><div class="grid-cell">按集群</div></div><div class="grid-row"><div class="grid-cell">P1</div><div class="grid-cell"><code>MaxPartCountForPartition</code> &gt; 300</div><div class="grid-cell">持续 5 分钟</div></div><div class="grid-row"><div class="grid-cell">P1</div><div class="grid-cell"><code>replication_queue.queue_size</code> &gt; 100</div><div class="grid-cell">持续 10 分钟</div></div><div class="grid-row"><div class="grid-cell">P1</div><div class="grid-cell"><code>MemoryTracking</code> &#x2F; 物理内存 &gt; 80%</div><div class="grid-cell">持续</div></div><div class="grid-row"><div class="grid-cell">P2</div><div class="grid-cell">P99 查询延迟翻倍</div><div class="grid-cell">对比基线</div></div><div class="grid-row"><div class="grid-cell">P2</div><div class="grid-cell"><code>exception_code != 0</code> 比例 &gt; 1%</div><div class="grid-cell">按业务</div></div></div>
+
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ul>
+<li><strong>日常巡检</strong>：part 数、合并进度、副本延迟、磁盘水位四张图；</li>
+<li><strong>慢查询治理</strong>：<code>query_log</code> 按 <code>query_duration_ms</code> 排序，定期清理 TopN；</li>
+<li><strong>容量预警</strong>：<code>asynchronous_metrics</code> 的磁盘与内存趋势；</li>
+<li><strong>故障回放</strong>：<code>text_log</code> + <code>error_log</code> 定位报错时间线。</li>
+</ul>
+<h2 id="六、示例代码-实操步骤"><a href="#六、示例代码-实操步骤" class="headerlink" title="六、示例代码&#x2F;实操步骤"></a>六、示例代码&#x2F;实操步骤</h2><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 1. 过去一小时最慢的 10 条查询</span>
+<span class="token keyword">SELECT</span> query_duration_ms<span class="token punctuation">,</span> read_rows<span class="token punctuation">,</span> formatReadableSize<span class="token punctuation">(</span>read_bytes<span class="token punctuation">)</span> <span class="token keyword">AS</span> rb<span class="token punctuation">,</span>
+       memory_usage<span class="token punctuation">,</span> substring<span class="token punctuation">(</span>query<span class="token punctuation">,</span> <span class="token number">1</span><span class="token punctuation">,</span> <span class="token number">120</span><span class="token punctuation">)</span> <span class="token keyword">AS</span> q
+<span class="token keyword">FROM</span> system<span class="token punctuation">.</span>query_log
+<span class="token keyword">WHERE</span> <span class="token keyword">type</span> <span class="token operator">=</span> <span class="token string">'QueryFinish'</span> <span class="token operator">AND</span> event_time <span class="token operator">></span> <span class="token function">now</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">-</span> <span class="token number">3600</span>
+<span class="token keyword">ORDER</span> <span class="token keyword">BY</span> query_duration_ms <span class="token keyword">DESC</span> <span class="token keyword">LIMIT</span> <span class="token number">10</span><span class="token punctuation">;</span>
+
+<span class="token comment">-- 2. 当前正在跑的查询</span>
+<span class="token keyword">SELECT</span> query_id<span class="token punctuation">,</span> elapsed<span class="token punctuation">,</span> read_rows<span class="token punctuation">,</span> memory_usage<span class="token punctuation">,</span> substring<span class="token punctuation">(</span>query<span class="token punctuation">,</span><span class="token number">1</span><span class="token punctuation">,</span><span class="token number">80</span><span class="token punctuation">)</span> <span class="token keyword">AS</span> q
+<span class="token keyword">FROM</span> system<span class="token punctuation">.</span>processes <span class="token keyword">ORDER</span> <span class="token keyword">BY</span> elapsed <span class="token keyword">DESC</span><span class="token punctuation">;</span>
+
+<span class="token comment">-- 3. 失败查询分类</span>
+<span class="token keyword">SELECT</span> exception_code<span class="token punctuation">,</span> <span class="token function">count</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token keyword">FROM</span> system<span class="token punctuation">.</span>query_log
+<span class="token keyword">WHERE</span> <span class="token keyword">type</span> <span class="token operator">=</span> <span class="token string">'ExceptionWhileProcessing'</span> <span class="token operator">AND</span> event_time <span class="token operator">></span> <span class="token function">now</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">-</span> <span class="token number">86400</span>
+<span class="token keyword">GROUP</span> <span class="token keyword">BY</span> exception_code <span class="token keyword">ORDER</span> <span class="token keyword">BY</span> <span class="token function">count</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token keyword">DESC</span><span class="token punctuation">;</span>
+
+<span class="token comment">-- 4. 副本健康</span>
+<span class="token keyword">SELECT</span> <span class="token keyword">table</span><span class="token punctuation">,</span> is_readonly<span class="token punctuation">,</span> absolute_delay<span class="token punctuation">,</span> queue_size <span class="token keyword">FROM</span> system<span class="token punctuation">.</span>replicas<span class="token punctuation">;</span>
+
+<span class="token comment">-- 5. part 数 Top</span>
+<span class="token keyword">SELECT</span> <span class="token keyword">database</span><span class="token punctuation">,</span> <span class="token keyword">table</span><span class="token punctuation">,</span> <span class="token function">count</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token keyword">AS</span> parts <span class="token keyword">FROM</span> system<span class="token punctuation">.</span>parts
+<span class="token keyword">WHERE</span> active <span class="token keyword">GROUP</span> <span class="token keyword">BY</span> <span class="token keyword">database</span><span class="token punctuation">,</span> <span class="token keyword">table</span> <span class="token keyword">ORDER</span> <span class="token keyword">BY</span> parts <span class="token keyword">DESC</span> <span class="token keyword">LIMIT</span> <span class="token number">10</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="Java-侧怎么落地"><a href="#Java-侧怎么落地" class="headerlink" title="Java 侧怎么落地"></a>Java 侧怎么落地</h3><pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token comment">// 应用侧只暴露两件事：SQL 耗时分布 + 失败率，服务端指标交给 Prometheus</span>
+<span class="token class-name">Timer<span class="token punctuation">.</span>Sample</span> sample <span class="token operator">=</span> <span class="token class-name">Timer</span><span class="token punctuation">.</span><span class="token function">start</span><span class="token punctuation">(</span>meterRegistry<span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token keyword">try</span> <span class="token punctuation">&#123;</span>
+    jdbcTemplate<span class="token punctuation">.</span><span class="token function">query</span><span class="token punctuation">(</span>sql<span class="token punctuation">,</span> rs <span class="token operator">-></span> <span class="token punctuation">&#123;</span> <span class="token punctuation">.</span><span class="token punctuation">.</span><span class="token punctuation">.</span> <span class="token punctuation">&#125;</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    sample<span class="token punctuation">.</span><span class="token function">stop</span><span class="token punctuation">(</span>meterRegistry<span class="token punctuation">.</span><span class="token function">timer</span><span class="token punctuation">(</span><span class="token string">"ch.query"</span><span class="token punctuation">,</span> <span class="token string">"sql"</span><span class="token punctuation">,</span> name<span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token punctuation">&#125;</span> <span class="token keyword">catch</span> <span class="token punctuation">(</span><span class="token class-name">DataAccessException</span> e<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+    meterRegistry<span class="token punctuation">.</span><span class="token function">counter</span><span class="token punctuation">(</span><span class="token string">"ch.query.error"</span><span class="token punctuation">,</span> <span class="token string">"code"</span><span class="token punctuation">,</span> <span class="token function">extractCode</span><span class="token punctuation">(</span>e<span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">.</span><span class="token function">increment</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>工程结论（非官方原文）：应用侧埋点要带「SQL 名」而不是原始 SQL，否则标签基数爆炸；原始 SQL 走 <code>query_log</code> 关联 <code>query_id</code>。</p>
+<h2 id="七、常见坑"><a href="#七、常见坑" class="headerlink" title="七、常见坑"></a>七、常见坑</h2><ol>
+<li><strong><code>system.events</code> 当 gauge</strong>：曲线只增，误判；</li>
+<li><strong><code>query_log</code> 无 TTL</strong>：单表涨到几百 GB，元数据查询都变慢；</li>
+<li><strong>只看平均值</strong>：P99 才是用户体验；</li>
+<li><strong>告警只看 CPU</strong>：磁盘带宽与 Keeper 延迟往往先到瓶颈；</li>
+<li><strong><code>log_queries</code> 关掉省性能</strong>：出问题没有历史，得不偿失；</li>
+<li><strong>Prometheus 全量抓取高频指标</strong>：采集开销本身成为负载。</li>
+</ol>
+<h2 id="八、版本差异"><a href="#八、版本差异" class="headerlink" title="八、版本差异"></a>八、版本差异</h2><ul>
+<li><code>system.query_log</code> 的 <code>ProfileEvents</code> 列自 20.x 起可用；</li>
+<li><code>metric_log</code> &#x2F; <code>asynchronous_metric_log</code> 在 22.x 后字段更完整；</li>
+<li>26.5 起 <code>system.metric_log</code> 新增 <code>histograms</code> 嵌套列，可做更细的延迟分布；</li>
+<li><code>system.zookeeper_watches</code>（26.5）用于排查 Keeper watch 泄漏。</li>
+</ul>
+<h2 id="九、课后小结"><a href="#九、课后小结" class="headerlink" title="九、课后小结"></a>九、课后小结</h2><ol>
+<li>四族 system 表：查询、存储、复制、指标；</li>
+<li><code>metrics</code> 瞬时、<code>events</code> 累计、<code>asynchronous_metrics</code> 周期采样；</li>
+<li><code>query_log</code> 是慢查询治理的入口；</li>
+<li>告警优先级：副本 readonly &gt; 磁盘 &gt; 合并堆积 &gt; 延迟。</li>
+</ol>
+<h2 id="十、思考题"><a href="#十、思考题" class="headerlink" title="十、思考题"></a>十、思考题</h2><ol>
+<li><code>system.metrics.Query</code> 与 <code>system.events.Query</code> 有什么不同？<br><strong>参考回答</strong>：前者是当前正在执行的查询数（瞬时 gauge），后者是进程启动以来的累计查询数（counter，需做 rate）。</li>
+<li>为什么 <code>query_log</code> 必须配 TTL？<br><strong>参考回答</strong>：它按查询逐条写入，量级随业务线性增长，不设 TTL 会持续膨胀并拖慢元数据查询。</li>
+<li><code>MaxPartCountForPartition</code> 升高说明什么？<br><strong>参考回答</strong>：单分区内活跃 part 过多，通常是写入批次太小、合并跟不上，可能触发 <code>Too many parts</code>。</li>
+<li>应用侧埋点为什么不能把完整 SQL 当标签？<br><strong>参考回答</strong>：SQL 文本基数极高，会导致指标序列爆炸、内存与存储成本失控。</li>
+</ol>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>system 表总览：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/operations/system-tables">https://clickhouse.com/docs/operations/system-tables</a></li>
+<li>query_log：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/operations/system-tables/query_log">https://clickhouse.com/docs/operations/system-tables/query_log</a></li>
+<li>parts：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/operations/system-tables/parts">https://clickhouse.com/docs/operations/system-tables/parts</a></li>
+<li>replicas：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/operations/system-tables/replicas">https://clickhouse.com/docs/operations/system-tables/replicas</a></li>
+<li>Prometheus：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/operations/server-configuration-parameters/settings#prometheus">https://clickhouse.com/docs/operations/server-configuration-parameters/settings#prometheus</a></li>
+</ul>
+<p>上一篇：<a href="/2027/02/11/database/clickhouse/ch-65-backup/">CH65 备份恢复</a> ｜ 下一篇：<a href="/2027/02/13/database/clickhouse/ch-67-troubleshooting/">CH67 故障排查与容量规划</a> ｜ <a href="/2026/12/08/database/clickhouse/ch-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

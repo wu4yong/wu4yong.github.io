@@ -1,0 +1,346 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>ch-29-Distributed 引擎 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2027-01-06</span>
+  </div>
+
+  <h1 class="mb-title">ch-29-Distributed 引擎</h1>
+  <div class="mb-sub">
+    分类：database · clickhouse
+     ｜ 标签：ClickHouse
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-clickhouse"></div>
+
+<h1 id="Distributed-引擎：分片键、写入分发与查询扇出"><a href="#Distributed-引擎：分片键、写入分发与查询扇出" class="headerlink" title="Distributed 引擎：分片键、写入分发与查询扇出"></a>Distributed 引擎：分片键、写入分发与查询扇出</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/clickhouse/ch-29-distributed.svg" alt="Distributed 的写入与读取两条路径"></p>
+<p><em>它不存数据，只保存「去哪儿读写」的元信息｜依据官方 Distributed 文档自绘</em></p>
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>说清 Distributed 表与本地表的关系，插入与查询各走哪条路径；</li>
+<li>会配 <code>sharding_key</code>、<code>internal_replication</code>，并解释权重如何决定分流；</li>
+<li>知道后台转发的数据风险，以及 <code>optimize_skip_unused_shards</code> 什么时候生效。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><p>CH22 合并、CH17 分区。这一讲开始进入「从单机到集群」。</p>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>官方定义：</p>
+<blockquote>
+<p>Tables with Distributed engine do not store any data of their own, but allow distributed query processing on multiple servers. Reading is automatically parallelized. During a read, the table indexes on remote servers are used, if they exist.</p>
+</blockquote>
+<p>创建语法：</p>
+<pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">ENGINE</span> <span class="token operator">=</span> <span class="token keyword">Distributed</span><span class="token punctuation">(</span>cluster<span class="token punctuation">,</span> <span class="token keyword">database</span><span class="token punctuation">,</span> <span class="token keyword">table</span><span class="token punctuation">[</span><span class="token punctuation">,</span> sharding_key<span class="token punctuation">[</span><span class="token punctuation">,</span> policy_name<span class="token punctuation">]</span><span class="token punctuation">]</span><span class="token punctuation">)</span><span aria-hidden="true" class="line-numbers-rows"><span></span></span></code></pre>
+
+<p>参数含义（官方表格）：</p>
+<ul>
+<li><code>cluster</code>：配置文件里 <code>&lt;remote_servers&gt;</code> 下的集群名；</li>
+<li><code>database</code> &#x2F; <code>table</code>：远端库表名；</li>
+<li><code>sharding_key</code>：<strong>写入必须</strong>（除非只有一个分片，或开了 <code>insert_distributed_one_random_shard</code>）；<code>optimize_skip_unused_shards</code> 也依赖它；</li>
+<li><code>policy_name</code>：后台发送时临时文件使用的存储策略。</li>
+</ul>
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-写入：先在本地落盘，再后台转发"><a href="#1-写入：先在本地落盘，再后台转发" class="headerlink" title="1. 写入：先在本地落盘，再后台转发"></a>1. 写入：先在本地落盘，再后台转发</h3><p>官方明确：数据写入时先写到本地文件系统，然后由后台线程尽快发往远端。有两个关键点：</p>
+<ul>
+<li>这是<strong>异步</strong>的，<code>INSERT</code> 返回不代表数据已经到分片；</li>
+<li>发完之后本地文件才删除。如果 initiator 在发送前宕机，这部分数据可能丢失（官方原文提到「insert 之后服务器粗重启，插入的数据可能丢失」）。</li>
+</ul>
+<p>想同步，用 <code>distributed_foreground_insert = 1</code>（表级 <code>insert_distributed_sync</code>），代价是写入延迟变成「最慢那个分片」。</p>
+<h3 id="2-分流：按权重切区间"><a href="#2-分流：按权重切区间" class="headerlink" title="2. 分流：按权重切区间"></a>2. 分流：按权重切区间</h3><p>每个 shard 有 <code>weight</code>（默认 1）。分片表达式算出整数后，对权重总和取余，落在哪个区间就去哪个分片。两个分片权重 1 和 2，则分别拿 1&#x2F;3 与 2&#x2F;3。</p>
+<h3 id="3-副本：internal-replication-决定谁负责复制"><a href="#3-副本：internal-replication-决定谁负责复制" class="headerlink" title="3. 副本：internal_replication 决定谁负责复制"></a>3. 副本：<code>internal_replication</code> 决定谁负责复制</h3><ul>
+<li><code>true</code>：只写一个健康的副本，由副本表（<code>Replicated*MergeTree</code>）自己同步——<strong>这是推荐配置</strong>；</li>
+<li><code>false</code>（默认）：写所有副本，由 Distributed 自己负责「复制」，官方直接评价这更差：不校验一致性，时间久了副本数据会有细微差异。</li>
+</ul>
+<h3 id="4-读取：扇出-部分聚合"><a href="#4-读取：扇出-部分聚合" class="headerlink" title="4. 读取：扇出 + 部分聚合"></a>4. 读取：扇出 + 部分聚合</h3><p><code>SELECT</code> 会发到所有分片，远端能做多少先做多少。<code>GROUP BY</code> 在远端先聚合，只把中间状态传回 initiator 再合并——这是 Distributed 查询效率的关键。</p>
+<p><code>max_parallel_replicas</code> 打开后，同一个分片内还会跨副本并行。</p>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ol>
+<li><strong>标准两表结构</strong>：每个节点建本地 <code>ReplicatedMergeTree</code>，再加一张 Distributed 汇总表；</li>
+<li><strong>按用户分片</strong>：<code>sharding_key = user_id</code>，同一用户落同一分片，本地 JOIN 才成立；</li>
+<li><strong>不该用 Distributed</strong>：单机、或只需要「远端访问一张表」（用 <code>remote</code> 表函数即可）；</li>
+<li><strong>新增分片</strong>：新数据写新分片（给更大 weight），老数据不迁移，查询仍然正确；</li>
+<li><strong>容错</strong>：<code>skip_unavailable_shards = 1</code> 静默跳过不可用分片（默认 0，会报错）。</li>
+</ol>
+<h2 id="六、示例代码-实操步骤"><a href="#六、示例代码-实操步骤" class="headerlink" title="六、示例代码&#x2F;实操步骤"></a>六、示例代码&#x2F;实操步骤</h2><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 每个节点上的本地表</span>
+<span class="token keyword">CREATE</span> <span class="token keyword">TABLE</span> demo<span class="token punctuation">.</span>hits_local <span class="token keyword">ON</span> CLUSTER logs
+<span class="token punctuation">(</span>
+    ts      <span class="token keyword">DateTime</span><span class="token punctuation">,</span>
+    user_id UInt64<span class="token punctuation">,</span>
+    url     String
+<span class="token punctuation">)</span>
+<span class="token keyword">ENGINE</span> <span class="token operator">=</span> ReplicatedMergeTree<span class="token punctuation">(</span><span class="token string">'/clickhouse/tables/&#123;shard&#125;/demo/hits'</span><span class="token punctuation">,</span> <span class="token string">'&#123;replica&#125;'</span><span class="token punctuation">)</span>
+<span class="token keyword">PARTITION</span> <span class="token keyword">BY</span> toYYYYMM<span class="token punctuation">(</span>ts<span class="token punctuation">)</span>
+<span class="token keyword">ORDER</span> <span class="token keyword">BY</span> <span class="token punctuation">(</span>user_id<span class="token punctuation">,</span> ts<span class="token punctuation">)</span><span class="token punctuation">;</span>
+
+<span class="token comment">-- 汇总表</span>
+<span class="token keyword">CREATE</span> <span class="token keyword">TABLE</span> demo<span class="token punctuation">.</span>hits_all <span class="token keyword">ON</span> CLUSTER logs <span class="token keyword">AS</span> demo<span class="token punctuation">.</span>hits_local
+<span class="token keyword">ENGINE</span> <span class="token operator">=</span> <span class="token keyword">Distributed</span><span class="token punctuation">(</span>logs<span class="token punctuation">,</span> demo<span class="token punctuation">,</span> hits_local<span class="token punctuation">,</span> intHash64<span class="token punctuation">(</span>user_id<span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 看分片与副本</span>
+<span class="token keyword">SELECT</span> cluster<span class="token punctuation">,</span> shard_num<span class="token punctuation">,</span> replica_num<span class="token punctuation">,</span> host_name<span class="token punctuation">,</span> is_local <span class="token keyword">FROM</span> system<span class="token punctuation">.</span>clusters <span class="token keyword">WHERE</span> cluster <span class="token operator">=</span> <span class="token string">'logs'</span><span class="token punctuation">;</span>
+
+<span class="token comment">-- 验证分片裁剪是否生效</span>
+<span class="token keyword">EXPLAIN</span> indexes <span class="token operator">=</span> <span class="token number">1</span> <span class="token keyword">SELECT</span> <span class="token function">count</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token keyword">FROM</span> demo<span class="token punctuation">.</span>hits_all <span class="token keyword">WHERE</span> user_id <span class="token operator">=</span> <span class="token number">42</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 同步写入（宁可慢也要确认到位时）</span>
+<span class="token keyword">INSERT</span> <span class="token keyword">INTO</span> demo<span class="token punctuation">.</span>hits_all SETTINGS insert_distributed_sync <span class="token operator">=</span> <span class="token number">1</span> <span class="token keyword">VALUES</span> <span class="token punctuation">(</span><span class="token function">now</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">,</span> <span class="token number">42</span><span class="token punctuation">,</span> <span class="token string">'/a'</span><span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<h3 id="Java-侧怎么落地"><a href="#Java-侧怎么落地" class="headerlink" title="Java 侧怎么落地"></a>Java 侧怎么落地</h3><p>写入侧只认 Distributed 表的表名，不要绕过它直连某个分片——那样分片方案就废了。查询侧必须带上分片键，否则每次都是全分片扇出，延迟随节点数线性上升。</p>
+<h2 id="七、常见坑"><a href="#七、常见坑" class="headerlink" title="七、常见坑"></a>七、常见坑</h2><ol>
+<li><strong>把 Distributed 表当存储表</strong>：它自己不留数据，本地表没建就是空；</li>
+<li><strong><code>internal_replication = false</code> 又用了副本表</strong>：双重复制，副本可能不一致；</li>
+<li><strong>INSERT 完立刻查不到</strong>：后台转发还没完成；</li>
+<li><strong>没有 sharding_key</strong>：无法裁剪，也无法写入多分片；</li>
+<li><strong>线上大量 <code>GLOBAL IN</code></strong>：右表被反复广播，网络与内存双杀。</li>
+</ol>
+<h2 id="八、版本差异"><a href="#八、版本差异" class="headerlink" title="八、版本差异"></a>八、版本差异</h2><ul>
+<li><strong>26.x</strong>：Distributed 引擎在 ClickHouse Cloud 不可用，Cloud 上用 <code>remote</code> &#x2F; <code>remoteSecure</code> 表函数（官方页面明确）；</li>
+<li><strong>26.x</strong>：新增 <code>Remote</code> &#x2F; <code>RemoteSecure</code> 表引擎（Distributed 的「按地址即席建集群」版本）；</li>
+<li><strong>本文基线</strong>：26.8 LTS。</li>
+</ul>
+<h2 id="九、课后小结"><a href="#九、课后小结" class="headerlink" title="九、课后小结"></a>九、课后小结</h2><ul>
+<li>Distributed 不存数据，是「集群视图表」；</li>
+<li>写入先落 initiator 本地，再后台转发，存在丢失窗口；</li>
+<li>权重决定分流比例，<code>sharding_key</code> 决定裁剪能力；</li>
+<li><code>internal_replication = true</code> 把复制交给副本表；</li>
+<li>读是扇出 + 远端部分聚合。</li>
+</ul>
+<h2 id="十、思考题"><a href="#十、思考题" class="headerlink" title="十、思考题"></a>十、思考题</h2><ol>
+<li><p>为什么 <code>sharding_key</code> 既影响写入也影响查询？</p>
+<p><strong>参考回答</strong>：写入时靠它算出目标分片；查询时优化器靠它判断「这个条件只可能落在某个分片」，配合 <code>optimize_skip_unused_shards</code> 把查询裁到单分片。没有它，两边都退化成全量。</p>
+</li>
+<li><p><code>internal_replication = false</code> 到底哪里不好？</p>
+<p><strong>参考回答</strong>：它让 Distributed 自己往每个副本各写一份，不校验副本之间是否一致，失败重试也只针对单个副本。时间一长，副本数据会出现差异，且没有自愈机制。用副本表 + <code>true</code> 才有真正的复制一致性。</p>
+</li>
+<li><p>写入后马上 SELECT 查不到数据，怎么解释？</p>
+<p><strong>参考回答</strong>：默认是后台异步转发，<code>INSERT</code> 成功只代表数据写进了 initiator 的本地队列目录。要立刻可见就得开 <code>distributed_foreground_insert</code>。</p>
+</li>
+<li><p>新增一个分片，老数据要迁吗？</p>
+<p><strong>参考回答</strong>：不需要。Distributed 的读取会访问所有分片，老数据留在老分片照样能查到。只需保证新数据按新的权重分布写入，短期会有轻微不均，可以后期再用重分布工具处理。</p>
+</li>
+</ol>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>Distributed table engine：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/engines/table-engines/special/distributed">https://clickhouse.com/docs/engines/table-engines/special/distributed</a></li>
+<li>system.clusters：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/operations/system-tables/clusters">https://clickhouse.com/docs/operations/system-tables/clusters</a></li>
+<li>optimize_skip_unused_shards：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/operations/settings/settings">https://clickhouse.com/docs/operations/settings/settings</a></li>
+</ul>
+<p>上一篇：<a href="/2027/01/05/database/clickhouse/ch-28-log-family/">CH28 Log 家族</a> ｜ 下一篇：<a href="/2027/01/07/database/clickhouse/ch-30-utility-engines/">CH30 工具型引擎</a> ｜ <a href="/2026/12/08/database/clickhouse/ch-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

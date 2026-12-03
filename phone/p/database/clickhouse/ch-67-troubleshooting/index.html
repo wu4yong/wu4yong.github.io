@@ -1,0 +1,378 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>ch-67-故障排查与容量规划 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2027-02-13</span>
+  </div>
+
+  <h1 class="mb-title">ch-67-故障排查与容量规划</h1>
+  <div class="mb-sub">
+    分类：database · clickhouse
+     ｜ 标签：ClickHouse
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-clickhouse"></div>
+
+<h1 id="故障排查与容量规划"><a href="#故障排查与容量规划" class="headerlink" title="故障排查与容量规划"></a>故障排查与容量规划</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/clickhouse/ch-67-troubleshooting.svg" alt="故障排查"></p>
+<p><em>五类报错各自对应一条固定排查路径｜依据 ClickHouse 官方 system tables 与运维文档自绘</em></p>
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>建立「报错 → 表 &#x2F; 设置 → 处理」的固定排查路径；</li>
+<li>会用 <code>query_log</code> 与 <code>ProfileEvents</code> 定量定位慢查询；</li>
+<li>掌握磁盘、CPU、带宽的容量估算公式。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><p>CH56 写入、CH63 复制、CH66 监控、CH47 调优主线。</p>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>官方文档没有一张「故障大全」，但所有排查都落在三处：</p>
+<ol>
+<li><strong>错误码与 <code>exception_text</code></strong>：<code>system.query_log</code>、<code>system.errors</code>；</li>
+<li><strong>状态表</strong>：<code>system.replicas</code>、<code>system.parts</code>、<code>system.merges</code>、<code>system.mutations</code>；</li>
+<li><strong>设置项</strong>：绝大多数「资源类报错」都能定位到某个 <code>max_*</code>。</li>
+</ol>
+<p>本篇按五类高频报错组织，每类给「症状 → 查什么 → 怎么解」。</p>
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-TOO-MANY-PARTS"><a href="#1-TOO-MANY-PARTS" class="headerlink" title="1. TOO_MANY_PARTS"></a>1. TOO_MANY_PARTS</h3><p><strong>症状</strong>：写入报 <code>Too many parts (N). Merges are processing significantly slower than inserts</code>。</p>
+<pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 查：某分区 part 数</span>
+<span class="token keyword">SELECT</span> <span class="token keyword">database</span><span class="token punctuation">,</span> <span class="token keyword">table</span><span class="token punctuation">,</span> <span class="token keyword">partition</span><span class="token punctuation">,</span> <span class="token function">count</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token keyword">AS</span> parts
+<span class="token keyword">FROM</span> system<span class="token punctuation">.</span>parts <span class="token keyword">WHERE</span> active
+<span class="token keyword">GROUP</span> <span class="token keyword">BY</span> <span class="token keyword">database</span><span class="token punctuation">,</span> <span class="token keyword">table</span><span class="token punctuation">,</span> <span class="token keyword">partition</span>
+<span class="token keyword">HAVING</span> parts <span class="token operator">></span> <span class="token number">100</span> <span class="token keyword">ORDER</span> <span class="token keyword">BY</span> parts <span class="token keyword">DESC</span><span class="token punctuation">;</span>
+
+<span class="token comment">-- 查：合并是否在跑</span>
+<span class="token keyword">SELECT</span> <span class="token keyword">database</span><span class="token punctuation">,</span> <span class="token keyword">table</span><span class="token punctuation">,</span> elapsed<span class="token punctuation">,</span> progress<span class="token punctuation">,</span> num_parts <span class="token keyword">FROM</span> system<span class="token punctuation">.</span>merges<span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>原因链：写入批次太小 → part 数暴涨 → 合并 IO 跟不上 → 触达 <code>parts_to_throw_insert</code>（默认 300）→ 拒绝写入。</p>
+<p>处理顺序：<strong>先加大写入批次</strong>（CH56），再考虑调大 <code>parts_to_throw_insert</code>（治标）、加 TTL 缩短留存、检查磁盘 IO。</p>
+<h3 id="2-MEMORY-LIMIT-EXCEEDED"><a href="#2-MEMORY-LIMIT-EXCEEDED" class="headerlink" title="2. MEMORY_LIMIT_EXCEEDED"></a>2. MEMORY_LIMIT_EXCEEDED</h3><p><strong>症状</strong>：<code>Memory limit (for query) exceeded</code>。</p>
+<pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">SELECT</span> query_id<span class="token punctuation">,</span> memory_usage<span class="token punctuation">,</span> read_rows<span class="token punctuation">,</span> substring<span class="token punctuation">(</span>query<span class="token punctuation">,</span><span class="token number">1</span><span class="token punctuation">,</span><span class="token number">100</span><span class="token punctuation">)</span>
+<span class="token keyword">FROM</span> system<span class="token punctuation">.</span>query_log
+<span class="token keyword">WHERE</span> <span class="token keyword">type</span> <span class="token operator">=</span> <span class="token string">'ExceptionWhileProcessing'</span> <span class="token operator">AND</span> exception_code <span class="token operator">=</span> <span class="token number">241</span>
+<span class="token keyword">ORDER</span> <span class="token keyword">BY</span> event_time <span class="token keyword">DESC</span> <span class="token keyword">LIMIT</span> <span class="token number">10</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>三类根因：</p>
+<div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">根因</div><div class="grid-cell">特征</div><div class="grid-cell">处理</div></div><div class="grid-row"><div class="grid-cell"><hr></div><div class="grid-cell"><hr></div><div class="grid-cell"><hr></div></div><div class="grid-row"><div class="grid-cell">GROUP BY 基数过大</div><div class="grid-cell"><code>read_rows</code> 不大但内存高</div><div class="grid-cell"><code>max_bytes_before_external_group_by</code>（CH43）</div></div><div class="grid-row"><div class="grid-cell">JOIN 右表太大</div><div class="grid-cell">计划里右表行数巨大</div><div class="grid-cell">换 <code>join_algorithm</code>、加过滤、改字典（CH42）</div></div><div class="grid-row"><div class="grid-cell">排序 &#x2F; 窗口</div><div class="grid-cell"><code>ORDER BY</code> 大结果集</div><div class="grid-cell">先聚合再排序、加 <code>LIMIT</code></div></div></div>
+
+<h3 id="3-副本-readonly"><a href="#3-副本-readonly" class="headerlink" title="3. 副本 readonly"></a>3. 副本 readonly</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">SELECT</span> <span class="token keyword">database</span><span class="token punctuation">,</span> <span class="token keyword">table</span><span class="token punctuation">,</span> is_readonly<span class="token punctuation">,</span> last_queue_update_exception<span class="token punctuation">,</span> zookeeper_exception
+<span class="token keyword">FROM</span> system<span class="token punctuation">.</span>replicas <span class="token keyword">WHERE</span> is_readonly <span class="token operator">=</span> <span class="token number">1</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<p>排查顺序：Keeper 连通性（4LW，CH62）→ 磁盘空间 → 会话超时 → 副本元数据不一致（<code>SYSTEM RESTART REPLICA</code>）。</p>
+<p>注意 <code>is_readonly</code> 有时是<strong>短暂的</strong>（Keeper 重连期间），先观察 1 分钟再动手。</p>
+<h3 id="4-查询慢但-CPU-不高"><a href="#4-查询慢但-CPU-不高" class="headerlink" title="4. 查询慢但 CPU 不高"></a>4. 查询慢但 CPU 不高</h3><p>这通常不是「算」的问题，而是「读」的问题：</p>
+<pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">SELECT</span>
+    query_duration_ms<span class="token punctuation">,</span>
+    read_rows<span class="token punctuation">,</span>
+    formatReadableSize<span class="token punctuation">(</span>read_bytes<span class="token punctuation">)</span> <span class="token keyword">AS</span> rb<span class="token punctuation">,</span>
+    ProfileEvents<span class="token punctuation">[</span><span class="token string">'SelectedMarks'</span><span class="token punctuation">]</span> <span class="token keyword">AS</span> marks<span class="token punctuation">,</span>
+    ProfileEvents<span class="token punctuation">[</span><span class="token string">'OSReadChars'</span><span class="token punctuation">]</span> <span class="token keyword">AS</span> os_read
+<span class="token keyword">FROM</span> system<span class="token punctuation">.</span>query_log
+<span class="token keyword">WHERE</span> <span class="token keyword">type</span> <span class="token operator">=</span> <span class="token string">'QueryFinish'</span> <span class="token operator">AND</span> event_time <span class="token operator">></span> <span class="token function">now</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">-</span> <span class="token number">3600</span>
+<span class="token keyword">ORDER</span> <span class="token keyword">BY</span> query_duration_ms <span class="token keyword">DESC</span> <span class="token keyword">LIMIT</span> <span class="token number">10</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<ul>
+<li><code>read_bytes</code> 远大于结果所需 → 缺分区裁剪 &#x2F; 索引失效（CH41）；</li>
+<li><code>marks</code> 很大 → 扫描了过多 granule；</li>
+<li><code>OSReadChars</code> 高但 <code>read_bytes</code> 不高 → 底层 IO 放大（小文件、压缩率差）。</li>
+</ul>
+<h3 id="5-Distributed-写入卡住"><a href="#5-Distributed-写入卡住" class="headerlink" title="5. Distributed 写入卡住"></a>5. Distributed 写入卡住</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">SELECT</span> <span class="token operator">*</span> <span class="token keyword">FROM</span> system<span class="token punctuation">.</span>clusters <span class="token keyword">WHERE</span> cluster <span class="token operator">=</span> <span class="token string">'cluster_2s_2r'</span><span class="token punctuation">;</span>
+<span class="token keyword">SELECT</span> <span class="token keyword">database</span><span class="token punctuation">,</span> <span class="token keyword">table</span><span class="token punctuation">,</span> is_readonly<span class="token punctuation">,</span> absolute_delay <span class="token keyword">FROM</span> system<span class="token punctuation">.</span>replicas<span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<p>常见原因：某分片全副本 readonly、<code>internal_replication</code> 配置错误、分片网络不通。<code>Distributed</code> 写入是异步转发，卡住往往先在<strong>目标分片</strong>表现，而不是写入侧。</p>
+<h3 id="6-容量规划四个输入"><a href="#6-容量规划四个输入" class="headerlink" title="6. 容量规划四个输入"></a>6. 容量规划四个输入</h3><div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">输入</div><div class="grid-cell">公式</div><div class="grid-cell">说明</div></div><div class="grid-row"><div class="grid-cell"><hr></div><div class="grid-cell"><hr></div><div class="grid-cell"><hr></div></div><div class="grid-row"><div class="grid-cell">磁盘</div><div class="grid-cell">日增量 × 留存天数 × 副本数 ÷ 压缩比 × 1.3（合并余量）</div><div class="grid-cell">压缩比实测，别用 10:1 拍脑袋</div></div><div class="grid-row"><div class="grid-cell">写入带宽</div><div class="grid-cell">日增量 ÷ 86400 × 峰值系数</div><div class="grid-cell">峰值常是均值 3~5 倍</div></div><div class="grid-row"><div class="grid-cell">查询带宽</div><div class="grid-cell">QPS × 平均扫描字节</div><div class="grid-cell">决定是否要更多副本或缓存层</div></div><div class="grid-row"><div class="grid-cell">CPU</div><div class="grid-cell">合并峰值 + 查询并发</div><div class="grid-cell">合并是后台重活，至少留 30%</div></div></div>
+
+<p>一个可用的经验值（<strong>工程结论，非官方原文</strong>）：列存 + ZSTD 下，日志类数据压缩比常见 5<del>8 倍，指标类 8</del>15 倍，宽表明细 3~5 倍。用实际数据跑一次 <code>system.parts</code> 的 <code>bytes_on_disk / rows</code> 反推最准。</p>
+<h3 id="7-慢查询治理的固定三步"><a href="#7-慢查询治理的固定三步" class="headerlink" title="7. 慢查询治理的固定三步"></a>7. 慢查询治理的固定三步</h3><ol>
+<li><strong>按 <code>query_duration_ms</code> 排序</strong>取 TopN；</li>
+<li><strong>看 <code>read_rows</code> 与 <code>SelectedMarks</code></strong> 判断读放大；</li>
+<li><strong><code>EXPLAIN indexes = 1</code></strong> 确认索引是否生效（CH46）。</li>
+</ol>
+<p>三步能定位 80% 的慢查询：读放大（缺裁剪）、算放大（聚合&#x2F;JOIN 基数）、资源不足（内存&#x2F;线程）。</p>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ul>
+<li><strong>凌晨批量写入报警</strong>：多为 part 暴涨，先看批次大小；</li>
+<li><strong>大屏查询 OOM</strong>：GROUP BY 高基数，开外部聚合；</li>
+<li><strong>单副本掉队</strong>：<code>absolute_delay</code> 增长，先查网络与磁盘；</li>
+<li><strong>新扩容节点写入慢</strong>：新副本在追队列，属正常，别急着判故障。</li>
+</ul>
+<h2 id="六、示例代码-实操步骤"><a href="#六、示例代码-实操步骤" class="headerlink" title="六、示例代码&#x2F;实操步骤"></a>六、示例代码&#x2F;实操步骤</h2><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 1. 错误码分布（近 24h）</span>
+<span class="token keyword">SELECT</span> exception_code<span class="token punctuation">,</span> <span class="token keyword">any</span><span class="token punctuation">(</span>exception_text<span class="token punctuation">)</span> <span class="token keyword">AS</span> sample<span class="token punctuation">,</span> <span class="token function">count</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token keyword">AS</span> cnt
+<span class="token keyword">FROM</span> system<span class="token punctuation">.</span>query_log
+<span class="token keyword">WHERE</span> <span class="token keyword">type</span> <span class="token operator">=</span> <span class="token string">'ExceptionWhileProcessing'</span> <span class="token operator">AND</span> event_time <span class="token operator">></span> <span class="token function">now</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">-</span> <span class="token number">86400</span>
+<span class="token keyword">GROUP</span> <span class="token keyword">BY</span> exception_code <span class="token keyword">ORDER</span> <span class="token keyword">BY</span> cnt <span class="token keyword">DESC</span> <span class="token keyword">LIMIT</span> <span class="token number">20</span><span class="token punctuation">;</span>
+
+<span class="token comment">-- 2. 分区 part 数排行</span>
+<span class="token keyword">SELECT</span> <span class="token keyword">database</span><span class="token punctuation">,</span> <span class="token keyword">table</span><span class="token punctuation">,</span> <span class="token keyword">partition</span><span class="token punctuation">,</span> <span class="token function">count</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token keyword">AS</span> parts<span class="token punctuation">,</span> formatReadableSize<span class="token punctuation">(</span><span class="token function">sum</span><span class="token punctuation">(</span>bytes_on_disk<span class="token punctuation">)</span><span class="token punctuation">)</span> <span class="token keyword">AS</span> size
+<span class="token keyword">FROM</span> system<span class="token punctuation">.</span>parts <span class="token keyword">WHERE</span> active <span class="token keyword">GROUP</span> <span class="token keyword">BY</span> <span class="token keyword">database</span><span class="token punctuation">,</span> <span class="token keyword">table</span><span class="token punctuation">,</span> <span class="token keyword">partition</span>
+<span class="token keyword">ORDER</span> <span class="token keyword">BY</span> parts <span class="token keyword">DESC</span> <span class="token keyword">LIMIT</span> <span class="token number">15</span><span class="token punctuation">;</span>
+
+<span class="token comment">-- 3. 未完成的 mutation</span>
+<span class="token keyword">SELECT</span> <span class="token keyword">database</span><span class="token punctuation">,</span> <span class="token keyword">table</span><span class="token punctuation">,</span> mutation_id<span class="token punctuation">,</span> command<span class="token punctuation">,</span> parts_to_do<span class="token punctuation">,</span> is_done
+<span class="token keyword">FROM</span> system<span class="token punctuation">.</span>mutations <span class="token keyword">WHERE</span> is_done <span class="token operator">=</span> <span class="token number">0</span> <span class="token keyword">ORDER</span> <span class="token keyword">BY</span> create_time<span class="token punctuation">;</span>
+
+<span class="token comment">-- 4. 磁盘水位</span>
+<span class="token keyword">SELECT</span> name<span class="token punctuation">,</span> formatReadableSize<span class="token punctuation">(</span>free_space<span class="token punctuation">)</span> <span class="token keyword">AS</span> free<span class="token punctuation">,</span> formatReadableSize<span class="token punctuation">(</span>total_space<span class="token punctuation">)</span> <span class="token keyword">AS</span> total<span class="token punctuation">,</span>
+       <span class="token function">round</span><span class="token punctuation">(</span><span class="token number">100</span> <span class="token operator">*</span> free_space <span class="token operator">/</span> total_space<span class="token punctuation">,</span> <span class="token number">1</span><span class="token punctuation">)</span> <span class="token keyword">AS</span> free_pct
+<span class="token keyword">FROM</span> system<span class="token punctuation">.</span>disks<span class="token punctuation">;</span>
+
+<span class="token comment">-- 5. 索引是否生效</span>
+<span class="token keyword">EXPLAIN</span> indexes <span class="token operator">=</span> <span class="token number">1</span>
+<span class="token keyword">SELECT</span> <span class="token function">count</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token keyword">FROM</span> events <span class="token keyword">WHERE</span> dt <span class="token operator">=</span> today<span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">AND</span> uid <span class="token operator">=</span> <span class="token number">1001</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="Java-侧怎么落地"><a href="#Java-侧怎么落地" class="headerlink" title="Java 侧怎么落地"></a>Java 侧怎么落地</h3><pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token comment">// 关键查询加超时与资源上限，避免拖垮共享集群</span>
+<span class="token class-name">String</span> sql <span class="token operator">=</span> <span class="token string">"SELECT ... FROM big_table WHERE dt >= ? "</span>
+           <span class="token operator">+</span> <span class="token string">"SETTINGS max_execution_time = 60, max_memory_usage = 4000000000"</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<p>工程结论（非官方原文）：<strong>应用侧不要盲目重试</strong>。CH 的多数错误（内存超限、part 过多、副本 readonly）重试只是放大压力；按错误码分级——网络类可重试，资源类直接失败并告警。</p>
+<h2 id="七、常见坑"><a href="#七、常见坑" class="headerlink" title="七、常见坑"></a>七、常见坑</h2><ol>
+<li><strong>只调 <code>parts_to_throw_insert</code></strong>：掩盖写入碎片化，合并压力继续累积；</li>
+<li><strong>内存报错就调大上限</strong>：真正问题是基数，调大只是把 OOM 推迟；</li>
+<li><strong><code>SYSTEM RESTART REPLICA</code> 当万能药</strong>：频繁重启会打断队列，先看 Keeper；</li>
+<li><strong>容量按压缩比 10:1 估</strong>：实际差 2 倍，上线三个月就满盘；</li>
+<li><strong>忽略 <code>mutations</code> 堆积</strong>：<code>ALTER UPDATE</code> 未完成会阻塞后续 mutation；</li>
+<li><strong>峰值按均值算带宽</strong>：夜间批处理 + 白天查询叠加，峰值远高于均值。</li>
+</ol>
+<h2 id="八、版本差异"><a href="#八、版本差异" class="headerlink" title="八、版本差异"></a>八、版本差异</h2><ul>
+<li><code>parts_to_throw_insert</code> 等阈值默认值随版本调整，以当前 settings 文档为准；</li>
+<li>26.5 起 <code>http_max_fields</code> 从 1,000,000 降到 1,000、<code>http_max_field_name_size</code> 从 128KB 降到 4KB，超长请求会被拒，升级后需回归；</li>
+<li>26.x 对 <code>system.errors</code> 的字段与保留策略有调整。</li>
+</ul>
+<h2 id="九、课后小结"><a href="#九、课后小结" class="headerlink" title="九、课后小结"></a>九、课后小结</h2><ol>
+<li>五类高频故障：part 过多、内存超限、副本 readonly、慢查询、Distributed 卡住；</li>
+<li>每条都有固定的「查哪张表」路径，别靠猜；</li>
+<li>慢查询三步：耗时 → 读放大 → 索引确认；</li>
+<li>容量四输入：磁盘、写入带宽、查询带宽、CPU 余量。</li>
+</ol>
+<h2 id="十、思考题"><a href="#十、思考题" class="headerlink" title="十、思考题"></a>十、思考题</h2><ol>
+<li><code>Too many parts</code> 的根因通常是什么？为什么调大阈值不是解法？<br><strong>参考回答</strong>：写入批次太小导致 part 数暴涨、合并跟不上；调大阈值只是延后报错，合并压力与查询开销仍在恶化。</li>
+<li>内存超限时如何区分「聚合问题」与「JOIN 问题」？<br><strong>参考回答</strong>：看执行计划与 <code>read_rows</code>&#x2F;<code>result_rows</code> 比例：聚合问题通常输入行多、输出少且内存高；JOIN 问题在计划里能看到右表行数巨大。</li>
+<li>为什么 <code>Distributed</code> 写入卡住要去目标分片查？<br><strong>参考回答</strong>：<code>Distributed</code> 只做路由，数据先落 initiator 本地再异步转发，真正的阻塞点常在目标分片的副本状态或网络。</li>
+<li>容量估算为什么必须用实测压缩比？<br><strong>参考回答</strong>：不同数据类型与编码的压缩比差异可达数倍，拍脑袋的 10:1 会导致磁盘规划严重偏差。</li>
+</ol>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>system 表：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/operations/system-tables">https://clickhouse.com/docs/operations/system-tables</a></li>
+<li>system.parts：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/operations/system-tables/parts">https://clickhouse.com/docs/operations/system-tables/parts</a></li>
+<li>system.mutations：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/operations/system-tables/mutations">https://clickhouse.com/docs/operations/system-tables/mutations</a></li>
+<li>settings：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/operations/settings/settings">https://clickhouse.com/docs/operations/settings/settings</a></li>
+<li>EXPLAIN：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/sql-reference/statements/explain">https://clickhouse.com/docs/sql-reference/statements/explain</a></li>
+</ul>
+<p>上一篇：<a href="/2027/02/12/database/clickhouse/ch-66-monitoring/">CH66 监控与可观测</a> ｜ 下一篇：<a href="/2027/02/14/database/clickhouse/ch-68-java-spring/">CH68 Java 侧落地</a> ｜ <a href="/2026/12/08/database/clickhouse/ch-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

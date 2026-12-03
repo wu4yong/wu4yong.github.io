@@ -1,0 +1,332 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>ch-45-子查询、CTE 与 GLOBAL IN - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2027-01-22</span>
+  </div>
+
+  <h1 class="mb-title">ch-45-子查询、CTE 与 GLOBAL IN</h1>
+  <div class="mb-sub">
+    分类：database · clickhouse
+     ｜ 标签：ClickHouse
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-clickhouse"></div>
+
+<h1 id="子查询、CTE-与-IN-GLOBAL-IN"><a href="#子查询、CTE-与-IN-GLOBAL-IN" class="headerlink" title="子查询、CTE 与 IN &#x2F; GLOBAL IN"></a>子查询、CTE 与 IN &#x2F; GLOBAL IN</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/clickhouse/ch-45-subquery-global-in.svg" alt="普通 IN 与 GLOBAL IN 的扇出差异"></p>
+<p><em>分布式场景下，写法直接决定是 1 次还是 N 次｜依据官方 SELECT 与分布式查询文档自绘</em></p>
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>分清标量子查询、<code>IN</code> 子查询、<code>EXISTS</code> 的使用边界；</li>
+<li>说清 <code>GLOBAL IN</code> 解决的是什么问题，以及它的代价；</li>
+<li>知道 CTE 在 ClickHouse 里「只是语法糖」，不要指望它只执行一次。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><p>CH29 Distributed 引擎的分片扇出、CH45 之前的 JOIN 算法。</p>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p><strong>CTE</strong>：<code>WITH name AS (SELECT ...)</code>，官方文档把它描述为「把子查询命名，便于在查询里引用」。</p>
+<p><strong>IN 与 GLOBAL IN</strong>：官方在分布式查询章节说明，普通 <code>IN</code> 的子查询会在每个分片上各自执行一遍；<code>GLOBAL IN</code> 则先在发起节点算出结果集，再把这份临时表分发到各分片。</p>
+<p>两者语义相同，代价不同：</p>
+<div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">写法</div><div class="grid-cell">子查询执行次数</div><div class="grid-cell">网络开销</div><div class="grid-cell">适用</div></div><div class="grid-row"><div class="grid-cell">IN</div><div class="grid-cell">每个分片各一次</div><div class="grid-cell">无广播，但重复计算</div><div class="grid-cell">子查询很便宜，或分片键已对齐</div></div><div class="grid-row"><div class="grid-cell">GLOBAL IN</div><div class="grid-cell">全局一次</div><div class="grid-cell">结果集要广播到所有分片</div><div class="grid-cell">右表较大、子查询昂贵</div></div><div class="grid-row"><div class="grid-cell">EXISTS</div><div class="grid-cell">逐行相关判断</div><div class="grid-cell">视实现而定</div><div class="grid-cell">存在性判断</div></div></div>
+
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-为什么普通-IN-会变成-N²"><a href="#1-为什么普通-IN-会变成-N²" class="headerlink" title="1. 为什么普通 IN 会变成 N²"></a>1. 为什么普通 IN 会变成 N²</h3><p>主查询被发到每个分片，<code>IN (SELECT ...)</code> 这段子查询也一起发过去。于是 N 个分片各跑一遍子查询，如果子查询本身要扫大表，总代价就是 N 倍。</p>
+<p><code>GLOBAL IN</code> 把这个子查询提到发起节点执行一次，结果做成临时表广播出去。总代价从「N × 子查询」变成「1 × 子查询 + N × 广播」。</p>
+<h3 id="2-广播不是免费的"><a href="#2-广播不是免费的" class="headerlink" title="2. 广播不是免费的"></a>2. 广播不是免费的</h3><p>临时表要发到每个分片，结果集越大，网络与分片内存压力越大。所以：</p>
+<ul>
+<li>子查询结果集小（几万行以内）：<code>GLOBAL IN</code> 很划算；</li>
+<li>结果集很大：广播本身就成瓶颈，应该改成「两边都按同一分片键分布」再用本地 <code>IN</code>&#x2F;<code>JOIN</code>。</li>
+</ul>
+<h3 id="3-分片键对齐才是根本解"><a href="#3-分片键对齐才是根本解" class="headerlink" title="3. 分片键对齐才是根本解"></a>3. 分片键对齐才是根本解</h3><p>官方在 Distributed 文档里说得很清楚：如果数据按连接&#x2F;过滤用的 key 分片，就可以用<strong>本地</strong> <code>IN</code> 或 <code>JOIN</code> 替代 <code>GLOBAL</code>，效率高得多。也就是说 <code>GLOBAL IN</code> 是补救手段，不是最优解。</p>
+<h3 id="4-CTE-的真实行为"><a href="#4-CTE-的真实行为" class="headerlink" title="4. CTE 的真实行为"></a>4. CTE 的真实行为</h3><p>ClickHouse 的 <code>WITH</code> 是「给子查询起名」，不是物化。它不保证只执行一次，也不会自动缓存结果。复杂逻辑被多个地方引用时，要么建视图，要么建临时表。</p>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ol>
+<li><strong>白名单过滤</strong>：<code>GLOBAL IN (SELECT id FROM blacklist)</code>，集合小；</li>
+<li><strong>分片键对齐</strong>：<code>WHERE user_id IN (...)</code>，用普通 <code>IN</code> 就够；</li>
+<li><strong>标量子查询取阈值</strong>：<code>WHERE ts &gt;= (SELECT max(ts) - 3600 FROM t)</code>；</li>
+<li><strong>存在性判断</strong>：<code>WHERE EXISTS (SELECT 1 FROM ... WHERE ...)</code>；</li>
+<li><strong>不该用</strong>：把大表当 <code>IN</code> 的右表、在 CTE 里写重逻辑期待只算一次。</li>
+</ol>
+<h2 id="六、示例代码-实操步骤"><a href="#六、示例代码-实操步骤" class="headerlink" title="六、示例代码&#x2F;实操步骤"></a>六、示例代码&#x2F;实操步骤</h2><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 标量子查询</span>
+<span class="token keyword">SELECT</span> <span class="token function">count</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token keyword">FROM</span> demo<span class="token punctuation">.</span>events
+<span class="token keyword">WHERE</span> ts <span class="token operator">>=</span> <span class="token punctuation">(</span><span class="token keyword">SELECT</span> <span class="token function">max</span><span class="token punctuation">(</span>ts<span class="token punctuation">)</span> <span class="token operator">-</span> <span class="token number">3600</span> <span class="token keyword">FROM</span> demo<span class="token punctuation">.</span>events<span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 分布式下的白名单：用 GLOBAL IN</span>
+<span class="token keyword">SELECT</span> <span class="token function">count</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token keyword">FROM</span> demo<span class="token punctuation">.</span>events_all
+<span class="token keyword">WHERE</span> user_id <span class="token keyword">GLOBAL</span> <span class="token operator">IN</span> <span class="token punctuation">(</span><span class="token keyword">SELECT</span> id <span class="token keyword">FROM</span> demo<span class="token punctuation">.</span>vip_users<span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 分片键已对齐：普通 IN 即可</span>
+<span class="token keyword">SELECT</span> <span class="token function">count</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token keyword">FROM</span> demo<span class="token punctuation">.</span>events_all
+<span class="token keyword">WHERE</span> user_id <span class="token operator">IN</span> <span class="token punctuation">(</span><span class="token number">1</span><span class="token punctuation">,</span> <span class="token number">2</span><span class="token punctuation">,</span> <span class="token number">3</span><span class="token punctuation">,</span> <span class="token number">4</span><span class="token punctuation">,</span> <span class="token number">5</span><span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- CTE：只是命名，不物化</span>
+<span class="token keyword">WITH</span> recent <span class="token keyword">AS</span> <span class="token punctuation">(</span>
+    <span class="token keyword">SELECT</span> user_id<span class="token punctuation">,</span> ts <span class="token keyword">FROM</span> demo<span class="token punctuation">.</span>events <span class="token keyword">WHERE</span> ts <span class="token operator">>=</span> today<span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">-</span> <span class="token number">1</span>
+<span class="token punctuation">)</span>
+<span class="token keyword">SELECT</span> user_id<span class="token punctuation">,</span> <span class="token function">count</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token keyword">FROM</span> recent <span class="token keyword">GROUP</span> <span class="token keyword">BY</span> user_id<span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- EXISTS</span>
+<span class="token keyword">SELECT</span> <span class="token function">count</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token keyword">FROM</span> demo<span class="token punctuation">.</span>events e
+<span class="token keyword">WHERE</span> <span class="token keyword">EXISTS</span> <span class="token punctuation">(</span><span class="token keyword">SELECT</span> <span class="token number">1</span> <span class="token keyword">FROM</span> demo<span class="token punctuation">.</span>pay p <span class="token keyword">WHERE</span> p<span class="token punctuation">.</span>order_no <span class="token operator">=</span> e<span class="token punctuation">.</span>order_no<span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="Java-侧怎么落地"><a href="#Java-侧怎么落地" class="headerlink" title="Java 侧怎么落地"></a>Java 侧怎么落地</h3><p>分布式环境下，应用侧生成的 <code>IN (...)</code> 列表如果可能达到几十万，要么改成分批查询，要么先把这批 id 写成一张临时&#x2F;维表再 JOIN，别硬塞进 SQL。</p>
+<h2 id="七、常见坑"><a href="#七、常见坑" class="headerlink" title="七、常见坑"></a>七、常见坑</h2><ol>
+<li><strong>分布式上写普通 IN 查大表</strong>：N 个分片各扫一遍；</li>
+<li><strong><code>GLOBAL IN</code> 广播上百万行</strong>：网络与分片内存双爆；</li>
+<li><strong>以为 CTE 只执行一次</strong>：实际可能重复计算；</li>
+<li><strong><code>NOT IN</code> 遇 NULL</strong>：结果为空，经典 SQL 陷阱；</li>
+<li><strong>子查询返回多列当标量</strong>：直接报错。</li>
+</ol>
+<h2 id="八、版本差异"><a href="#八、版本差异" class="headerlink" title="八、版本差异"></a>八、版本差异</h2><ul>
+<li><strong>26.x</strong>：<code>GLOBAL IN</code> &#x2F; <code>GLOBAL JOIN</code> 语义稳定，适用于 Distributed 表；</li>
+<li><strong>26.x</strong>：<code>WITH</code> 支持标量与子查询两种形式，均不物化；</li>
+<li><strong>本文基线</strong>：26.8 LTS。</li>
+</ul>
+<h2 id="九、课后小结"><a href="#九、课后小结" class="headerlink" title="九、课后小结"></a>九、课后小结</h2><ul>
+<li>CTE 是语法糖，不是物化；</li>
+<li>普通 <code>IN</code> 在分布式上会在每个分片各跑一遍子查询；</li>
+<li><code>GLOBAL IN</code> 全局算一次再广播，适合小结果集；</li>
+<li>分片键对齐后，本地 <code>IN</code>&#x2F;<code>JOIN</code> 比任何 GLOBAL 变体都快；</li>
+<li><code>NOT IN</code> 与 NULL 的坑要单独防。</li>
+</ul>
+<h2 id="十、思考题"><a href="#十、思考题" class="headerlink" title="十、思考题"></a>十、思考题</h2><ol>
+<li><p>为什么 <code>GLOBAL IN</code> 不能无脑替换普通 <code>IN</code>？</p>
+<p><strong>参考回答</strong>：它要把子查询结果集整份广播到每个分片。结果集大时，网络传输与分片内存的开销会超过「重复执行子查询」的代价，甚至把分片压垮。选择取决于子查询成本与结果集体积。</p>
+</li>
+<li><p>CTE 在 ClickHouse 里会不会被优化成「只算一次」？</p>
+<p><strong>参考回答</strong>：不会。它只是给子查询一个名字，供查询内引用。若被引用多次，优化器不保证共享结果，可能重复执行。需要复用就落成视图或临时表。</p>
+</li>
+<li><p>分片键对齐为什么能让普通 <code>IN</code> 变快？</p>
+<p><strong>参考回答</strong>：同一个 key 的数据只在一个分片上，本地的 <code>IN</code> 判断只需要和本地数据比较，不需要跨节点获取右表。省掉的是广播与重复扫描。</p>
+</li>
+<li><p><code>NOT IN (SELECT ...)</code> 返回空结果，最可能是什么原因？</p>
+<p><strong>参考回答</strong>：子查询结果里含 NULL。SQL 的三值逻辑下 <code>x NOT IN (..., NULL)</code> 永远不为真，整条过滤条件失效。改用 <code>NOT EXISTS</code> 或先过滤掉 NULL。</p>
+</li>
+</ol>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>SELECT：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/sql-reference/statements/select">https://clickhouse.com/docs/sql-reference/statements/select</a></li>
+<li>IN 操作符：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/sql-reference/operators/in">https://clickhouse.com/docs/sql-reference/operators/in</a></li>
+<li>分布式查询（GLOBAL IN）：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/sql-reference/operators/in#distributed-subqueries">https://clickhouse.com/docs/sql-reference/operators/in#distributed-subqueries</a></li>
+<li>WITH：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/sql-reference/statements/select/with">https://clickhouse.com/docs/sql-reference/statements/select/with</a></li>
+</ul>
+<p>上一篇：<a href="/2027/01/21/database/clickhouse/ch-44-window-functions/">CH44 窗口函数</a> ｜ 下一篇：<a href="/2027/01/23/database/clickhouse/ch-46-explain/">CH46 EXPLAIN</a> ｜ <a href="/2026/12/08/database/clickhouse/ch-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

@@ -1,0 +1,374 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>ch-56-INSERT语义与async_insert - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2027-02-02</span>
+  </div>
+
+  <h1 class="mb-title">ch-56-INSERT语义与async_insert</h1>
+  <div class="mb-sub">
+    分类：database · clickhouse
+     ｜ 标签：ClickHouse
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-clickhouse"></div>
+
+<h1 id="INSERT-语义与-async-insert-批量写入"><a href="#INSERT-语义与-async-insert-批量写入" class="headerlink" title="INSERT 语义与 async_insert 批量写入"></a>INSERT 语义与 async_insert 批量写入</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/clickhouse/ch-56-insert-async.svg" alt="INSERT 与 async_insert"></p>
+<p><em>写入性能的核心不是参数，是「批有多大」｜依据 ClickHouse 官方 INSERT 与 async_insert 文档自绘</em></p>
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>理解一次 <code>INSERT</code> 就产生一个 part，part 数量决定合并压力；</li>
+<li>掌握 <code>max_insert_block_size</code>、<code>min_insert_block_size_rows/bytes</code> 的作用；</li>
+<li>会用 <code>async_insert</code> + <code>wait_for_async_insert</code> 应对零散写入；</li>
+<li>弄清插入去重与 <code>insert_quorum</code> 的边界。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><p>CH14 MergeTree 内核、CH16 分区、CH18 合并与 part、CH29 Distributed 的写入链路。</p>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>官方对 <code>INSERT</code> 的语义有几条硬约束：</p>
+<ol>
+<li><strong>一次 <code>INSERT</code> 语句写入一个或多个 part</strong>，part 数量与语句里含的 block 数相关；</li>
+<li><strong>写入不提供跨行事务</strong>：一条 <code>INSERT</code> 要么整块可见，要么不可见，不存在「部分提交」；</li>
+<li><strong><code>INSERT</code> 是追加</strong>：ClickHouse 没有 <code>UPDATE</code>&#x2F;<code>UPSERT</code> 语义，修改靠 <code>ALTER ... UPDATE</code>（mutation）或 <code>ReplacingMergeTree</code>；</li>
+<li><strong>每条 <code>INSERT</code> 都会触发一次 part 生成</strong>，频繁小批写入会积累大量 part，触发 <code>Too many parts</code> 保护。</li>
+</ol>
+<p>官方推荐的写入方式只有一个词：<strong>批量</strong>（batch）。文档在 Best Practices 里明确写「每次插入至少 1000 行，理想是 10 万行级别，且间隔不低于 1 秒」。</p>
+<div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">设置</div><div class="grid-cell">默认</div><div class="grid-cell">作用</div></div><div class="grid-row"><div class="grid-cell"><hr></div><div class="grid-cell"><hr></div><div class="grid-cell"><hr></div></div><div class="grid-row"><div class="grid-cell"><code>max_insert_block_size</code></div><div class="grid-cell">1048576 行</div><div class="grid-cell">单块最大行数，超过则切块（每块一个 part）</div></div><div class="grid-row"><div class="grid-cell"><code>min_insert_block_size_rows</code></div><div class="grid-cell">1048576</div><div class="grid-cell">合并小块的门槛（行）</div></div><div class="grid-row"><div class="grid-cell"><code>min_insert_block_size_bytes</code></div><div class="grid-cell">256 MB</div><div class="grid-cell">合并小块的门槛（字节）</div></div><div class="grid-row"><div class="grid-cell"><code>async_insert</code></div><div class="grid-cell">0</div><div class="grid-cell">是否启用服务端异步攒批</div></div><div class="grid-row"><div class="grid-cell"><code>wait_for_async_insert</code></div><div class="grid-cell">1</div><div class="grid-cell">异步插入是否等落盘后再返回</div></div><div class="grid-row"><div class="grid-cell"><code>async_insert_max_data_size</code></div><div class="grid-cell">10 MB 量级</div><div class="grid-cell">攒批的数据量上限</div></div><div class="grid-row"><div class="grid-cell"><code>async_insert_busy_timeout_ms</code></div><div class="grid-cell">200 ms 量级</div><div class="grid-cell">攒批的最长等待时间</div></div></div>
+
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-一次-INSERT-一个-part（可能多个）"><a href="#1-一次-INSERT-一个-part（可能多个）" class="headerlink" title="1. 一次 INSERT &#x3D; 一个 part（可能多个）"></a>1. 一次 INSERT &#x3D; 一个 part（可能多个）</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">INSERT</span> <span class="token keyword">INTO</span> events <span class="token keyword">VALUES</span> <span class="token punctuation">(</span><span class="token function">now</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">,</span> <span class="token number">1</span><span class="token punctuation">,</span> <span class="token string">'a'</span><span class="token punctuation">)</span><span class="token punctuation">;</span>   <span class="token comment">-- 1 行，也生成 1 个 part</span><span aria-hidden="true" class="line-numbers-rows"><span></span></span></code></pre>
+
+<p>即使只写 1 行，也会生成一个 part 目录。写入 1000 次单行 &#x3D; 1000 个 part，后台合并要花大量 IO 收敛。这就是「写放大」的根源（CH59 会定量算）。</p>
+<p>应对方式按优先级：</p>
+<ol>
+<li><strong>客户端攒批</strong>（首选）：攒到 1 万~10 万行或 1 秒再发；</li>
+<li><strong>服务端攒批</strong>（<code>async_insert</code>）：客户端零散发，服务端合并；</li>
+<li><strong>Buffer 表 &#x2F; Kafka 引擎</strong>：中间层削峰（CH29、CH32）。</li>
+</ol>
+<h3 id="2-max-insert-block-size-与切块"><a href="#2-max-insert-block-size-与切块" class="headerlink" title="2. max_insert_block_size 与切块"></a>2. max_insert_block_size 与切块</h3><p>一条 <code>INSERT ... SELECT</code> 可能产生巨量数据，服务端按 <code>max_insert_block_size</code> 切块，<strong>每块生成一个 part</strong>。所以：</p>
+<pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 一次插入 1000 万行，按 1M 切块 → 10 个 part</span>
+<span class="token keyword">INSERT</span> <span class="token keyword">INTO</span> big <span class="token keyword">SELECT</span> <span class="token operator">*</span> <span class="token keyword">FROM</span> source_table<span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<p>这也解释了为什么 <code>INSERT ... SELECT</code> 比循环 <code>INSERT</code> 好得多：一次语句内部切块，part 数量是「行数 &#x2F; 1M」，而不是「语句数」。</p>
+<p>而 <code>min_insert_block_size_rows/bytes</code> 的作用相反：同一批次内的多个小块会被<strong>合并</strong>成更大的块再落盘，减少 part 数。</p>
+<h3 id="3-async-insert-的两种模式"><a href="#3-async-insert-的两种模式" class="headerlink" title="3. async_insert 的两种模式"></a>3. async_insert 的两种模式</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">SET</span> async_insert <span class="token operator">=</span> <span class="token number">1</span><span class="token punctuation">;</span>
+<span class="token keyword">SET</span> wait_for_async_insert <span class="token operator">=</span> <span class="token number">1</span><span class="token punctuation">;</span>   <span class="token comment">-- 默认，推荐</span>
+<span class="token keyword">INSERT</span> <span class="token keyword">INTO</span> events <span class="token keyword">VALUES</span> <span class="token punctuation">(</span><span class="token punctuation">.</span><span class="token punctuation">.</span><span class="token punctuation">.</span><span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">wait_for_async_insert</div><div class="grid-cell">客户端何时返回</div><div class="grid-cell">失败可见性</div><div class="grid-cell">适用</div></div><div class="grid-row"><div class="grid-cell"><hr></div><div class="grid-cell"><hr></div><div class="grid-cell"><hr></div><div class="grid-cell"><hr></div></div><div class="grid-row"><div class="grid-cell">1（默认）</div><div class="grid-cell">数据落盘后</div><div class="grid-cell">能感知失败、能重试</div><div class="grid-cell">绝大多数场景</div></div><div class="grid-row"><div class="grid-cell">0</div><div class="grid-cell">进入缓冲区即返回</div><div class="grid-cell">失败静默，数据可能丢</div><div class="grid-cell">极高吞吐、可丢的日志</div></div></div>
+
+<p>官方文档对 <code>wait_for_async_insert = 0</code> 有一段明确警告：客户端拿到的成功<strong>不代表数据已持久化</strong>，插入可能因内存限制被丢弃，且客户端无从得知。所以<strong>默认值 1 是有意为之</strong>，不要为了「更快」随手改成 0。</p>
+<p>另一个细节：<code>async_insert</code> 与 <code>INSERT ... SELECT</code> 不叠加——<code>SELECT</code> 语句本身就会攒批，异步插入主要针对「单条&#x2F;少量行的 VALUES 插入」（HTTP 上报最典型）。</p>
+<h3 id="4-插入去重（幂等）"><a href="#4-插入去重（幂等）" class="headerlink" title="4. 插入去重（幂等）"></a>4. 插入去重（幂等）</h3><p>ClickHouse 对<strong>同一份数据块</strong>重复插入有去重机制，用于客户端重试不产生重复：</p>
+<ul>
+<li>去重基于<strong>块的哈希</strong>，同一块内容 + 同一目标表 &#x3D; 视为重复；</li>
+<li>去重窗口由 <code>replicated_deduplication_window</code>（复制表）与 <code>non_replicated_deduplication_window</code>（非复制表）控制，默认非复制表为 0（<strong>不去重</strong>）；</li>
+<li>因此：<strong>想靠去重实现幂等，必须显式开启窗口</strong>，且同一批数据必须完全一致。</li>
+</ul>
+<p>这解释了一个常见困惑：「我重试了一次，数据没翻倍」——那是恰好落在去重窗口内；换个批次或超过窗口后重试，就会重复。<strong>业务幂等请自己在数据里带唯一键 + <code>ReplacingMergeTree</code></strong>，别依赖插入去重。</p>
+<h3 id="5-insert-quorum：写多副本才返回"><a href="#5-insert-quorum：写多副本才返回" class="headerlink" title="5. insert_quorum：写多副本才返回"></a>5. insert_quorum：写多副本才返回</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">SET</span> insert_quorum <span class="token operator">=</span> <span class="token number">2</span><span class="token punctuation">;</span>
+<span class="token keyword">SET</span> insert_quorum_timeout <span class="token operator">=</span> <span class="token number">60000</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<ul>
+<li><code>insert_quorum = N</code>：数据写满 N 个副本后才向客户端返回成功；</li>
+<li><code>insert_quorum = &#39;auto&#39;</code>：取「多数副本」；</li>
+<li>与去重窗口配合，才能在「客户端超时重试」时既不丢也不重。</li>
+</ul>
+<p>代价是延迟上升，通常只在对一致性要求高的场景开启。</p>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ul>
+<li><strong>日志&#x2F;埋点上报</strong>：客户端攒批 5000 行或 1 秒，批内压缩后发送；</li>
+<li><strong>HTTP 单条上报</strong>（无法攒批）：<code>async_insert = 1, wait_for_async_insert = 1</code>；</li>
+<li><strong>离线大批导入</strong>：<code>INSERT ... SELECT FROM s3(...)</code>，一次语句切块；</li>
+<li><strong>CDC 写入</strong>：Flink 侧攒批 + <code>ReplacingMergeTree</code> 去重，不依赖插入去重。</li>
+</ul>
+<h2 id="六、示例代码-实操步骤"><a href="#六、示例代码-实操步骤" class="headerlink" title="六、示例代码&#x2F;实操步骤"></a>六、示例代码&#x2F;实操步骤</h2><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 1. 看一次插入生成的 part</span>
+<span class="token keyword">INSERT</span> <span class="token keyword">INTO</span> events <span class="token keyword">VALUES</span> <span class="token punctuation">(</span><span class="token function">now</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">,</span> <span class="token number">1</span><span class="token punctuation">,</span> <span class="token string">'a'</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token keyword">SELECT</span> <span class="token function">count</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token keyword">FROM</span> system<span class="token punctuation">.</span>parts <span class="token keyword">WHERE</span> <span class="token keyword">table</span> <span class="token operator">=</span> <span class="token string">'events'</span> <span class="token operator">AND</span> active<span class="token punctuation">;</span>
+
+<span class="token comment">-- 2. 大批导入</span>
+<span class="token keyword">INSERT</span> <span class="token keyword">INTO</span> events
+<span class="token keyword">SELECT</span> <span class="token operator">*</span> <span class="token keyword">FROM</span> s3<span class="token punctuation">(</span><span class="token string">'https://bucket/2027/02/*.parquet'</span><span class="token punctuation">,</span> <span class="token string">'AK'</span><span class="token punctuation">,</span> <span class="token string">'SK'</span><span class="token punctuation">,</span> <span class="token string">'Parquet'</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+
+<span class="token comment">-- 3. 异步插入（HTTP 场景）</span>
+<span class="token keyword">SET</span> async_insert <span class="token operator">=</span> <span class="token number">1</span><span class="token punctuation">;</span>
+<span class="token keyword">SET</span> wait_for_async_insert <span class="token operator">=</span> <span class="token number">1</span><span class="token punctuation">;</span>
+<span class="token keyword">SET</span> async_insert_max_data_size <span class="token operator">=</span> <span class="token number">10485760</span><span class="token punctuation">;</span>
+<span class="token keyword">SET</span> async_insert_busy_timeout_ms <span class="token operator">=</span> <span class="token number">1000</span><span class="token punctuation">;</span>
+<span class="token keyword">INSERT</span> <span class="token keyword">INTO</span> events FORMAT JSONEachRow &#123;<span class="token string">"ts"</span>:<span class="token string">"2027-02-02 10:00:00"</span><span class="token punctuation">,</span><span class="token string">"uid"</span>:<span class="token number">1</span><span class="token punctuation">,</span><span class="token string">"ev"</span>:<span class="token string">"click"</span>&#125;<span class="token punctuation">;</span>
+
+<span class="token comment">-- 4. 查看异步插入的效果</span>
+<span class="token keyword">SELECT</span> event_time<span class="token punctuation">,</span> written_rows<span class="token punctuation">,</span> query_kind
+<span class="token keyword">FROM</span> system<span class="token punctuation">.</span>query_log
+<span class="token keyword">WHERE</span> query_kind <span class="token operator">=</span> <span class="token string">'AsyncInsertFlush'</span> <span class="token keyword">ORDER</span> <span class="token keyword">BY</span> event_time <span class="token keyword">DESC</span> <span class="token keyword">LIMIT</span> <span class="token number">5</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="Java-侧怎么落地"><a href="#Java-侧怎么落地" class="headerlink" title="Java 侧怎么落地"></a>Java 侧怎么落地</h3><pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token comment">// 方案 A：客户端攒批（首选）</span>
+<span class="token class-name">String</span> sql <span class="token operator">=</span> <span class="token string">"INSERT INTO events (ts, uid, ev) VALUES (?, ?, ?)"</span><span class="token punctuation">;</span>
+<span class="token keyword">try</span> <span class="token punctuation">(</span><span class="token class-name">PreparedStatement</span> ps <span class="token operator">=</span> conn<span class="token punctuation">.</span><span class="token function">prepareStatement</span><span class="token punctuation">(</span>sql<span class="token punctuation">)</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+    <span class="token keyword">int</span> n <span class="token operator">=</span> <span class="token number">0</span><span class="token punctuation">;</span>
+    <span class="token keyword">for</span> <span class="token punctuation">(</span><span class="token class-name">Event</span> e <span class="token operator">:</span> batch<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+        ps<span class="token punctuation">.</span><span class="token function">setObject</span><span class="token punctuation">(</span><span class="token number">1</span><span class="token punctuation">,</span> e<span class="token punctuation">.</span><span class="token function">ts</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">;</span> ps<span class="token punctuation">.</span><span class="token function">setLong</span><span class="token punctuation">(</span><span class="token number">2</span><span class="token punctuation">,</span> e<span class="token punctuation">.</span><span class="token function">uid</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">;</span> ps<span class="token punctuation">.</span><span class="token function">setString</span><span class="token punctuation">(</span><span class="token number">3</span><span class="token punctuation">,</span> e<span class="token punctuation">.</span><span class="token function">ev</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        ps<span class="token punctuation">.</span><span class="token function">addBatch</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token keyword">if</span> <span class="token punctuation">(</span><span class="token operator">++</span>n <span class="token operator">%</span> <span class="token number">10000</span> <span class="token operator">==</span> <span class="token number">0</span><span class="token punctuation">)</span> ps<span class="token punctuation">.</span><span class="token function">executeBatch</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token punctuation">&#125;</span>
+    ps<span class="token punctuation">.</span><span class="token function">executeBatch</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token punctuation">&#125;</span>
+
+<span class="token comment">// 方案 B：HTTP 单条上报，交给服务端攒批</span>
+<span class="token comment">// POST /?query=INSERT%20INTO%20events%20FORMAT%20JSONEachRow&amp;async_insert=1&amp;wait_for_async_insert=1</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>工程结论（非官方原文）：JDBC 的 <code>addBatch</code> 只是驱动侧缓冲，最终仍按 <code>executeBatch</code> 的次数生成 part；真正决定 part 数的是<strong>每次 executeBatch 的行数</strong>，所以阈值要按行数而不是按调用次数设计。</p>
+<h2 id="七、常见坑"><a href="#七、常见坑" class="headerlink" title="七、常见坑"></a>七、常见坑</h2><ol>
+<li><strong>单行循环插入</strong>：part 爆炸，<code>Too many parts</code>；</li>
+<li><strong><code>wait_for_async_insert = 0</code> 当加速开关</strong>：丢数据无感知；</li>
+<li><strong>以为插入自带去重</strong>：非复制表默认窗口为 0，重试会重复；</li>
+<li><strong>靠 <code>ALTER UPDATE</code> 改数据做「更新」</strong>：mutation 是重写 part，量大时非常慢；</li>
+<li><strong>大批 <code>INSERT SELECT</code> 不控内存</strong>：切块后仍可能触发 <code>max_memory_usage</code>；</li>
+<li><strong>写入时 <code>FORMAT</code> 与列顺序不一致</strong>：CSV 无表头时按位置对齐，错位静默写脏。</li>
+</ol>
+<h2 id="八、版本差异"><a href="#八、版本差异" class="headerlink" title="八、版本差异"></a>八、版本差异</h2><ul>
+<li><code>async_insert</code> 自 21.x 引入，22.x 后成为 HTTP 场景的主流方案；</li>
+<li><code>async_insert_busy_timeout_ms</code> 与 <code>async_insert_max_data_size</code> 的默认值有调整，以当前 settings 文档为准；</li>
+<li>26.x 对异步插入的 flush 日志（<code>AsyncInsertFlush</code>）与监控指标更完善；</li>
+<li><code>insert_quorum = &#39;auto&#39;</code> 自 21.x 可用。</li>
+</ul>
+<h2 id="九、课后小结"><a href="#九、课后小结" class="headerlink" title="九、课后小结"></a>九、课后小结</h2><ol>
+<li>一次 INSERT 生成一个（或多个）part，part 数决定合并压力；</li>
+<li>批量写入是唯一正确姿势：客户端攒批 &gt; 服务端 async_insert &gt; 中间表；</li>
+<li><code>wait_for_async_insert</code> 默认 1，别随手关；</li>
+<li>插入去重需要显式开窗口，业务幂等请自带唯一键；</li>
+<li><code>insert_quorum</code> 用延迟换一致性。</li>
+</ol>
+<h2 id="十、思考题"><a href="#十、思考题" class="headerlink" title="十、思考题"></a>十、思考题</h2><ol>
+<li>为什么「单行插入 1000 次」比「一次插入 1000 行」慢得多？<br><strong>参考回答</strong>：每次插入生成一个 part，1000 个 part 需要后台反复合并，IO 与元数据开销都被放大；单次插入 1000 只生成 1 个 part。</li>
+<li><code>INSERT ... SELECT</code> 插入 1000 万行会生成几个 part？<br><strong>参考回答</strong>：按 <code>max_insert_block_size</code>（默认 1,048,576 行）切块，约 10 个 part；具体受 <code>min_insert_block_size_*</code> 合并的影响。</li>
+<li><code>wait_for_async_insert = 0</code> 的代价是什么？<br><strong>参考回答</strong>：客户端在数据进缓冲时就返回成功，落盘失败不会被感知，可能丢数据。</li>
+<li>为什么说「插入去重」不能当业务幂等？<br><strong>参考回答</strong>：去重基于块哈希且有窗口限制，窗口外的重复、内容不完全一致的重复都不会被识别；业务幂等要靠唯一键 + <code>ReplacingMergeTree</code> 或外部幂等表。</li>
+</ol>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>INSERT：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/sql-reference/statements/insert-into">https://clickhouse.com/docs/sql-reference/statements/insert-into</a></li>
+<li>异步插入：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/optimize/asynchronous-inserts">https://clickhouse.com/docs/optimize/asynchronous-inserts</a></li>
+<li>数据去重：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/guides/developer/deduplicating-inserts-on-retries">https://clickhouse.com/docs/guides/developer/deduplicating-inserts-on-retries</a></li>
+<li>设置项：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/operations/settings/settings">https://clickhouse.com/docs/operations/settings/settings</a></li>
+</ul>
+<p>上一篇：<a href="/2027/02/01/database/clickhouse/ch-55-url-ip-hash/">CH55 URL、IP、哈希与字典函数</a> ｜ 下一篇：<a href="/2027/02/03/database/clickhouse/ch-57-formats/">CH57 Formats 与 schema 推断</a> ｜ <a href="/2026/12/08/database/clickhouse/ch-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

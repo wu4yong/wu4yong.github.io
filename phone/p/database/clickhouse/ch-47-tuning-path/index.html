@@ -1,0 +1,352 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>ch-47-性能调优主线 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2027-01-24</span>
+  </div>
+
+  <h1 class="mb-title">ch-47-性能调优主线</h1>
+  <div class="mb-sub">
+    分类：database · clickhouse
+     ｜ 标签：ClickHouse
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-clickhouse"></div>
+
+<h1 id="性能调优主线：先读放大，再算放大，最后参数"><a href="#性能调优主线：先读放大，再算放大，最后参数" class="headerlink" title="性能调优主线：先读放大，再算放大，最后参数"></a>性能调优主线：先读放大，再算放大，最后参数</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/clickhouse/ch-47-tuning-path.svg" alt="五步定位法"></p>
+<p><em>参数只能缓解，不能修正错误的表结构｜依据官方 query_log 与优化文档自绘</em></p>
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>掌握五步定位法，按顺序排查而不是乱试参数；</li>
+<li>会从 <code>system.query_log</code> 与 ProfileEvents 读出「读放大 &#x2F; 算放大」；</li>
+<li>知道哪些参数值得调、哪些调了也没用。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><p>CH41 PREWHERE、CH42 JOIN、CH43 聚合、CH46 EXPLAIN。这一讲把它们组织成流程。</p>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>官方性能相关的入口主要有三层：</p>
+<ol>
+<li><strong>查询日志</strong>：<code>system.query_log</code>（需 <code>log_queries = 1</code>，默认开启），含 <code>read_rows</code>、<code>read_bytes</code>、<code>result_rows</code>、<code>memory_usage</code>、<code>ProfileEvents</code>；</li>
+<li><strong>执行计划</strong>：<code>EXPLAIN</code> 系列（CH46）；</li>
+<li><strong>会话设置</strong>：<code>max_threads</code>、<code>max_memory_usage</code>、<code>max_bytes_before_external_group_by</code> 等。</li>
+</ol>
+<p>官方反复强调的一点是「表结构决定绝大部分性能」，这也是为什么调参永远排在最后。</p>
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-第一指标：读放大比"><a href="#1-第一指标：读放大比" class="headerlink" title="1. 第一指标：读放大比"></a>1. 第一指标：读放大比</h3><pre class="line-numbers language-none"><code class="language-none">读放大 &#x3D; read_rows &#x2F; result_rows<span aria-hidden="true" class="line-numbers-rows"><span></span></span></code></pre>
+
+<ul>
+<li>比值很小（比如 2~10）：读取是正常的，问题在计算；</li>
+<li>比值上千：裁剪没生效，先回去看排序键、分区、索引。</li>
+</ul>
+<p>这一条能立刻把问题切成两半，避免在错误方向上优化。</p>
+<h3 id="2-第二指标：算放大"><a href="#2-第二指标：算放大" class="headerlink" title="2. 第二指标：算放大"></a>2. 第二指标：算放大</h3><p>常见来源：</p>
+<ul>
+<li>同一份数据被多次扫描（多级聚合、重复子查询）；</li>
+<li>JOIN 的右表过大，哈希表反复重建；</li>
+<li><code>ORDER BY</code> 无 <code>LIMIT</code> 的全量排序；</li>
+<li><code>max_threads</code> 设得远高于核数，线程抢内存导致频繁溢写。</li>
+</ul>
+<h3 id="3-参数的边际收益"><a href="#3-参数的边际收益" class="headerlink" title="3. 参数的边际收益"></a>3. 参数的边际收益</h3><div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">参数</div><div class="grid-cell">能解决什么</div><div class="grid-cell">解决不了什么</div></div><div class="grid-row"><div class="grid-cell">max_threads</div><div class="grid-cell">单查询并行度</div><div class="grid-cell">错误的排序键</div></div><div class="grid-row"><div class="grid-cell">max_memory_usage</div><div class="grid-cell">限制单查询内存</div><div class="grid-cell">分组键基数过高</div></div><div class="grid-row"><div class="grid-cell">max_bytes_before_external_group_by</div><div class="grid-cell">让聚合能落盘</div><div class="grid-cell">落盘后依然慢 3 倍</div></div><div class="grid-row"><div class="grid-cell">max_bytes_before_external_join</div><div class="grid-cell">让 JOIN 能落盘</div><div class="grid-cell">右表选错</div></div><div class="grid-row"><div class="grid-cell">use_query_condition_cache</div><div class="grid-cell">重复查询加速</div><div class="grid-cell">首次查询的读取量</div></div></div>
+
+<h3 id="4-不要忽视写入侧"><a href="#4-不要忽视写入侧" class="headerlink" title="4. 不要忽视写入侧"></a>4. 不要忽视写入侧</h3><p>查询慢有时不是查询的问题：后台合并正在重写大 part、写入把 IO 打满，查询自然慢。看 <code>system.merges</code>、<code>system.parts</code> 的 part 数，才能判断是不是「读写互相踩」。</p>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ol>
+<li><strong>报表查询 30 秒</strong>：先看读放大，再决定改表还是改 SQL；</li>
+<li><strong>偶发超时</strong>：看是否与合并&#x2F;写入高峰重合；</li>
+<li><strong>内存报错</strong>：查 <code>memory_usage</code> 与是否触发外部化；</li>
+<li><strong>分片间不均衡</strong>：看各分片 <code>read_rows</code>，判断分片键是否倾斜；</li>
+<li><strong>不该做</strong>：一上来就调 <code>max_threads</code>、加机器。</li>
+</ol>
+<h2 id="六、示例代码-实操步骤"><a href="#六、示例代码-实操步骤" class="headerlink" title="六、示例代码&#x2F;实操步骤"></a>六、示例代码&#x2F;实操步骤</h2><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 1) 找出最近最慢的查询</span>
+<span class="token keyword">SELECT</span>
+    query_duration_ms<span class="token punctuation">,</span>
+    read_rows<span class="token punctuation">,</span>
+    result_rows<span class="token punctuation">,</span>
+    <span class="token function">round</span><span class="token punctuation">(</span>read_rows <span class="token operator">/</span> greatest<span class="token punctuation">(</span>result_rows<span class="token punctuation">,</span> <span class="token number">1</span><span class="token punctuation">)</span><span class="token punctuation">,</span> <span class="token number">1</span><span class="token punctuation">)</span> <span class="token keyword">AS</span> read_amp<span class="token punctuation">,</span>
+    formatReadableSize<span class="token punctuation">(</span>read_bytes<span class="token punctuation">)</span> <span class="token keyword">AS</span> read_bytes<span class="token punctuation">,</span>
+    formatReadableSize<span class="token punctuation">(</span>memory_usage<span class="token punctuation">)</span> <span class="token keyword">AS</span> mem<span class="token punctuation">,</span>
+    query
+<span class="token keyword">FROM</span> system<span class="token punctuation">.</span>query_log
+<span class="token keyword">WHERE</span> <span class="token keyword">type</span> <span class="token operator">=</span> <span class="token string">'QueryFinish'</span> <span class="token operator">AND</span> event_time <span class="token operator">>=</span> <span class="token function">now</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">-</span> <span class="token number">3600</span>
+<span class="token keyword">ORDER</span> <span class="token keyword">BY</span> query_duration_ms <span class="token keyword">DESC</span>
+<span class="token keyword">LIMIT</span> <span class="token number">10</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 2) 看单条查询的 ProfileEvents（读了多少、扫了多少 granule）</span>
+<span class="token keyword">SELECT</span>
+    query<span class="token punctuation">,</span>
+    ProfileEvents<span class="token punctuation">[</span><span class="token string">'SelectedRows'</span><span class="token punctuation">]</span> <span class="token keyword">AS</span> selected_rows<span class="token punctuation">,</span>
+    ProfileEvents<span class="token punctuation">[</span><span class="token string">'SelectedMarks'</span><span class="token punctuation">]</span> <span class="token keyword">AS</span> selected_marks<span class="token punctuation">,</span>
+    ProfileEvents<span class="token punctuation">[</span><span class="token string">'RealTimeMicroseconds'</span><span class="token punctuation">]</span> <span class="token operator">/</span> <span class="token number">1</span>e6 <span class="token keyword">AS</span> real_sec
+<span class="token keyword">FROM</span> system<span class="token punctuation">.</span>query_log
+<span class="token keyword">WHERE</span> <span class="token keyword">type</span> <span class="token operator">=</span> <span class="token string">'QueryFinish'</span>
+<span class="token keyword">ORDER</span> <span class="token keyword">BY</span> event_time <span class="token keyword">DESC</span> <span class="token keyword">LIMIT</span> <span class="token number">5</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 3) 确认是否在合并/写入高峰</span>
+<span class="token keyword">SELECT</span> <span class="token keyword">database</span><span class="token punctuation">,</span> <span class="token keyword">table</span><span class="token punctuation">,</span> elapsed<span class="token punctuation">,</span> progress<span class="token punctuation">,</span> num_parts <span class="token keyword">FROM</span> system<span class="token punctuation">.</span>merges<span class="token punctuation">;</span>
+<span class="token keyword">SELECT</span> <span class="token keyword">partition</span><span class="token punctuation">,</span> <span class="token function">count</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token keyword">AS</span> parts <span class="token keyword">FROM</span> system<span class="token punctuation">.</span>parts
+<span class="token keyword">WHERE</span> active <span class="token operator">AND</span> <span class="token keyword">database</span> <span class="token operator">=</span> <span class="token string">'demo'</span> <span class="token keyword">GROUP</span> <span class="token keyword">BY</span> <span class="token keyword">partition</span> <span class="token keyword">ORDER</span> <span class="token keyword">BY</span> parts <span class="token keyword">DESC</span> <span class="token keyword">LIMIT</span> <span class="token number">5</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 4) 定位到算子</span>
+<span class="token keyword">EXPLAIN</span> <span class="token keyword">ANALYZE</span> <span class="token keyword">SELECT</span> channel<span class="token punctuation">,</span> <span class="token function">count</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token keyword">FROM</span> demo<span class="token punctuation">.</span>events <span class="token keyword">GROUP</span> <span class="token keyword">BY</span> channel<span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<h3 id="Java-侧怎么落地"><a href="#Java-侧怎么落地" class="headerlink" title="Java 侧怎么落地"></a>Java 侧怎么落地</h3><p>给慢查询打上业务标签（订单报表、用户画像），把 SQL 文本与耗时上报。这样 ClickHouse 侧的 <code>query_log</code> 才能和业务口径对上，否则一堆匿名 SQL 很难定位。</p>
+<h2 id="七、常见坑"><a href="#七、常见坑" class="headerlink" title="七、常见坑"></a>七、常见坑</h2><ol>
+<li><strong>只调参数不看读放大</strong>：方向错了，越调越乱；</li>
+<li><strong><code>max_threads</code> 调很大</strong>：线程多但每个都缺内存，反而更慢；</li>
+<li><strong>内存上限设得比外存阈值小</strong>：永远先报错，轮不到落盘；</li>
+<li><strong>忽略写入与合并</strong>：把读写争抢当成查询问题；</li>
+<li><strong>只看平均耗时</strong>：P99 才是用户感知的。</li>
+</ol>
+<h2 id="八、版本差异"><a href="#八、版本差异" class="headerlink" title="八、版本差异"></a>八、版本差异</h2><ul>
+<li><strong>26.x</strong>：<code>query_log</code> 的 <code>ProfileEvents</code> 字段随版本增加，具体键名以 <code>system.events</code> 为准；</li>
+<li><strong>26.5 起</strong>：<code>max_bytes_ratio_before_external_join</code> 默认 0.5，JOIN 的内存行为与旧版不同；</li>
+<li><strong>本文基线</strong>：26.8 LTS。</li>
+</ul>
+<h2 id="九、课后小结"><a href="#九、课后小结" class="headerlink" title="九、课后小结"></a>九、课后小结</h2><ul>
+<li>先算读放大比，把问题切成读侧或算侧；</li>
+<li>读侧问题回去改排序键、分区、索引；</li>
+<li>算侧问题看 JOIN、聚合基数、排序；</li>
+<li>参数是缓解手段，收益有上限；</li>
+<li>别忘了写入与合并也在抢资源。</li>
+</ul>
+<h2 id="十、思考题"><a href="#十、思考题" class="headerlink" title="十、思考题"></a>十、思考题</h2><ol>
+<li><p>读放大比 5000，说明什么？</p>
+<p><strong>参考回答</strong>：读了几千行才产出一行结果，说明过滤条件几乎没有走索引裁剪——可能是排序键前缀不匹配、分区键缺失、或者条件被函数包裹导致无法推导。此时优化参数毫无意义，必须改表结构或 SQL 写法。</p>
+</li>
+<li><p>为什么 <code>max_threads</code> 调大有时反而更慢？</p>
+<p><strong>参考回答</strong>：每个线程都要占内存与 CPU。线程数超过物理核数后，上下文切换增加，内存被摊薄，聚合&#x2F;JOIN 更容易触发溢写，整体吞吐反而下降。官方一般建议不超过核数。</p>
+</li>
+<li><p>查询耗时突然翻倍，但 SQL 没变，可能是什么原因？</p>
+<p><strong>参考回答</strong>：数据量与分布变了（分区增多、part 变多）、后台合并正在重写大 part、或写入把 IO 打满。这类问题要看 <code>system.merges</code>、<code>system.parts</code> 与写入监控，而不是改 SQL。</p>
+</li>
+<li><p>为什么说参数只能「缓解」？</p>
+<p><strong>参考回答</strong>：参数调节的是资源分配与溢出策略，无法改变「要读多少行」「要建多大的哈希表」这些由表结构和数据分布决定的事实。结构错了，任何参数组合都只能把问题从 A 形式变成 B 形式。</p>
+</li>
+</ol>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>system.query_log：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/operations/system-tables/query_log">https://clickhouse.com/docs/operations/system-tables/query_log</a></li>
+<li>system.events &#x2F; ProfileEvents：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/operations/system-tables/events">https://clickhouse.com/docs/operations/system-tables/events</a></li>
+<li>查询优化指南：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/guides">https://clickhouse.com/docs/guides</a></li>
+<li>EXPLAIN：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/sql-reference/statements/explain">https://clickhouse.com/docs/sql-reference/statements/explain</a></li>
+</ul>
+<p>上一篇：<a href="/2027/01/23/database/clickhouse/ch-46-explain/">CH46 EXPLAIN</a> ｜ 下一篇：M8 函数体系（规划中） ｜ <a href="/2026/12/08/database/clickhouse/ch-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

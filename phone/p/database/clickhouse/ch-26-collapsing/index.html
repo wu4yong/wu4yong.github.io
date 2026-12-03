@@ -1,0 +1,334 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>ch-26-CollapsingMergeTree 与 VersionedCollapsing - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2027-01-03</span>
+  </div>
+
+  <h1 class="mb-title">ch-26-CollapsingMergeTree 与 VersionedCollapsing</h1>
+  <div class="mb-sub">
+    分类：database · clickhouse
+     ｜ 标签：ClickHouse
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-clickhouse"></div>
+
+<h1 id="CollapsingMergeTree-与-VersionedCollapsingMergeTree：用正负行表达变更"><a href="#CollapsingMergeTree-与-VersionedCollapsingMergeTree：用正负行表达变更" class="headerlink" title="CollapsingMergeTree 与 VersionedCollapsingMergeTree：用正负行表达变更"></a>CollapsingMergeTree 与 VersionedCollapsingMergeTree：用正负行表达变更</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/clickhouse/ch-26-collapsing.svg" alt="sign 成对与版本号解决乱序"></p>
+<p><em>一行 +1、一行 -1，合并时相互抵消｜依据官方 CollapsingMergeTree 文档自绘</em></p>
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>说清 <code>sign</code> 列的语义：+1 表示新增，-1 表示撤销；</li>
+<li>理解「必须成对写入、且顺序敏感」，以及为什么会产生幽灵行；</li>
+<li>会用 <code>VersionedCollapsingMergeTree</code> 的版本号解决乱序问题。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><p>CH23 ReplacingMergeTree、CH22 合并。这是「变更日志建模」的老方案。</p>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p><code>CollapsingMergeTree(sign)</code>：<code>sign</code> 必须是 <code>Int8</code>，取值 <code>1</code> 或 <code>-1</code>。合并时，排序键相同且 <code>sign</code> 相反的成对行被删除；落单的行保留。</p>
+<p><code>VersionedCollapsingMergeTree(sign, ver)</code>：额外用一个 <code>UInt*</code> 的版本列，合并时按 <code>(排序键, ver)</code> 匹配成对，解决「-1 先到、+1 后到」导致的错配。</p>
+<p>官方明确提醒：如果行到达顺序与 <code>sign</code> 逻辑不一致，结果不可靠——这正是 Versioned 版本存在的理由。</p>
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-抵消规则"><a href="#1-抵消规则" class="headerlink" title="1. 抵消规则"></a>1. 抵消规则</h3><p>合并时按排序键分组，在同组内找 <code>sign = 1</code> 与 <code>sign = -1</code> 的配对，一起删掉。所以：</p>
+<ul>
+<li>写入新状态时，先写一条 <code>sign = -1</code> 的旧行，再写 <code>sign = 1</code> 的新行；</li>
+<li>数据量翻倍（每行变更要两条）；</li>
+<li>若某条 -1 丢了，旧行永远删不掉（幽灵行）。</li>
+</ul>
+<h3 id="2-为什么顺序敏感"><a href="#2-为什么顺序敏感" class="headerlink" title="2. 为什么顺序敏感"></a>2. 为什么顺序敏感</h3><p>合并算法在组内匹配时，若同一时刻只有 -1 没有对应的 +1，就无法抵消。乱序到达会让抵消失效。VersionedCollapsingMergeTree 用 <code>ver</code> 作为匹配键，把「同一次逻辑版本」的行绑定在一起，顺序就不再重要。</p>
+<h3 id="3-与-ReplacingMergeTree-的取舍"><a href="#3-与-ReplacingMergeTree-的取舍" class="headerlink" title="3. 与 ReplacingMergeTree 的取舍"></a>3. 与 ReplacingMergeTree 的取舍</h3><p>工程结论，非官方原文：新项目优先 ReplacingMergeTree（写入简单、一条就够），只有在增量同步&#x2F;变更日志天然是「+&#x2F;-」形态时才考虑 Collapsing。</p>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ol>
+<li><strong>增量同步上游日志</strong>：上游给 insert&#x2F;delete 事件，天然对应 sign；</li>
+<li><strong>状态机变更流</strong>：买入&#x2F;卖出、开仓&#x2F;平仓；</li>
+<li><strong>不建议的场景</strong>：普通维表更新（用 Replacing 更省）；</li>
+<li><strong>统计数据修正</strong>：用 -1 撤销错误聚合、+1 写入正确值；</li>
+<li><strong>迁移老系统</strong>：已有 collapsible 数据模型时保持。</li>
+</ol>
+<h2 id="六、示例代码-实操步骤"><a href="#六、示例代码-实操步骤" class="headerlink" title="六、示例代码&#x2F;实操步骤"></a>六、示例代码&#x2F;实操步骤</h2><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">CREATE</span> <span class="token keyword">TABLE</span> demo<span class="token punctuation">.</span>balance
+<span class="token punctuation">(</span>
+    account  UInt64<span class="token punctuation">,</span>
+    amount   <span class="token keyword">Decimal</span><span class="token punctuation">(</span><span class="token number">18</span><span class="token punctuation">,</span> <span class="token number">2</span><span class="token punctuation">)</span><span class="token punctuation">,</span>
+    sign     Int8
+<span class="token punctuation">)</span>
+<span class="token keyword">ENGINE</span> <span class="token operator">=</span> CollapsingMergeTree<span class="token punctuation">(</span>sign<span class="token punctuation">)</span>
+<span class="token keyword">ORDER</span> <span class="token keyword">BY</span> account<span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 变更一条：先撤销旧值，再写新值（两条必须同批或紧邻）</span>
+<span class="token keyword">INSERT</span> <span class="token keyword">INTO</span> demo<span class="token punctuation">.</span>balance <span class="token keyword">VALUES</span> <span class="token punctuation">(</span><span class="token number">1001</span><span class="token punctuation">,</span> <span class="token number">500.00</span><span class="token punctuation">,</span> <span class="token operator">-</span><span class="token number">1</span><span class="token punctuation">)</span><span class="token punctuation">,</span> <span class="token punctuation">(</span><span class="token number">1001</span><span class="token punctuation">,</span> <span class="token number">800.00</span><span class="token punctuation">,</span> <span class="token number">1</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+
+<span class="token comment">-- 查询必须处理未合并的行</span>
+<span class="token keyword">SELECT</span> account<span class="token punctuation">,</span> <span class="token function">sum</span><span class="token punctuation">(</span>amount <span class="token operator">*</span> sign<span class="token punctuation">)</span> <span class="token keyword">AS</span> amount
+<span class="token keyword">FROM</span> demo<span class="token punctuation">.</span>balance
+<span class="token keyword">GROUP</span> <span class="token keyword">BY</span> account
+<span class="token keyword">HAVING</span> <span class="token function">sum</span><span class="token punctuation">(</span>sign<span class="token punctuation">)</span> <span class="token operator">></span> <span class="token number">0</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 版本化：顺序无关</span>
+<span class="token keyword">CREATE</span> <span class="token keyword">TABLE</span> demo<span class="token punctuation">.</span>balance_v
+<span class="token punctuation">(</span>
+    account UInt64<span class="token punctuation">,</span>
+    amount  <span class="token keyword">Decimal</span><span class="token punctuation">(</span><span class="token number">18</span><span class="token punctuation">,</span> <span class="token number">2</span><span class="token punctuation">)</span><span class="token punctuation">,</span>
+    sign    Int8<span class="token punctuation">,</span>
+    ver     UInt64
+<span class="token punctuation">)</span>
+<span class="token keyword">ENGINE</span> <span class="token operator">=</span> VersionedCollapsingMergeTree<span class="token punctuation">(</span>sign<span class="token punctuation">,</span> ver<span class="token punctuation">)</span>
+<span class="token keyword">ORDER</span> <span class="token keyword">BY</span> account<span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="Java-侧怎么落地"><a href="#Java-侧怎么落地" class="headerlink" title="Java 侧怎么落地"></a>Java 侧怎么落地</h3><p>写入端必须保证「-1 与 +1 同一事务&#x2F;同一批」发出，任何丢消息的重试机制都要幂等。相比之下 ReplacingMergeTree 只需最后一条，容错更好——这是选型的决定性因素。</p>
+<h2 id="七、常见坑"><a href="#七、常见坑" class="headerlink" title="七、常见坑"></a>七、常见坑</h2><ol>
+<li><strong>只写 +1 不写 -1</strong>：旧行永远留着；</li>
+<li><strong>-1 与 +1 分批发送且中途失败</strong>：产生幽灵行；</li>
+<li><strong>查询忘乘 <code>sign</code></strong>：金额翻倍或全错；</li>
+<li><strong><code>sign</code> 用 <code>UInt8</code></strong>：建表报错，必须 <code>Int8</code>；</li>
+<li><strong><code>ORDER BY</code> 不含账户</strong>：不同账户的行互相抵消（灾难）。</li>
+</ol>
+<h2 id="八、版本差异"><a href="#八、版本差异" class="headerlink" title="八、版本差异"></a>八、版本差异</h2><ul>
+<li><strong>26.x</strong>：<code>CollapsingMergeTree</code> 与 <code>VersionedCollapsingMergeTree</code> 语义稳定；</li>
+<li><strong>26.5 起</strong>：升级时按 changelog 核对与本引擎相关的 Settings 变更；</li>
+<li><strong>本文基线</strong>：26.8 LTS。</li>
+</ul>
+<h2 id="九、课后小结"><a href="#九、课后小结" class="headerlink" title="九、课后小结"></a>九、课后小结</h2><ul>
+<li><code>sign</code> +1 新增、-1 撤销，成对抵消；</li>
+<li>顺序敏感，乱序会产生幽灵行；</li>
+<li>Versioned 版本用 <code>ver</code> 匹配，顺序无关；</li>
+<li>查询必须 <code>sum(x * sign)</code> 且过滤 <code>sum(sign) &gt; 0</code>；</li>
+<li>新项目优先 ReplacingMergeTree。</li>
+</ul>
+<h2 id="十、思考题"><a href="#十、思考题" class="headerlink" title="十、思考题"></a>十、思考题</h2><ol>
+<li><p>为什么查询要加 <code>HAVING sum(sign) &gt; 0</code>？</p>
+<p><strong>参考回答</strong>：撤销后净数量为 0 的账户不应出现在结果里。没有这个条件，被完全撤销的记录会以 0 金额残留在结果集中，影响下游统计。</p>
+</li>
+<li><p>VersionedCollapsingMergeTree 靠什么做到顺序无关？</p>
+<p><strong>参考回答</strong>：合并时按 <code>(排序键, ver)</code> 成对匹配，而不是按物理到达顺序。同一逻辑版本的 +1&#x2F;-1 行无论谁先到，都能在合并时正确配对抵消。</p>
+</li>
+<li><p>为什么说「数据量翻倍」是它的固有代价？</p>
+<p><strong>参考回答</strong>：每一次逻辑变更都要写入撤销行和新增行两条记录，存储与写入吞吐都是单条覆盖写方案的两倍，同时查询还需要额外的 <code>sign</code> 运算。</p>
+</li>
+<li><p>上游是 MySQL binlog，该选哪个引擎？</p>
+<p><strong>参考回答</strong>：binlog 提供的是「按主键的最新快照」，用 ReplacingMergeTree 配 <code>ver</code>（位点&#x2F;时间戳）最自然，一条记录即可覆盖。Collapsing 适合上游本身就是增删事件流且顺序有保证的场景。</p>
+</li>
+</ol>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>CollapsingMergeTree：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/engines/table-engines/mergetree-family/collapsingmergetree">https://clickhouse.com/docs/engines/table-engines/mergetree-family/collapsingmergetree</a></li>
+<li>VersionedCollapsingMergeTree：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/engines/table-engines/mergetree-family/versionedcollapsingmergetree">https://clickhouse.com/docs/engines/table-engines/mergetree-family/versionedcollapsingmergetree</a></li>
+</ul>
+<p>上一篇：<a href="/2027/01/02/database/clickhouse/ch-25-aggregating/">CH25 AggregatingMergeTree</a> ｜ 下一篇：<a href="/2027/01/04/database/clickhouse/ch-27-coalescing-graphite/">CH27 CoalescingMergeTree 与 GraphiteMergeTree</a> ｜ <a href="/2026/12/08/database/clickhouse/ch-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

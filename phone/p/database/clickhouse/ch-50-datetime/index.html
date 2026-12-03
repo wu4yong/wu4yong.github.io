@@ -1,0 +1,362 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>ch-50-日期时间函数与时区陷阱 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2027-01-27</span>
+  </div>
+
+  <h1 class="mb-title">ch-50-日期时间函数与时区陷阱</h1>
+  <div class="mb-sub">
+    分类：database · clickhouse
+     ｜ 标签：ClickHouse
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-clickhouse"></div>
+
+<h1 id="日期时间函数与时区陷阱"><a href="#日期时间函数与时区陷阱" class="headerlink" title="日期时间函数与时区陷阱"></a>日期时间函数与时区陷阱</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/clickhouse/ch-50-datetime.svg" alt="日期时间"></p>
+<p><em>三个时区概念混用，是跨时区业务最常见的 bug｜依据 ClickHouse 官方 Date&#x2F;DateTime 与 Date Time Functions 文档自绘</em></p>
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>分清 <code>Date</code>、<code>DateTime</code>、<code>DateTime64</code> 的存储粒度；</li>
+<li>掌握截断取整的三种写法与各自差异；</li>
+<li>把「列时区 &#x2F; 服务器时区 &#x2F; 会话时区」讲清楚，知道 8 小时偏移从哪来。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><p>CH06 数据类型、CH48 类型转换。日期时间是「类型 + 函数 + 时区设置」三者耦合最紧的一块。</p>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">类型</div><div class="grid-cell">精度</div><div class="grid-cell">范围</div><div class="grid-cell">说明</div></div><div class="grid-row"><div class="grid-cell"><hr></div><div class="grid-cell"><hr></div><div class="grid-cell"><hr></div><div class="grid-cell"><hr></div></div><div class="grid-row"><div class="grid-cell"><code>Date</code></div><div class="grid-cell">天</div><div class="grid-cell">1970-01-01 ~ 2149-06-06</div><div class="grid-cell">不存时分秒</div></div><div class="grid-row"><div class="grid-cell"><code>Date32</code></div><div class="grid-cell">天</div><div class="grid-cell">1900-01-01 ~ 2299-12-31</div><div class="grid-cell">扩展范围</div></div><div class="grid-row"><div class="grid-cell"><code>DateTime</code></div><div class="grid-cell">秒</div><div class="grid-cell">1970 ~ 2106</div><div class="grid-cell"><strong>存的是 UTC 时间戳 + 时区属性</strong></div></div><div class="grid-row"><div class="grid-cell"><code>DateTime64(P)</code></div><div class="grid-cell">1e-P 秒</div><div class="grid-cell">更宽</div><div class="grid-cell"><code>P</code> 为 0~9，默认 3（毫秒）</div></div></div>
+
+<p>官方对 <code>DateTime</code> 的定义有一句关键话：<code>DateTime</code> 存储的是 Unix 时间戳（秒），<strong>时区信息只是类型的属性</strong>，用于展示与解析，不参与存储。这句话解释了很多「差 8 小时」的问题。</p>
+<p>常用函数分四组：</p>
+<ol>
+<li><strong>构造</strong>：<code>toDate</code>、<code>toDateTime</code>、<code>toDateTime64</code>、<code>now()</code>、<code>today()</code>、<code>yesterday()</code>；</li>
+<li><strong>截断</strong>：<code>toStartOfYear/Quarter/Month/Week/Day/Hour/Minute</code>、<code>toStartOfInterval(t, INTERVAL n UNIT)</code>、<code>date_trunc(&#39;day&#39;, t)</code>；</li>
+<li><strong>取值</strong>：<code>toYear</code>、<code>toMonth</code>、<code>toDayOfWeek</code>、<code>toYYYYMM</code>、<code>toYYYYMMDDhhmmss</code>；</li>
+<li><strong>格式化与解析</strong>：<code>formatDateTime(t, fmt)</code>、<code>parseDateTime</code>、<code>parseDateTimeBestEffort</code>、<code>toTimeZone(t, tz)</code>。</li>
+</ol>
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-三个时区，各管一段"><a href="#1-三个时区，各管一段" class="headerlink" title="1. 三个时区，各管一段"></a>1. 三个时区，各管一段</h3><div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">时区</div><div class="grid-cell">在哪设置</div><div class="grid-cell">影响什么</div></div><div class="grid-row"><div class="grid-cell"><hr></div><div class="grid-cell"><hr></div><div class="grid-cell"><hr></div></div><div class="grid-row"><div class="grid-cell">列时区</div><div class="grid-cell"><code>DateTime(&#39;Asia/Shanghai&#39;)</code> 类型声明</div><div class="grid-cell">该列读写时按此时区解释</div></div><div class="grid-row"><div class="grid-cell">服务器时区</div><div class="grid-cell"><code>config.xml</code> 的 <code>&lt;timezone&gt;</code></div><div class="grid-cell">未声明时区的 <code>DateTime</code> 默认继承</div></div><div class="grid-row"><div class="grid-cell">会话时区</div><div class="grid-cell"><code>SET session_timezone = &#39;UTC&#39;</code></div><div class="grid-cell">当前查询内所有时间函数的计算基准</div></div></div>
+
+<p>典型 bug 链条：Java 用 <code>LocalDateTime</code>（无时区）写入 → 服务端按自己的 <code>timezone</code> 解析 → 查询时又用 <code>session_timezone</code> 格式化 → 前后差 8 小时。<strong>官方推荐的统一做法是：存储层统一 UTC，展示层按业务时区转换。</strong></p>
+<pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 建表时显式指定，别依赖服务器默认</span>
+<span class="token keyword">CREATE</span> <span class="token keyword">TABLE</span> events <span class="token punctuation">(</span>
+    ts <span class="token keyword">DateTime</span><span class="token punctuation">(</span><span class="token string">'UTC'</span><span class="token punctuation">)</span><span class="token punctuation">,</span>
+    ts_local <span class="token keyword">DateTime</span><span class="token punctuation">(</span><span class="token string">'Asia/Shanghai'</span><span class="token punctuation">)</span>
+<span class="token punctuation">)</span> <span class="token keyword">ENGINE</span> <span class="token operator">=</span> MergeTree <span class="token keyword">ORDER</span> <span class="token keyword">BY</span> ts<span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="2-三种截断写法的差异"><a href="#2-三种截断写法的差异" class="headerlink" title="2. 三种截断写法的差异"></a>2. 三种截断写法的差异</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">SELECT</span>
+    toStartOfHour<span class="token punctuation">(</span><span class="token function">now</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">)</span>                          <span class="token keyword">AS</span> a<span class="token punctuation">,</span>
+    toStartOfInterval<span class="token punctuation">(</span><span class="token function">now</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">,</span> <span class="token keyword">INTERVAL</span> <span class="token number">5</span> <span class="token keyword">MINUTE</span><span class="token punctuation">)</span>   <span class="token keyword">AS</span> b<span class="token punctuation">,</span>
+    date_trunc<span class="token punctuation">(</span><span class="token string">'hour'</span><span class="token punctuation">,</span> <span class="token function">now</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">)</span>                      <span class="token keyword">AS</span> c<span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>三者对「小时」的结果一致，差别在：<code>toStartOfInterval</code> 支持任意间隔（5 分钟、15 分钟），是<strong>对齐到自然边界</strong>（从 epoch 起算的整数倍），不是「从第一条数据开始算 5 分钟」；<code>date_trunc</code> 是 MySQL&#x2F;PG 习惯的写法，ClickHouse 也提供，语义基本对齐 <code>toStartOf*</code>。</p>
+<p>聚合按 5 分钟粒度时，标准写法就是 <code>GROUP BY toStartOfInterval(ts, INTERVAL 5 MINUTE)</code>。</p>
+<h3 id="3-DateTime64-的精度与比较"><a href="#3-DateTime64-的精度与比较" class="headerlink" title="3. DateTime64 的精度与比较"></a>3. DateTime64 的精度与比较</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">SELECT</span> toDateTime64<span class="token punctuation">(</span><span class="token string">'2027-01-27 10:00:00.123'</span><span class="token punctuation">,</span> <span class="token number">3</span><span class="token punctuation">,</span> <span class="token string">'Asia/Shanghai'</span><span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span></span></code></pre>
+
+<p><code>P</code> 决定小数位，<code>DateTime64</code> 之间比较会按精度对齐；与 <code>DateTime</code> 比较时会先提升到 <code>DateTime64</code>。注意 <code>DateTime64</code> 的<strong>存储成本更高</strong>（8 字节 vs 4 字节），且精度越高压缩越差——毫秒够用就别用微秒。</p>
+<h3 id="4-时间运算的两种风格"><a href="#4-时间运算的两种风格" class="headerlink" title="4. 时间运算的两种风格"></a>4. 时间运算的两种风格</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 风格 A：加减 INTERVAL，结果仍是时间类型</span>
+<span class="token keyword">SELECT</span> <span class="token function">now</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">+</span> <span class="token keyword">INTERVAL</span> <span class="token number">1</span> <span class="token keyword">DAY</span><span class="token punctuation">;</span>
+<span class="token keyword">SELECT</span> ts <span class="token operator">-</span> <span class="token keyword">INTERVAL</span> <span class="token number">7</span> <span class="token keyword">DAY</span> <span class="token keyword">AS</span> week_ago <span class="token keyword">FROM</span> events<span class="token punctuation">;</span>
+
+<span class="token comment">-- 风格 B：转成数值再算，容易丢时区语义</span>
+<span class="token keyword">SELECT</span> toUInt32<span class="token punctuation">(</span>ts<span class="token punctuation">)</span> <span class="token operator">-</span> <span class="token number">86400</span> <span class="token keyword">FROM</span> events<span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>官方推荐 A。B 的问题在于「一天」不等于固定 86400 秒（夏令时地区），而且结果类型变成整数，后续再转回来时区会重新解释一次。</p>
+<h3 id="5-26-5-的一处默认值变化"><a href="#5-26-5-的一处默认值变化" class="headerlink" title="5. 26.5 的一处默认值变化"></a>5. 26.5 的一处默认值变化</h3><p><code>date_time_input_format</code> 与 <code>cast_string_to_date_time_mode</code> 的默认值在 26.5 改为 <code>best_effort</code>。含义是：解析字符串时更宽松，<code>&#39;2027-01-27&#39;</code>、<code>&#39;2027-01-27 10&#39;</code>、<code>&#39;20270127&#39;</code> 都可能被接受。</p>
+<ul>
+<li>好处：导入脏数据不中断；</li>
+<li>坏处：<strong>错误静默通过</strong>。要做数据质量，导入前用 <code>accurateCastOrNull(s, &#39;DateTime&#39;)</code> 显式校验，或把 <code>cast_string_to_date_time_mode</code> 显式设为严格模式。</li>
+</ul>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ul>
+<li><strong>按天聚合报表</strong>：<code>GROUP BY toDate(ts)</code>，配合 <code>Date</code> 列做分区键（CH16）；</li>
+<li><strong>最近 N 天</strong>：<code>WHERE ts &gt;= now() - INTERVAL 7 DAY</code>，别写 <code>toDate(ts) &gt;= today() - 7</code>（丢索引）；</li>
+<li><strong>跨时区看板</strong>：列存 UTC，查询里 <code>toTimeZone(ts, &#39;Asia/Shanghai&#39;)</code> 展示；</li>
+<li><strong>会话分析</strong>：<code>toStartOfInterval(ts, INTERVAL 30 MINUTE)</code> 切会话窗口。</li>
+</ul>
+<h2 id="六、示例代码-实操步骤"><a href="#六、示例代码-实操步骤" class="headerlink" title="六、示例代码&#x2F;实操步骤"></a>六、示例代码&#x2F;实操步骤</h2><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 1. 三种时区同时看，理解差 8 小时从哪来</span>
+<span class="token keyword">SELECT</span>
+    <span class="token function">now</span><span class="token punctuation">(</span><span class="token punctuation">)</span>                                        <span class="token keyword">AS</span> srv<span class="token punctuation">,</span>
+    toTimeZone<span class="token punctuation">(</span><span class="token function">now</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">,</span> <span class="token string">'UTC'</span><span class="token punctuation">)</span>                     <span class="token keyword">AS</span> utc<span class="token punctuation">,</span>
+    toTimeZone<span class="token punctuation">(</span><span class="token function">now</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">,</span> <span class="token string">'Asia/Shanghai'</span><span class="token punctuation">)</span>           <span class="token keyword">AS</span> sh<span class="token punctuation">,</span>
+    formatDateTime<span class="token punctuation">(</span><span class="token function">now</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">,</span> <span class="token string">'%F %T'</span><span class="token punctuation">,</span> <span class="token string">'UTC'</span><span class="token punctuation">)</span>        <span class="token keyword">AS</span> fmt_utc<span class="token punctuation">;</span>
+
+<span class="token comment">-- 2. 按 5 分钟聚合</span>
+<span class="token keyword">SELECT</span> toStartOfInterval<span class="token punctuation">(</span>ts<span class="token punctuation">,</span> <span class="token keyword">INTERVAL</span> <span class="token number">5</span> <span class="token keyword">MINUTE</span><span class="token punctuation">)</span> <span class="token keyword">AS</span> bucket<span class="token punctuation">,</span> <span class="token function">count</span><span class="token punctuation">(</span><span class="token punctuation">)</span>
+<span class="token keyword">FROM</span> events
+<span class="token keyword">WHERE</span> ts <span class="token operator">>=</span> <span class="token function">now</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">-</span> <span class="token keyword">INTERVAL</span> <span class="token number">1</span> <span class="token keyword">HOUR</span>
+<span class="token keyword">GROUP</span> <span class="token keyword">BY</span> bucket <span class="token keyword">ORDER</span> <span class="token keyword">BY</span> bucket<span class="token punctuation">;</span>
+
+<span class="token comment">-- 3. 分区裁剪友好 vs 不友好</span>
+<span class="token keyword">SELECT</span> <span class="token function">count</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token keyword">FROM</span> events <span class="token keyword">WHERE</span> ts <span class="token operator">>=</span> today<span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">-</span> <span class="token number">7</span><span class="token punctuation">;</span>        <span class="token comment">-- 好</span>
+<span class="token keyword">SELECT</span> <span class="token function">count</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token keyword">FROM</span> events <span class="token keyword">WHERE</span> toDate<span class="token punctuation">(</span>ts<span class="token punctuation">)</span> <span class="token operator">>=</span> today<span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">-</span> <span class="token number">7</span><span class="token punctuation">;</span> <span class="token comment">-- 坏：逐行函数</span>
+
+<span class="token comment">-- 4. 解析与校验</span>
+<span class="token keyword">SELECT</span>
+    parseDateTimeBestEffort<span class="token punctuation">(</span><span class="token string">'2027-01-27T10:00:00Z'</span><span class="token punctuation">)</span>            <span class="token keyword">AS</span> ok<span class="token punctuation">,</span>
+    accurateCastOrNull<span class="token punctuation">(</span><span class="token string">'2027-13-45'</span><span class="token punctuation">,</span> <span class="token string">'DateTime'</span><span class="token punctuation">)</span>                <span class="token keyword">AS</span> bad<span class="token punctuation">;</span>  <span class="token comment">-- NULL</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="Java-侧怎么落地"><a href="#Java-侧怎么落地" class="headerlink" title="Java 侧怎么落地"></a>Java 侧怎么落地</h3><pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token comment">// 统一用带时区的类型，别用 LocalDateTime 直接落库</span>
+<span class="token class-name">Instant</span> now <span class="token operator">=</span> <span class="token class-name">Instant</span><span class="token punctuation">.</span><span class="token function">now</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+ps<span class="token punctuation">.</span><span class="token function">setObject</span><span class="token punctuation">(</span><span class="token number">1</span><span class="token punctuation">,</span> now<span class="token punctuation">.</span><span class="token function">atZone</span><span class="token punctuation">(</span><span class="token class-name">ZoneId</span><span class="token punctuation">.</span><span class="token function">of</span><span class="token punctuation">(</span><span class="token string">"UTC"</span><span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">.</span><span class="token function">toLocalDateTime</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token comment">// 或者用驱动支持的 OffsetDateTime / ZonedDateTime</span>
+
+<span class="token comment">// 查询时间窗口也用带时区的边界</span>
+<span class="token class-name">LocalDateTime</span> from <span class="token operator">=</span> <span class="token class-name">LocalDateTime</span><span class="token punctuation">.</span><span class="token function">ofInstant</span><span class="token punctuation">(</span>
+        <span class="token class-name">Instant</span><span class="token punctuation">.</span><span class="token function">now</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">.</span><span class="token function">minus</span><span class="token punctuation">(</span><span class="token number">7</span><span class="token punctuation">,</span> <span class="token class-name">ChronoUnit</span><span class="token punctuation">.</span><span class="token constant">DAYS</span><span class="token punctuation">)</span><span class="token punctuation">,</span> <span class="token class-name">ZoneOffset</span><span class="token punctuation">.</span><span class="token constant">UTC</span><span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>工程结论（非官方原文）：业务系统里 <code>LocalDateTime</code> 是「无时区的时间点」，一旦跨服务传输就是定时炸弹；ClickHouse 侧存 UTC、Java 侧用 <code>Instant</code>&#x2F;<code>OffsetDateTime</code>，是对齐成本最低的组合。</p>
+<h2 id="七、常见坑"><a href="#七、常见坑" class="headerlink" title="七、常见坑"></a>七、常见坑</h2><ol>
+<li><strong>建表不写时区</strong>：继承服务器默认，换机器就变；</li>
+<li><strong><code>toDate(ts)</code> 放 <code>WHERE</code></strong>：分区裁剪失效；</li>
+<li><strong><code>DateTime</code> 与 <code>String</code> 直接比</strong>：依赖 <code>date_time_input_format</code>，26.5 后更宽松但更不可控；</li>
+<li><strong><code>now()</code> 写进 TTL 表达式</strong>：官方要求 TTL 表达式基于列值，<code>now()</code> 不可预测（CH19）；</li>
+<li><strong><code>DateTime64</code> 精度乱选</strong>：压缩率与内存都吃亏；</li>
+<li><strong>夏令时地区用 <code>+ INTERVAL 1 DAY</code></strong>：跨切换日可能不是 24 小时，官方建议用 <code>toStartOfDay</code> 后再加天。</li>
+</ol>
+<h2 id="八、版本差异"><a href="#八、版本差异" class="headerlink" title="八、版本差异"></a>八、版本差异</h2><ul>
+<li><code>Date32</code> 自 20.x 起支持 1900 年前的日期；</li>
+<li><code>DateTime64</code> 自 20.x 稳定，<code>P</code> 上限 9；</li>
+<li>26.5：<code>date_time_input_format</code>、<code>cast_string_to_date_time_mode</code> 默认 <code>best_effort</code>；</li>
+<li><code>date_trunc</code> 为较新别名，老版本用 <code>toStartOf*</code> 更保险。</li>
+</ul>
+<h2 id="九、课后小结"><a href="#九、课后小结" class="headerlink" title="九、课后小结"></a>九、课后小结</h2><ol>
+<li><code>DateTime</code> 存的是 UTC 时间戳，时区只是类型属性；</li>
+<li>三个时区（列&#x2F;服务器&#x2F;会话）各管一段，跨时区统一存 UTC；</li>
+<li>截断用 <code>toStartOf*</code> 或 <code>toStartOfInterval</code>，间隔对齐到自然边界；</li>
+<li>时间窗口过滤写成范围条件，别包函数。</li>
+</ol>
+<h2 id="十、思考题"><a href="#十、思考题" class="headerlink" title="十、思考题"></a>十、思考题</h2><ol>
+<li>为什么 <code>DateTime</code> 类型里带时区，却还说「存的是 UTC」？<br><strong>参考回答</strong>：底层存 Unix 时间戳（UTC 秒数），时区属性只用于写入解析与读出格式化。</li>
+<li><code>toStartOfInterval(ts, INTERVAL 5 MINUTE)</code> 的「5 分钟桶」从哪开始对齐？<br><strong>参考回答</strong>：对齐到 epoch 起的整数倍自然边界，不是从数据首行起算。</li>
+<li>26.5 把 <code>date_time_input_format</code> 默认改为 <code>best_effort</code> 有什么风险？<br><strong>参考回答</strong>：脏字符串更容易被宽松解析成合法时间，错误不再报错，导入侧需显式校验。</li>
+<li>跨时区业务里，为什么推荐「存 UTC、展示转」而不是「按业务时区存」？<br><strong>参考回答</strong>：按业务时区存储会让同一时刻在不同列&#x2F;不同库里语义不一致，且夏令时切换日会出现重复或缺失的时间点；UTC 无歧义，转换只发生在展示层。</li>
+</ol>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>Date：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/sql-reference/data-types/date">https://clickhouse.com/docs/sql-reference/data-types/date</a></li>
+<li>DateTime：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/sql-reference/data-types/datetime">https://clickhouse.com/docs/sql-reference/data-types/datetime</a></li>
+<li>DateTime64：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/sql-reference/data-types/datetime64">https://clickhouse.com/docs/sql-reference/data-types/datetime64</a></li>
+<li>日期时间函数：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/sql-reference/functions/date-time-functions">https://clickhouse.com/docs/sql-reference/functions/date-time-functions</a></li>
+<li>类型转换（含解析）：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/sql-reference/functions/type-conversion-functions">https://clickhouse.com/docs/sql-reference/functions/type-conversion-functions</a></li>
+</ul>
+<p>上一篇：<a href="/2027/01/26/database/clickhouse/ch-49-string-regexp/">CH49 字符串与正则</a> ｜ 下一篇：<a href="/2027/01/28/database/clickhouse/ch-51-array-lambda/">CH51 数组与高阶函数</a> ｜ <a href="/2026/12/08/database/clickhouse/ch-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

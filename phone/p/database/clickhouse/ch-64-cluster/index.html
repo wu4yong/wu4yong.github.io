@@ -1,0 +1,354 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>ch-64-集群与副本一致性 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2027-02-10</span>
+  </div>
+
+  <h1 class="mb-title">ch-64-集群与副本一致性</h1>
+  <div class="mb-sub">
+    分类：database · clickhouse
+     ｜ 标签：ClickHouse
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-clickhouse"></div>
+
+<h1 id="集群与副本一致性：ON-CLUSTER、insert-quorum、parallel-replicas"><a href="#集群与副本一致性：ON-CLUSTER、insert-quorum、parallel-replicas" class="headerlink" title="集群与副本一致性：ON CLUSTER、insert_quorum、parallel replicas"></a>集群与副本一致性：ON CLUSTER、insert_quorum、parallel replicas</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/clickhouse/ch-64-cluster.svg" alt="集群"></p>
+<p><em>ON CLUSTER 管结构，quorum 管写入，parallel replicas 管读｜依据 ClickHouse 官方 Cluster Deployment &#x2F; Replication &#x2F; Parallel Replicas 文档自绘</em></p>
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>掌握 <code>ON CLUSTER</code> 的执行机制与失败排查；</li>
+<li>分清写入一致性（<code>insert_quorum</code>）与读取一致性（<code>select_sequential_consistency</code>）；</li>
+<li>知道 parallel replicas 适用与不适用的查询。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><p>CH29 Distributed、CH60 集群定义、CH62 Keeper、CH63 复制。</p>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>官方把「集群」拆成三层概念：</p>
+<div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">层</div><div class="grid-cell">定义位置</div><div class="grid-cell">作用</div></div><div class="grid-row"><div class="grid-cell"><hr></div><div class="grid-cell"><hr></div><div class="grid-cell"><hr></div></div><div class="grid-row"><div class="grid-cell">集群拓扑</div><div class="grid-cell"><code>config.xml</code> 的 <code>&lt;remote_servers&gt;</code></div><div class="grid-cell">定义分片与副本</div></div><div class="grid-row"><div class="grid-cell">分布式表</div><div class="grid-cell"><code>Distributed(cluster, db, table, key)</code></div><div class="grid-cell">路由读写</div></div><div class="grid-row"><div class="grid-cell">本地表</div><div class="grid-cell"><code>ReplicatedMergeTree</code></div><div class="grid-cell">真正存数据、负责复制</div></div></div>
+
+<p><code>ON CLUSTER</code> 是 DDL 的广播语法：语句被写入 Keeper 的分布式 DDL 队列，各节点按序拉取执行。<strong>它不是原子事务</strong>——部分节点成功、部分失败是常态，必须查队列。</p>
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-ON-CLUSTER-的执行链路"><a href="#1-ON-CLUSTER-的执行链路" class="headerlink" title="1. ON CLUSTER 的执行链路"></a>1. ON CLUSTER 的执行链路</h3><div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">步骤</div><div class="grid-cell">说明</div></div><div class="grid-row"><div class="grid-cell"><hr></div><div class="grid-cell"><hr></div></div><div class="grid-row"><div class="grid-cell">1</div><div class="grid-cell">客户端连到任一节点，语句写入 DDL 队列（Keeper 路径 <code>/clickhouse/task_queue/ddl</code>）</div></div><div class="grid-row"><div class="grid-cell">2</div><div class="grid-cell">各节点轮询到该条目，按 host 匹配执行</div></div><div class="grid-row"><div class="grid-cell">3</div><div class="grid-cell">执行结果写回队列状态（<code>Finished</code> &#x2F; <code>Failed</code> &#x2F; <code>Skipped</code>）</div></div><div class="grid-row"><div class="grid-cell">4</div><div class="grid-cell">默认 180s 超时，超时后客户端报错但任务仍在重试</div></div></div>
+
+<pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">SELECT</span> entry<span class="token punctuation">,</span> host<span class="token punctuation">,</span> <span class="token keyword">status</span><span class="token punctuation">,</span> exception_text<span class="token punctuation">,</span> query
+<span class="token keyword">FROM</span> system<span class="token punctuation">.</span>distributed_ddl_queue
+<span class="token keyword">WHERE</span> <span class="token keyword">status</span> <span class="token operator">!=</span> <span class="token string">'Finished'</span>
+<span class="token keyword">ORDER</span> <span class="token keyword">BY</span> entry <span class="token keyword">DESC</span> <span class="token keyword">LIMIT</span> <span class="token number">20</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p><strong>「建表说成功了但某个节点没有表」几乎都是这一步没查。</strong></p>
+<h3 id="2-三种一致性语义"><a href="#2-三种一致性语义" class="headerlink" title="2. 三种一致性语义"></a>2. 三种一致性语义</h3><div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">语义</div><div class="grid-cell">开关</div><div class="grid-cell">代价</div><div class="grid-cell">适用</div></div><div class="grid-row"><div class="grid-cell"><hr></div><div class="grid-cell"><hr></div><div class="grid-cell"><hr></div><div class="grid-cell"><hr></div></div><div class="grid-row"><div class="grid-cell">写入不丢</div><div class="grid-cell"><code>insert_quorum = N</code></div><div class="grid-cell">延迟 &#x3D; 最慢副本</div><div class="grid-cell">关键数据</div></div><div class="grid-row"><div class="grid-cell">读已确认</div><div class="grid-cell"><code>select_sequential_consistency = 1</code></div><div class="grid-cell">只读已 quorum 的 part</div><div class="grid-cell">配合 quorum 使用</div></div><div class="grid-row"><div class="grid-cell">最终一致（默认）</div><div class="grid-cell">无</div><div class="grid-cell">无</div><div class="grid-cell">绝大多数分析场景</div></div></div>
+
+<p>默认是<strong>最终一致</strong>：写入一个副本即返回，其他副本异步追平。这意味着一分钟内同一查询发给不同副本，可能看到不同行数——<strong>分析场景可接受，对账场景不可接受</strong>。</p>
+<h3 id="3-parallel-replicas：把扫描摊到副本"><a href="#3-parallel-replicas：把扫描摊到副本" class="headerlink" title="3. parallel replicas：把扫描摊到副本"></a>3. parallel replicas：把扫描摊到副本</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">SET</span> max_parallel_replicas <span class="token operator">=</span> <span class="token number">3</span><span class="token punctuation">;</span>
+<span class="token keyword">SET</span> enable_parallel_replicas <span class="token operator">=</span> <span class="token number">1</span><span class="token punctuation">;</span>   <span class="token comment">-- 26.x 的开关名，以官方 settings 文档为准</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<p>官方思路：把一次查询的读取任务按主键范围切分，分给同分片的多个副本并行扫描，coordinator 汇总结果。</p>
+<p>适用与不适用：</p>
+<div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">场景</div><div class="grid-cell">是否适合</div><div class="grid-cell">原因</div></div><div class="grid-row"><div class="grid-cell"><hr></div><div class="grid-cell"><hr></div><div class="grid-cell"><hr></div></div><div class="grid-row"><div class="grid-cell">大范围扫描聚合</div><div class="grid-cell">适合</div><div class="grid-cell">读放大可并行摊薄</div></div><div class="grid-row"><div class="grid-cell">点查 &#x2F; 小范围</div><div class="grid-cell">不适合</div><div class="grid-cell">协调开销大于收益</div></div><div class="grid-row"><div class="grid-cell">强依赖 <code>FINAL</code> 去重</div><div class="grid-cell">谨慎</div><div class="grid-cell">去重与并行读的交互复杂</div></div><div class="grid-row"><div class="grid-cell">写入链路</div><div class="grid-cell">无关</div><div class="grid-cell">只影响读</div></div></div>
+
+<p>注意：它要求底层是复制表，且各副本数据一致；配置错误时会出现「结果重复或缺失」，上线前必须做结果对账。</p>
+<h3 id="4-Distributed-的写入策略"><a href="#4-Distributed-的写入策略" class="headerlink" title="4. Distributed 的写入策略"></a>4. Distributed 的写入策略</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">ENGINE</span> <span class="token operator">=</span> <span class="token keyword">Distributed</span><span class="token punctuation">(</span>cluster<span class="token punctuation">,</span> db<span class="token punctuation">,</span> local_table<span class="token punctuation">,</span> cityHash64<span class="token punctuation">(</span>uid<span class="token punctuation">)</span><span class="token punctuation">)</span><span aria-hidden="true" class="line-numbers-rows"><span></span></span></code></pre>
+
+<ul>
+<li>分片键决定行落到哪个分片；</li>
+<li>分片键为常量或不写 → 随机&#x2F;轮询；</li>
+<li><strong>写入先落 initiator 本地磁盘再异步转发</strong>（CH29），因此 <code>Distributed</code> 写入有「客户端已收到成功但数据尚未全部到达分片」的窗口。</li>
+</ul>
+<p>要强一致，直接在本地复制表上写 + <code>insert_quorum</code>，或用 <code>Distributed</code> + 等待转发完成的监控。</p>
+<h3 id="5-扩容与再平衡"><a href="#5-扩容与再平衡" class="headerlink" title="5. 扩容与再平衡"></a>5. 扩容与再平衡</h3><p>新增分片后，<strong>已有数据不会自动迁移</strong>。官方提供的方式是：</p>
+<ol>
+<li>新分片建好空表；</li>
+<li>用 <code>INSERT INTO ... SELECT</code> 或 <code>remote()</code> 把历史数据按分片键补齐；</li>
+<li>校验行数与聚合值；</li>
+<li>再切换写入路由。</li>
+</ol>
+<p><code>Distributed</code> 表的分片数变化需要改 <code>&lt;remote_servers&gt;</code> 并 reload，<strong>不会自动重分布已有数据</strong>——这点和某些分布式数据库不同。</p>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ul>
+<li><strong>建表统一</strong>：<code>CREATE TABLE ... ON CLUSTER</code> + <code>Distributed</code> 表；</li>
+<li><strong>金融对账</strong>：<code>insert_quorum = 2</code> + <code>select_sequential_consistency = 1</code>；</li>
+<li><strong>大屏加速</strong>：<code>max_parallel_replicas</code> 只在报表查询里开；</li>
+<li><strong>扩分片</strong>：停写 → 补数 → 校验 → 切路由。</li>
+</ul>
+<h2 id="六、示例代码-实操步骤"><a href="#六、示例代码-实操步骤" class="headerlink" title="六、示例代码&#x2F;实操步骤"></a>六、示例代码&#x2F;实操步骤</h2><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 1. 集群建表</span>
+<span class="token keyword">CREATE</span> <span class="token keyword">TABLE</span> orders_local <span class="token keyword">ON</span> CLUSTER cluster_2s_2r <span class="token punctuation">(</span>
+    id UInt64<span class="token punctuation">,</span> uid UInt64<span class="token punctuation">,</span> amount <span class="token keyword">Decimal</span><span class="token punctuation">(</span><span class="token number">18</span><span class="token punctuation">,</span><span class="token number">2</span><span class="token punctuation">)</span><span class="token punctuation">,</span> dt <span class="token keyword">Date</span>
+<span class="token punctuation">)</span> <span class="token keyword">ENGINE</span> <span class="token operator">=</span> ReplicatedMergeTree<span class="token punctuation">(</span><span class="token string">'/clickhouse/tables/&#123;shard&#125;/orders'</span><span class="token punctuation">,</span> <span class="token string">'&#123;replica&#125;'</span><span class="token punctuation">)</span>
+<span class="token keyword">ORDER</span> <span class="token keyword">BY</span> <span class="token punctuation">(</span>id<span class="token punctuation">)</span> <span class="token keyword">PARTITION</span> <span class="token keyword">BY</span> toYYYYMM<span class="token punctuation">(</span>dt<span class="token punctuation">)</span><span class="token punctuation">;</span>
+
+<span class="token keyword">CREATE</span> <span class="token keyword">TABLE</span> orders <span class="token keyword">ON</span> CLUSTER cluster_2s_2r <span class="token keyword">AS</span> orders_local
+<span class="token keyword">ENGINE</span> <span class="token operator">=</span> <span class="token keyword">Distributed</span><span class="token punctuation">(</span>cluster_2s_2r<span class="token punctuation">,</span> analytics<span class="token punctuation">,</span> orders_local<span class="token punctuation">,</span> cityHash64<span class="token punctuation">(</span>uid<span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+
+<span class="token comment">-- 2. 检查 DDL 是否全部完成</span>
+<span class="token keyword">SELECT</span> host<span class="token punctuation">,</span> <span class="token keyword">status</span><span class="token punctuation">,</span> exception_text <span class="token keyword">FROM</span> system<span class="token punctuation">.</span>distributed_ddl_queue
+<span class="token keyword">WHERE</span> entry <span class="token operator">=</span> <span class="token punctuation">(</span><span class="token keyword">SELECT</span> <span class="token function">max</span><span class="token punctuation">(</span>entry<span class="token punctuation">)</span> <span class="token keyword">FROM</span> system<span class="token punctuation">.</span>distributed_ddl_queue<span class="token punctuation">)</span><span class="token punctuation">;</span>
+
+<span class="token comment">-- 3. 一致性写入</span>
+<span class="token keyword">SET</span> insert_quorum <span class="token operator">=</span> <span class="token number">2</span><span class="token punctuation">;</span>
+<span class="token keyword">INSERT</span> <span class="token keyword">INTO</span> orders_local <span class="token keyword">VALUES</span> <span class="token punctuation">(</span><span class="token number">1</span><span class="token punctuation">,</span> <span class="token number">1001</span><span class="token punctuation">,</span> <span class="token number">99.00</span><span class="token punctuation">,</span> today<span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+
+<span class="token comment">-- 4. 并行读</span>
+<span class="token keyword">SET</span> max_parallel_replicas <span class="token operator">=</span> <span class="token number">3</span><span class="token punctuation">,</span> enable_parallel_replicas <span class="token operator">=</span> <span class="token number">1</span><span class="token punctuation">;</span>
+<span class="token keyword">SELECT</span> <span class="token function">count</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">,</span> <span class="token function">sum</span><span class="token punctuation">(</span>amount<span class="token punctuation">)</span> <span class="token keyword">FROM</span> orders <span class="token keyword">WHERE</span> dt <span class="token operator">>=</span> today<span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">-</span> <span class="token number">30</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="Java-侧怎么落地"><a href="#Java-侧怎么落地" class="headerlink" title="Java 侧怎么落地"></a>Java 侧怎么落地</h3><pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token comment">// 读写分离：写入连本地表所在节点（或 Distributed），读取连负载均衡地址</span>
+<span class="token comment">// 一致性要求高的查询，在 SQL 末尾追加 SETTINGS</span>
+<span class="token class-name">String</span> sql <span class="token operator">=</span> <span class="token string">"SELECT sum(amount) FROM orders WHERE dt = today() "</span>
+           <span class="token operator">+</span> <span class="token string">"SETTINGS select_sequential_consistency = 1"</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>工程结论（非官方原文）：<code>select_sequential_consistency</code> 不要全局打开，只在「刚写完立刻要读」的对账接口上按查询开启，否则整体延迟会被抬高。</p>
+<h2 id="七、常见坑"><a href="#七、常见坑" class="headerlink" title="七、常见坑"></a>七、常见坑</h2><ol>
+<li><strong><code>ON CLUSTER</code> 成功但表没建全</strong>：没查 <code>distributed_ddl_queue</code>；</li>
+<li><strong><code>Distributed</code> 表当存储表用</strong>：它不存数据，副本数不等于冗余；</li>
+<li><strong>以为分片间会复制</strong>：永不复制，跨分片只能查询聚合；</li>
+<li><strong>扩容后期望自动再平衡</strong>：不会，需要自己补数；</li>
+<li><strong><code>max_parallel_replicas</code> 全局开</strong>：小查询被协调开销拖慢；</li>
+<li><strong><code>insert_quorum</code> 设成副本数</strong>：任一副本抖动就写失败，通常设「多数」。</li>
+</ol>
+<h2 id="八、版本差异"><a href="#八、版本差异" class="headerlink" title="八、版本差异"></a>八、版本差异</h2><ul>
+<li>分布式 DDL 走 Keeper 自 20.x 起成为标准；</li>
+<li>parallel replicas 在 23.x 后逐步成熟，26.x 的设置名与启用方式有变化（<code>enable_parallel_replicas</code> 等），<strong>以当前版本 settings 文档为准</strong>；</li>
+<li>26.x 对 <code>max_parallel_replicas</code> 与 <code>FINAL</code> 的交互有修复，跨大版本升级需回归测试。</li>
+</ul>
+<h2 id="九、课后小结"><a href="#九、课后小结" class="headerlink" title="九、课后小结"></a>九、课后小结</h2><ol>
+<li>三层：拓扑配置、Distributed 路由、本地复制表；</li>
+<li><code>ON CLUSTER</code> 是异步队列，必查执行结果；</li>
+<li>一致性三种语义，默认最终一致；</li>
+<li>parallel replicas 只适合大范围扫描；</li>
+<li>扩容不自动再平衡。</li>
+</ol>
+<h2 id="十、思考题"><a href="#十、思考题" class="headerlink" title="十、思考题"></a>十、思考题</h2><ol>
+<li><code>ON CLUSTER</code> 返回成功是否代表所有节点都建好了表？<br><strong>参考回答</strong>：不代表，它把任务写入队列异步执行，必须查 <code>system.distributed_ddl_queue</code> 的最终状态。</li>
+<li><code>insert_quorum = 3</code> 在 2 副本集群上会怎样？<br><strong>参考回答</strong>：永远无法满足，写入会超时失败；quorum 不能超过副本数，通常取多数。</li>
+<li>为什么 <code>Distributed</code> 写入存在「成功但未全部到达」的窗口？<br><strong>参考回答</strong>：写入先落 initiator 本地，再后台异步转发到各分片，客户端收到的是本地落盘成功。</li>
+<li>parallel replicas 为什么不适合点查？<br><strong>参考回答</strong>：需要 coordinator 切分任务、汇总结果，额外的协调与网络开销大于并行扫描带来的收益。</li>
+</ol>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>集群部署：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/architecture/cluster-deployment">https://clickhouse.com/docs/architecture/cluster-deployment</a></li>
+<li>Distributed：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/engines/table-engines/special/distributed">https://clickhouse.com/docs/engines/table-engines/special/distributed</a></li>
+<li>复制：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/architecture/replication">https://clickhouse.com/docs/architecture/replication</a></li>
+<li>system.distributed_ddl_queue：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/operations/system-tables/distributed_ddl_queue">https://clickhouse.com/docs/operations/system-tables/distributed_ddl_queue</a></li>
+<li>settings：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/operations/settings/settings">https://clickhouse.com/docs/operations/settings/settings</a></li>
+</ul>
+<p>上一篇：<a href="/2027/02/09/database/clickhouse/ch-63-replication/">CH63 复制：ReplicatedMergeTree 与复制队列</a> ｜ 下一篇：<a href="/2027/02/11/database/clickhouse/ch-65-backup/">CH65 备份恢复</a> ｜ <a href="/2026/12/08/database/clickhouse/ch-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

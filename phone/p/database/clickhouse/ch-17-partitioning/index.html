@@ -1,0 +1,337 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>ch-17-分区键与分区裁剪 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-12-25</span>
+  </div>
+
+  <h1 class="mb-title">ch-17-分区键与分区裁剪</h1>
+  <div class="mb-sub">
+    分类：database · clickhouse
+     ｜ 标签：ClickHouse
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-clickhouse"></div>
+
+<h1 id="分区键与分区裁剪"><a href="#分区键与分区裁剪" class="headerlink" title="分区键与分区裁剪"></a>分区键与分区裁剪</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/clickhouse/ch-17-partitioning.svg" alt="分区裁剪示意"></p>
+<p><em>分区裁剪是 ClickHouse 最便宜的一层优化｜依据官方 PARTITION BY 文档自绘</em></p>
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>说清分区与 part 的关系，以及「分区不能跨 part」的原因；</li>
+<li>会选分区键：按月、按天，别按高基数列；</li>
+<li>知道有哪些写法会让分区裁剪失效。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><p>CH16 的排序键。分区是第一层裁剪（跳目录），排序键是第二层（跳 granule）。</p>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>官方对分区的说明要点：</p>
+<ul>
+<li><code>PARTITION BY</code> 接受一个表达式，结果是分区标识；</li>
+<li>分区名由表达式值生成，例如 <code>toYYYYMM(ts)</code> 得到 <code>202612</code>；</li>
+<li>不同分区的数据<strong>不会被合并到一起</strong>；</li>
+<li>分区数量会影响元数据规模与写入性能。</li>
+</ul>
+<p>官方在分区相关文档中还提醒：分区不是越细越好，<code>PARTITION BY</code> 的基数要与数据量和查询模式匹配。</p>
+<div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">分区粒度</div><div class="grid-cell">每分区数据量</div><div class="grid-cell">适用</div></div><div class="grid-row"><div class="grid-cell">按月</div><div class="grid-cell">几十 GB ~ 几 TB</div><div class="grid-cell">大多数业务，默认选择</div></div><div class="grid-row"><div class="grid-cell">按天</div><div class="grid-cell">数百 GB 以上</div><div class="grid-cell">单日量极大、需要按天删</div></div><div class="grid-row"><div class="grid-cell">按小时</div><div class="grid-cell">—</div><div class="grid-cell">几乎不推荐，元数据会爆</div></div><div class="grid-row"><div class="grid-cell">按高基数列</div><div class="grid-cell">—</div><div class="grid-cell">禁止</div></div></div>
+
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-裁剪为什么便宜"><a href="#1-裁剪为什么便宜" class="headerlink" title="1. 裁剪为什么便宜"></a>1. 裁剪为什么便宜</h3><p>分区在磁盘上是独立目录。查询带分区条件时，优化器先算出需要碰哪些分区，其余的目录连元数据都不读。相比读 granule，这层裁剪几乎是零成本。</p>
+<h3 id="2-什么时候裁剪会失效"><a href="#2-什么时候裁剪会失效" class="headerlink" title="2. 什么时候裁剪会失效"></a>2. 什么时候裁剪会失效</h3><ul>
+<li><strong><code>WHERE</code> 里没有分区键</strong>；</li>
+<li><strong>分区键被函数包住</strong>：<code>WHERE toYYYYMM(ts) = 202612</code> 通常可以推导，但 <code>WHERE toString(ts) LIKE &#39;2026-12%&#39;</code> 基本不行；</li>
+<li><strong>用非常量表达式</strong>：<code>WHERE toYYYYMM(ts) = toYYYYMM(now() - INTERVAL 1 MONTH)</code> 需要优化器能做常量折叠，复杂表达式不保证；</li>
+<li><strong>跨分区 <code>IN</code></strong>：<code>WHERE toYYYYMM(ts) IN (202611, 202612)</code> 一般可以，但分区数多时列表开销上升。</li>
+</ul>
+<p>工程结论，非官方原文：直接用时间范围条件 <code>WHERE ts &gt;= &#39;2026-12-01&#39; AND ts &lt; &#39;2027-01-01&#39;</code> 最稳，让优化器自己推分区。</p>
+<h3 id="3-分区数与-part-数的乘法关系"><a href="#3-分区数与-part-数的乘法关系" class="headerlink" title="3. 分区数与 part 数的乘法关系"></a>3. 分区数与 part 数的乘法关系</h3><p>总 part 数 ≈ 分区数 × 每分区 part 数。分区多 → part 基数大 → 后台合并压力大 → 更容易触发 <code>too many parts</code>。所以「按天分区 + 每秒写入」是最容易出事的组合。</p>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ol>
+<li><strong>日志类</strong>：按月分区，TTL 保留 6~12 个月；</li>
+<li><strong>超大规模埋点</strong>：按天分区，每分区 1~5 亿行；</li>
+<li><strong>需要按时区切天</strong>：先确认时间列时区（CH09），否则分区边界会错；</li>
+<li><strong>历史数据归档</strong>：按年分区 + <code>TO VOLUME</code> 迁冷盘；</li>
+<li><strong>多租户</strong>：不要把 <code>tenant_id</code> 放进分区键，放进排序键。</li>
+</ol>
+<h2 id="六、示例代码-实操步骤"><a href="#六、示例代码-实操步骤" class="headerlink" title="六、示例代码&#x2F;实操步骤"></a>六、示例代码&#x2F;实操步骤</h2><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">CREATE</span> <span class="token keyword">TABLE</span> demo<span class="token punctuation">.</span>logs
+<span class="token punctuation">(</span>
+    ts    <span class="token keyword">DateTime</span><span class="token punctuation">,</span>
+    <span class="token keyword">level</span> LowCardinality<span class="token punctuation">(</span>String<span class="token punctuation">)</span><span class="token punctuation">,</span>
+    msg   String
+<span class="token punctuation">)</span>
+<span class="token keyword">ENGINE</span> <span class="token operator">=</span> MergeTree
+<span class="token keyword">PARTITION</span> <span class="token keyword">BY</span> toYYYYMM<span class="token punctuation">(</span>ts<span class="token punctuation">)</span>
+<span class="token keyword">ORDER</span> <span class="token keyword">BY</span> <span class="token punctuation">(</span><span class="token keyword">level</span><span class="token punctuation">,</span> ts<span class="token punctuation">)</span><span class="token punctuation">;</span>
+
+<span class="token comment">-- 看每个分区的 part 数</span>
+<span class="token keyword">SELECT</span> <span class="token keyword">partition</span><span class="token punctuation">,</span> <span class="token function">count</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token keyword">AS</span> parts<span class="token punctuation">,</span> <span class="token function">sum</span><span class="token punctuation">(</span><span class="token keyword">rows</span><span class="token punctuation">)</span> <span class="token keyword">AS</span> <span class="token keyword">rows</span>
+<span class="token keyword">FROM</span> system<span class="token punctuation">.</span>parts
+<span class="token keyword">WHERE</span> <span class="token keyword">database</span><span class="token operator">=</span><span class="token string">'demo'</span> <span class="token operator">AND</span> <span class="token keyword">table</span><span class="token operator">=</span><span class="token string">'logs'</span> <span class="token operator">AND</span> active
+<span class="token keyword">GROUP</span> <span class="token keyword">BY</span> <span class="token keyword">partition</span> <span class="token keyword">ORDER</span> <span class="token keyword">BY</span> <span class="token keyword">partition</span> <span class="token keyword">DESC</span><span class="token punctuation">;</span>
+
+<span class="token comment">-- 验证裁剪</span>
+<span class="token keyword">EXPLAIN</span> indexes <span class="token operator">=</span> <span class="token number">1</span>
+<span class="token keyword">SELECT</span> <span class="token function">count</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token keyword">FROM</span> demo<span class="token punctuation">.</span>logs <span class="token keyword">WHERE</span> ts <span class="token operator">>=</span> <span class="token string">'2026-12-01'</span> <span class="token operator">AND</span> ts <span class="token operator">&lt;</span> <span class="token string">'2027-01-01'</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 直接按分区删除（比 DELETE 轻）</span>
+<span class="token keyword">ALTER</span> <span class="token keyword">TABLE</span> demo<span class="token punctuation">.</span>logs <span class="token keyword">DROP</span> <span class="token keyword">PARTITION</span> <span class="token string">'202601'</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<h3 id="Java-侧怎么落地"><a href="#Java-侧怎么落地" class="headerlink" title="Java 侧怎么落地"></a>Java 侧怎么落地</h3><p>删除历史数据优先用 <code>DROP PARTITION</code>，不要用 <code>ALTER ... DELETE</code>（mutation 要重写 part）。定时任务的写法建议是「算出要删的分区名列表，逐个 DROP」，幂等且可重试。</p>
+<h2 id="七、常见坑"><a href="#七、常见坑" class="headerlink" title="七、常见坑"></a>七、常见坑</h2><ol>
+<li><strong>按 <code>toDate(ts)</code> 分区但数据按秒</strong>：分区内 part 太多；</li>
+<li><strong>分区键用字符串截取</strong>：<code>substring(ts, 1, 7)</code> 无法稳定推导，裁剪失效；</li>
+<li><strong>一年 365 个分区 × 每分区 50 个 part</strong>：元数据与合并都不堪重负；</li>
+<li><strong>时区不一致导致分区错位</strong>：UTC 与本地时区混用；</li>
+<li><strong><code>DROP PARTITION</code> 写错名字</strong>：直接报错，但脚本里循环删要注意幂等。</li>
+</ol>
+<h2 id="八、版本差异"><a href="#八、版本差异" class="headerlink" title="八、版本差异"></a>八、版本差异</h2><ul>
+<li><strong>26.x</strong>：分区裁剪与 <code>minmax</code> 索引的推导能力随版本增强，具体以 <code>EXPLAIN indexes = 1</code> 实测为准；</li>
+<li><strong>26.5 起</strong>：<code>date_time_input_format</code> 默认 <code>best_effort</code>，字符串时间边界值更宽松，但也可能让「本该报错的脏数据」进入分区，导入侧要注意校验；</li>
+<li><strong>本文基线</strong>：26.8 LTS。</li>
+</ul>
+<h2 id="九、课后小结"><a href="#九、课后小结" class="headerlink" title="九、课后小结"></a>九、课后小结</h2><ul>
+<li>分区是第一层裁剪，按目录跳过，成本极低；</li>
+<li>分区键按月或按天，基数必须可控；</li>
+<li>一个 part 只属于一个分区，分区之间不合并；</li>
+<li>时间范围条件最稳，别用函数包住分区键；</li>
+<li>删历史数据用 <code>DROP PARTITION</code>，不用 mutation。</li>
+</ul>
+<h2 id="十、思考题"><a href="#十、思考题" class="headerlink" title="十、思考题"></a>十、思考题</h2><ol>
+<li><p>为什么 <code>PARTITION BY user_id</code> 是灾难？</p>
+<p><strong>参考回答</strong>：每个不同 user_id 都会生成一个分区目录，百万用户就是百万分区，元数据、文件句柄、合并调度全部爆炸。分区键必须是低基数、可枚举的维度。</p>
+</li>
+<li><p><code>WHERE toYYYYMM(ts) = 202612</code> 与 <code>WHERE ts &gt;= &#39;2026-12-01&#39;</code> 哪个更安全？</p>
+<p><strong>参考回答</strong>：后者。范围条件直接作用在分区键的源列上，优化器一定能推导出分区区间；前者依赖函数等价推导，虽然多数版本支持，但写法一旦变成 <code>toString(ts) LIKE ...</code> 就会失效。</p>
+</li>
+<li><p>分区越多，为什么写入越容易报 <code>too many parts</code>？</p>
+<p><strong>参考回答</strong>：一次写入跨多个分区就会拆成多个 part，分区数放大了单次写入产生的 part 数量；同时后台合并是按分区分组进行的，分区多意味着并行合并的组更多、单组吞吐更低，积压更快。</p>
+</li>
+<li><p><code>DROP PARTITION</code> 与 <code>ALTER TABLE DELETE</code> 的本质区别是什么？</p>
+<p><strong>参考回答</strong>：前者是元数据操作，直接把整个分区目录标记删除，几乎瞬时；后者是 mutation，要重写受影响的 part，是重量级异步任务。</p>
+</li>
+</ol>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>MergeTree 分区：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/engines/table-engines/mergetree-family/custom-partitioning-key">https://clickhouse.com/docs/engines/table-engines/mergetree-family/custom-partitioning-key</a></li>
+<li>ALTER … DROP PARTITION：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/sql-reference/statements/alter/partition">https://clickhouse.com/docs/sql-reference/statements/alter/partition</a></li>
+<li>EXPLAIN：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/sql-reference/statements/explain">https://clickhouse.com/docs/sql-reference/statements/explain</a></li>
+</ul>
+<p>上一篇：<a href="/2026/12/24/database/clickhouse/ch-16-sorting-key/">CH16 排序键与稀疏索引</a> ｜ 下一篇：<a href="/2026/12/26/database/clickhouse/ch-18-skipping-index/">CH18 跳数索引</a> ｜ <a href="/2026/12/08/database/clickhouse/ch-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

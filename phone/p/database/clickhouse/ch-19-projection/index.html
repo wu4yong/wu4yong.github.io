@@ -1,0 +1,343 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>ch-19-Projection 与物化列 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-12-27</span>
+  </div>
+
+  <h1 class="mb-title">ch-19-Projection 与物化列</h1>
+  <div class="mb-sub">
+    分类：database · clickhouse
+     ｜ 标签：ClickHouse
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-clickhouse"></div>
+
+<h1 id="Projection-与物化列：三种「提前算好」"><a href="#Projection-与物化列：三种「提前算好」" class="headerlink" title="Projection 与物化列：三种「提前算好」"></a>Projection 与物化列：三种「提前算好」</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/clickhouse/ch-19-projection.svg" alt="Projection 与三种物化列"></p>
+<p><em>一个换排序，两个换计算时机｜依据官方 Projection 与默认值表达式文档自绘</em></p>
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>说清 Projection 是「part 内的另一张匿名表」，以及它如何被自动命中；</li>
+<li>分清 <code>MATERIALIZED</code>、<code>ALIAS</code>、<code>EPHEMERAL</code> 三种列的行为差异；</li>
+<li>按「成本 &#x2F; 收益」判断该用哪一种，而不是全都上。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><p>CH16 排序键、CH17 分区。这一讲是「一套数据、多种读法」的解法。</p>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p><strong>Projection</strong>：官方说明它存储在 part 目录内，本质是一张由定义查询生成的匿名 MergeTree 子表：</p>
+<blockquote>
+<p>Projections are stored inside the part directory. It’s similar to an index but contains a subdirectory that stores an anonymous <code>MergeTree</code> table’s part. The table is induced by the definition query of the projection. If there is a <code>GROUP BY</code> clause, the underlying storage engine becomes <code>AggregatingMergeTree</code> … If there is an <code>ORDER BY</code> clause, the <code>MergeTree</code> table uses it as its primary key expression.</p>
+</blockquote>
+<p><strong>三种列</strong>：</p>
+<ul>
+<li><code>MATERIALIZED expr</code>：插入时计算并落盘；<code>SELECT *</code> 不返回它，必须显式点名；</li>
+<li><code>ALIAS expr</code>：不落盘，查询时按表达式计算；</li>
+<li><code>EPHEMERAL</code>：既不落盘也不能直接查询，只能被其他列的默认值表达式引用。</li>
+</ul>
+<div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">机制</div><div class="grid-cell">是否落盘</div><div class="grid-cell">查询命中方式</div><div class="grid-cell">代价</div></div><div class="grid-row"><div class="grid-cell">Projection</div><div class="grid-cell">是（part 内子表）</div><div class="grid-cell">优化器自动改写</div><div class="grid-cell">写入与合并多写一份</div></div><div class="grid-row"><div class="grid-cell">MATERIALIZED</div><div class="grid-cell">是</div><div class="grid-cell">显式点名列</div><div class="grid-cell">写入时算一次</div></div><div class="grid-row"><div class="grid-cell">ALIAS</div><div class="grid-cell">否</div><div class="grid-cell">显式点名或用于过滤</div><div class="grid-cell">每次查询都算</div></div><div class="grid-row"><div class="grid-cell">EPHEMERAL</div><div class="grid-cell">否</div><div class="grid-cell">不能直接查</div><div class="grid-cell">只作中间字段</div></div></div>
+
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-Projection-怎么被自动用上"><a href="#1-Projection-怎么被自动用上" class="headerlink" title="1. Projection 怎么被自动用上"></a>1. Projection 怎么被自动用上</h3><p>建 projection 时给它一个 <code>SELECT</code>（可带 <code>GROUP BY</code>、<code>ORDER BY</code>）。查询到来后，优化器判断原查询能否用投影的结果回答，能则改写成读投影的 part。</p>
+<p>好处是 SQL 不用改，坏处是<strong>不可见</strong>：不看 <code>system.projection_parts</code> 根本不知道命中了没有，容易以为「加了就快」。</p>
+<h3 id="2-MATERIALIZED-与-ALIAS-的分界"><a href="#2-MATERIALIZED-与-ALIAS-的分界" class="headerlink" title="2. MATERIALIZED 与 ALIAS 的分界"></a>2. MATERIALIZED 与 ALIAS 的分界</h3><p>判断标准只有一个：<strong>这个表达式算得贵不贵、用得频不频繁</strong>。</p>
+<ul>
+<li>正则解析、JSON 取值、复杂字符串拼接：用 <code>MATERIALIZED</code> 落盘；</li>
+<li>简单的算术（<code>price * qty</code>）：用 <code>ALIAS</code> 即可，省存储；</li>
+<li>只想在默认值里引用的中间量：<code>EPHEMERAL</code>。</li>
+</ul>
+<h3 id="3-三者共同的问题：写入放大"><a href="#3-三者共同的问题：写入放大" class="headerlink" title="3. 三者共同的问题：写入放大"></a>3. 三者共同的问题：写入放大</h3><p>Projection 与 MATERIALIZED 都会让每次写入多干活、每次合并多写一份数据。数据量大时要算清楚：省下的查询时间是否值得多出来的写入与存储。</p>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ol>
+<li><strong>同一张表既要按用户查又要按商品查</strong>：主键按用户，Projection 按商品；</li>
+<li><strong>报表固定按天聚合</strong>：Projection 带 <code>GROUP BY toDate(ts)</code>，查询自动命中；</li>
+<li><strong>频繁解析 URL</strong>：<code>MATERIALIZED domain</code>；</li>
+<li><strong>金额小计</strong>：<code>ALIAS amount * qty</code>；</li>
+<li><strong>多步默认值</strong>：<code>EPHEMERAL</code> 承接中间结果。</li>
+</ol>
+<h2 id="六、示例代码-实操步骤"><a href="#六、示例代码-实操步骤" class="headerlink" title="六、示例代码&#x2F;实操步骤"></a>六、示例代码&#x2F;实操步骤</h2><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">CREATE</span> <span class="token keyword">TABLE</span> demo<span class="token punctuation">.</span>events
+<span class="token punctuation">(</span>
+    ts       <span class="token keyword">DateTime</span><span class="token punctuation">,</span>
+    user_id  UInt64<span class="token punctuation">,</span>
+    item_id  UInt64<span class="token punctuation">,</span>
+    url      String<span class="token punctuation">,</span>
+    domain   String MATERIALIZED domain<span class="token punctuation">(</span>url<span class="token punctuation">)</span><span class="token punctuation">,</span>
+    PROJECTION by_item <span class="token punctuation">(</span><span class="token keyword">SELECT</span> <span class="token operator">*</span> <span class="token keyword">ORDER</span> <span class="token keyword">BY</span> item_id<span class="token punctuation">,</span> ts<span class="token punctuation">)</span>
+<span class="token punctuation">)</span>
+<span class="token keyword">ENGINE</span> <span class="token operator">=</span> MergeTree
+<span class="token keyword">PARTITION</span> <span class="token keyword">BY</span> toYYYYMM<span class="token punctuation">(</span>ts<span class="token punctuation">)</span>
+<span class="token keyword">ORDER</span> <span class="token keyword">BY</span> <span class="token punctuation">(</span>user_id<span class="token punctuation">,</span> ts<span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 查 item_id 时优化器可以走 projection</span>
+<span class="token keyword">EXPLAIN</span> indexes <span class="token operator">=</span> <span class="token number">1</span> <span class="token keyword">SELECT</span> <span class="token function">count</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token keyword">FROM</span> demo<span class="token punctuation">.</span>events <span class="token keyword">WHERE</span> item_id <span class="token operator">=</span> <span class="token number">99</span><span class="token punctuation">;</span>
+
+<span class="token comment">-- 看 projection 的 part</span>
+<span class="token keyword">SELECT</span> name<span class="token punctuation">,</span> <span class="token keyword">rows</span><span class="token punctuation">,</span> formatReadableSize<span class="token punctuation">(</span>bytes_on_disk<span class="token punctuation">)</span> <span class="token keyword">AS</span> size
+<span class="token keyword">FROM</span> system<span class="token punctuation">.</span>projection_parts
+<span class="token keyword">WHERE</span> <span class="token keyword">database</span><span class="token operator">=</span><span class="token string">'demo'</span> <span class="token operator">AND</span> <span class="token keyword">table</span><span class="token operator">=</span><span class="token string">'events'</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 聚合型 projection</span>
+<span class="token keyword">ALTER</span> <span class="token keyword">TABLE</span> demo<span class="token punctuation">.</span>events
+<span class="token keyword">ADD</span> PROJECTION pv_by_day <span class="token punctuation">(</span><span class="token keyword">SELECT</span> toDate<span class="token punctuation">(</span>ts<span class="token punctuation">)</span> <span class="token keyword">AS</span> d<span class="token punctuation">,</span> <span class="token function">count</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token keyword">AS</span> pv <span class="token keyword">GROUP</span> <span class="token keyword">BY</span> d<span class="token punctuation">)</span><span class="token punctuation">;</span>
+
+<span class="token keyword">ALTER</span> <span class="token keyword">TABLE</span> demo<span class="token punctuation">.</span>events MATERIALIZE PROJECTION pv_by_day<span class="token punctuation">;</span>  <span class="token comment">-- 重写历史 part</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="Java-侧怎么落地"><a href="#Java-侧怎么落地" class="headerlink" title="Java 侧怎么落地"></a>Java 侧怎么落地</h3><p>加了 projection 后，应用层 SQL 不需要改；但索引&#x2F;投影变更属于 DDL，发布窗口要避开写入高峰，<code>MATERIALIZE PROJECTION</code> 在大表上是一次全量重写。</p>
+<h2 id="七、常见坑"><a href="#七、常见坑" class="headerlink" title="七、常见坑"></a>七、常见坑</h2><ol>
+<li><strong>以为 projection 会自动建历史数据</strong>：新加的要 <code>MATERIALIZE</code>；</li>
+<li><strong>建了多个 projection</strong>：写入与合并成倍放大；</li>
+<li><strong><code>SELECT *</code> 拿不到 MATERIALIZED 列</strong>：业务代码报「列不存在」；</li>
+<li><strong>用 ALIAS 做高频复杂计算</strong>：每次查询都重算，CPU 白烧；</li>
+<li><strong>拿 projection 当物化视图用</strong>：跨表聚合要靠物化视图（M6），projection 只作用在本表。</li>
+</ol>
+<h2 id="八、版本差异"><a href="#八、版本差异" class="headerlink" title="八、版本差异"></a>八、版本差异</h2><ul>
+<li><strong>26.x</strong>：<code>system.projection_parts</code> 字段随版本细化；projection 的自动改写能力持续增强，以 <code>EXPLAIN</code> 实测为准；</li>
+<li><strong>26.5 起</strong>：<code>CREATE OR REPLACE MATERIALIZED VIEW</code> 支持原子替换，与本讲的 materialize 思路互补；</li>
+<li><strong>本文基线</strong>：26.8 LTS。</li>
+</ul>
+<h2 id="九、课后小结"><a href="#九、课后小结" class="headerlink" title="九、课后小结"></a>九、课后小结</h2><ul>
+<li>Projection 是 part 内的匿名子表，可换排序或预聚合，查询自动命中；</li>
+<li><code>MATERIALIZED</code> 落盘、<code>ALIAS</code> 不算存储、<code>EPHEMERAL</code> 只做中间量；</li>
+<li>三者都会放大写入与合并成本，先量化再上；</li>
+<li>新增 projection 必须 <code>MATERIALIZE</code> 才覆盖历史；</li>
+<li>跨表聚合找物化视图，不要指望 projection。</li>
+</ul>
+<h2 id="十、思考题"><a href="#十、思考题" class="headerlink" title="十、思考题"></a>十、思考题</h2><ol>
+<li><p>为什么 projection 能被自动使用，而物化视图不能？</p>
+<p><strong>参考回答</strong>：projection 与原表共享同一份数据语义，只是换了一种排序&#x2F;聚合视图，优化器可以安全改写；物化视图是独立的目标表，数据可能滞后、可能只覆盖部分历史，自动改写会改变结果语义。</p>
+</li>
+<li><p><code>MATERIALIZED</code> 列与普通列 + 定时任务计算，怎么选？</p>
+<p><strong>参考回答</strong>：<code>MATERIALIZED</code> 在写入路径上保证一致性，无延迟、无额外调度；缺点是表达式变更要重建列。定时任务适合跨表、需要外部依赖的计算。单表内的确定性表达式优先 <code>MATERIALIZED</code>。</p>
+</li>
+<li><p>Projection 加了 <code>GROUP BY</code> 之后，底层变成什么引擎？</p>
+<p><strong>参考回答</strong>：官方说明会变成 <code>AggregatingMergeTree</code> 语义，聚合函数被转换成 <code>AggregateFunction</code> 状态，查询时再合并。这也是为什么它能回答聚合查询。</p>
+</li>
+<li><p>一张日增 5 亿行的表，能不能加三个 projection？</p>
+<p><strong>参考回答</strong>：风险很高。每个 projection 都要在写入与合并时额外写一份数据，三份等于写入放大数倍，合并时间与磁盘占用同步上升。应先评估收益，优先保留一个收益最大的，其余用物化视图或预聚合表替代。</p>
+</li>
+</ol>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>Projection：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/engines/table-engines/mergetree-family/mergetree#projection">https://clickhouse.com/docs/engines/table-engines/mergetree-family/mergetree#projection</a></li>
+<li>默认值表达式（DEFAULT&#x2F;MATERIALIZED&#x2F;ALIAS&#x2F;EPHEMERAL）：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/sql-reference/statements/create/table">https://clickhouse.com/docs/sql-reference/statements/create/table</a></li>
+<li>system.projection_parts：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/operations/system-tables/projection_parts">https://clickhouse.com/docs/operations/system-tables/projection_parts</a></li>
+</ul>
+<p>上一篇：<a href="/2026/12/26/database/clickhouse/ch-18-skipping-index/">CH18 跳数索引</a> ｜ 下一篇：<a href="/2026/12/28/database/clickhouse/ch-20-ttl/">CH20 TTL</a> ｜ <a href="/2026/12/08/database/clickhouse/ch-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

@@ -1,0 +1,354 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>ch-57-Formats格式与schema推断 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2027-02-03</span>
+  </div>
+
+  <h1 class="mb-title">ch-57-Formats格式与schema推断</h1>
+  <div class="mb-sub">
+    分类：database · clickhouse
+     ｜ 标签：ClickHouse
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-clickhouse"></div>
+
+<h1 id="Formats：格式族与-schema-推断"><a href="#Formats：格式族与-schema-推断" class="headerlink" title="Formats：格式族与 schema 推断"></a>Formats：格式族与 schema 推断</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/clickhouse/ch-57-formats.svg" alt="Formats"></p>
+<p><em>格式决定解析成本，也决定能不能容忍脏数据｜依据 ClickHouse 官方 Formats 文档自绘</em></p>
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>掌握格式的三分类：行式、列式、单文档；</li>
+<li>知道 <code>CSVWithNames</code>、<code>JSONEachRow</code>、<code>Native</code>、<code>Parquet</code> 各自的取舍；</li>
+<li>会用 <code>input_format_*</code> 系列设置处理表头、多余字段、类型不符。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><p>CH56 写入链路、CH06 数据类型、CH54 表函数（<code>s3()</code> 里必须带格式）。</p>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>官方 Formats 文档把格式按「数据组织方式」分类，并明确每个格式是否支持 <code>INSERT</code>、<code>SELECT</code> 两个方向（少数只支持单向）。</p>
+<div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">类别</div><div class="grid-cell">格式</div><div class="grid-cell">特点</div><div class="grid-cell">典型用途</div></div><div class="grid-row"><div class="grid-cell"><hr></div><div class="grid-cell"><hr></div><div class="grid-cell"><hr></div><div class="grid-cell"><hr></div></div><div class="grid-row"><div class="grid-cell">行式</div><div class="grid-cell"><code>CSV</code>、<code>CSVWithNames</code>、<code>TSV</code>、<code>TSVWithNames</code></div><div class="grid-cell">人可读，按行解析</div><div class="grid-cell">外部系统交换、Excel 导出</div></div><div class="grid-row"><div class="grid-cell">行式</div><div class="grid-cell"><code>JSONEachRow</code>、<code>JSONCompactEachRow</code></div><div class="grid-cell">一行一对象，字段名对齐</div><div class="grid-cell">日志、埋点、HTTP 上报</div></div><div class="grid-row"><div class="grid-cell">列式</div><div class="grid-cell"><code>Native</code>、<code>Parquet</code>、<code>ORC</code>、<code>Arrow</code></div><div class="grid-cell">列存 + 携带类型</div><div class="grid-cell">CH 之间传输、数据湖</div></div><div class="grid-row"><div class="grid-cell">单文档</div><div class="grid-cell"><code>JSON</code>、<code>JSONCompact</code>、<code>XML</code></div><div class="grid-cell">整个结果是一个文档</div><div class="grid-cell">小结果集、API 返回</div></div><div class="grid-row"><div class="grid-cell">序列化</div><div class="grid-cell"><code>Protobuf</code>、<code>Avro</code>、<code>CapnProto</code></div><div class="grid-cell">需要 schema</div><div class="grid-cell">Kafka、RPC</div></div></div>
+
+<p>官方对 <code>Native</code> 的说明最值得记：它是 ClickHouse 内部块格式，<strong>类型信息完整、无需解析</strong>，是 CH 与 CH 之间最快的传输格式，但不保证跨大版本兼容（内部块结构可能变）。</p>
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-解析成本从低到高"><a href="#1-解析成本从低到高" class="headerlink" title="1. 解析成本从低到高"></a>1. 解析成本从低到高</h3><div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">格式</div><div class="grid-cell">解析成本</div><div class="grid-cell">原因</div></div><div class="grid-row"><div class="grid-cell"><hr></div><div class="grid-cell"><hr></div><div class="grid-cell"><hr></div></div><div class="grid-row"><div class="grid-cell"><code>Native</code></div><div class="grid-cell">最低</div><div class="grid-cell">二进制列块，直接落盘</div></div><div class="grid-row"><div class="grid-cell"><code>Parquet</code> &#x2F; <code>ORC</code></div><div class="grid-cell">低</div><div class="grid-cell">列存 + 类型元数据，按列解码</div></div><div class="grid-row"><div class="grid-cell"><code>TSV</code></div><div class="grid-cell">中</div><div class="grid-cell">按分隔符切，需类型转换</div></div><div class="grid-row"><div class="grid-cell"><code>CSV</code></div><div class="grid-cell">中高</div><div class="grid-cell">需处理引号、转义、换行</div></div><div class="grid-row"><div class="grid-cell"><code>JSONEachRow</code></div><div class="grid-cell">高</div><div class="grid-cell">逐行 JSON 解析</div></div><div class="grid-row"><div class="grid-cell"><code>JSON</code>（单文档）</div><div class="grid-cell">最高</div><div class="grid-cell">整个文档读入内存再解析</div></div></div>
+
+<p>一个常见误区：以为 JSON 更「现代」就该用 JSON 导入。实际上一亿行日志用 <code>JSONEachRow</code> 导入，CPU 有相当比例花在 JSON 解析上；<strong>能拿 TSV&#x2F;Parquet 就别用 JSON</strong>。</p>
+<h3 id="2-CSV-的四个隐式陷阱"><a href="#2-CSV-的四个隐式陷阱" class="headerlink" title="2. CSV 的四个隐式陷阱"></a>2. CSV 的四个隐式陷阱</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">INSERT</span> <span class="token keyword">INTO</span> t FORMAT CSV<span class="token punctuation">;</span>                    <span class="token comment">-- 无表头，按位置对齐</span>
+<span class="token keyword">INSERT</span> <span class="token keyword">INTO</span> t FORMAT CSVWithNames<span class="token punctuation">;</span>           <span class="token comment">-- 首行是列名，按名字对齐</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<p>官方对 CSV 的说明里有几处细节：</p>
+<ol>
+<li><strong>默认分隔符是逗号</strong>，可用 <code>FORMAT CSVWithNames</code> + <code>format_csv_delimiter</code> 改；</li>
+<li><strong>引号内的逗号与换行</strong>由引号包裹，<code>format_csv_allow_quoted_newlines</code> 控制是否允许跨行字段；</li>
+<li><strong>NULL 的表示</strong>由 <code>format_csv_null_representation</code> 决定，默认是 <code>\N</code>；</li>
+<li><strong>类型不符时</strong>：<code>input_format_csv_use_best_effort_in_schema_inference</code> 之类设置影响推断，写入时类型不符直接报错（不像 JSON 有默认值兜底）。</li>
+</ol>
+<h3 id="3-表头与多余字段的三个开关"><a href="#3-表头与多余字段的三个开关" class="headerlink" title="3. 表头与多余字段的三个开关"></a>3. 表头与多余字段的三个开关</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">SET</span> input_format_with_names_use_header <span class="token operator">=</span> <span class="token number">1</span><span class="token punctuation">;</span>   <span class="token comment">-- 按表头名对列（默认 1）</span>
+<span class="token keyword">SET</span> input_format_skip_unknown_fields <span class="token operator">=</span> <span class="token number">1</span><span class="token punctuation">;</span>     <span class="token comment">-- 跳过表里没有的字段（默认 1）</span>
+<span class="token keyword">SET</span> input_format_null_as_default <span class="token operator">=</span> <span class="token number">1</span><span class="token punctuation">;</span>         <span class="token comment">-- 输入 NULL 时用默认值而非报错</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<p>这三条是「上游加了字段、我这边还没建列」时能不能不炸的关键。默认值在不同版本有调整，<strong>上线前用 <code>SHOW SETTINGS LIKE &#39;input_format%&#39;</code> 核对当前值</strong>，不要照抄博客。</p>
+<h3 id="4-schema-推断"><a href="#4-schema-推断" class="headerlink" title="4. schema 推断"></a>4. schema 推断</h3><p><code>DESCRIBE</code> + 表函数可以在不建表时先看推断结果：</p>
+<pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">DESCRIBE</span> <span class="token keyword">TABLE</span> s3<span class="token punctuation">(</span><span class="token string">'https://bucket/data.parquet'</span><span class="token punctuation">,</span> <span class="token string">'AK'</span><span class="token punctuation">,</span> <span class="token string">'SK'</span><span class="token punctuation">,</span> <span class="token string">'Parquet'</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token keyword">DESCRIBE</span> <span class="token keyword">TABLE</span> <span class="token keyword">file</span><span class="token punctuation">(</span><span class="token string">'sample.csv'</span><span class="token punctuation">,</span> <span class="token string">'CSVWithNames'</span><span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<p>推断规则由 <code>schema_inference_make_columns_nullable</code>（推断出的列是否可空）、<code>schema_inference_use_nulls</code> 等控制。<strong>推断出的类型永远是保守的</strong>：数字可能被推成 <code>String</code>（因为某一列混了脏值），所以生产环境应「先推断 → 人工审 → 显式建表」，而不是直接 <code>CREATE TABLE AS</code>。</p>
+<p>对于 Parquet&#x2F;ORC 这类自带 schema 的格式，推断就是读取文件元数据，几乎不会出错；对于 CSV&#x2F;JSON，推断是<strong>采样</strong>，采样不足就会漏类型。</p>
+<h3 id="5-格式在-HTTP-接口里的位置"><a href="#5-格式在-HTTP-接口里的位置" class="headerlink" title="5. 格式在 HTTP 接口里的位置"></a>5. 格式在 HTTP 接口里的位置</h3><pre class="line-numbers language-bash" data-language="bash"><code class="language-bash"><span class="token comment"># 查询结果格式</span>
+<span class="token function">curl</span> <span class="token string">'http://host:8123/?query=SELECT+1'</span> --data-binary <span class="token string">'FORMAT JSONEachRow'</span>
+
+<span class="token comment"># 写入格式</span>
+<span class="token function">curl</span> <span class="token string">'http://host:8123/?query=INSERT+INTO+t+FORMAT+CSV'</span> --data-binary @data.csv<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>HTTP 接口里格式由 <code>FORMAT</code> 子句或 <code>default_format</code> 参数决定；<code>FORMAT</code> 必须放在语句最后，且 <code>INSERT</code> 的数据体紧随其后。</p>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ul>
+<li><strong>跨库搬数据</strong>：<code>clickhouse-client --query=&quot;SELECT * FROM t FORMAT Native&quot; | clickhouse-client --query=&quot;INSERT INTO t2 FORMAT Native&quot;</code></li>
+<li><strong>给 BI 导出</strong>：<code>FORMAT CSVWithNames</code> 带表头，Excel 直接打开；</li>
+<li><strong>数据湖互通</strong>：<code>Parquet</code> 读写，schema 由文件自带；</li>
+<li><strong>Kafka 消费</strong>：<code>JSONEachRow</code> 最常见，<code>Protobuf</code> 更省带宽但要 schema registry。</li>
+</ul>
+<h2 id="六、示例代码-实操步骤"><a href="#六、示例代码-实操步骤" class="headerlink" title="六、示例代码&#x2F;实操步骤"></a>六、示例代码&#x2F;实操步骤</h2><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 1. CSV 带表头导入，容忍多余字段</span>
+<span class="token keyword">SET</span> input_format_skip_unknown_fields <span class="token operator">=</span> <span class="token number">1</span><span class="token punctuation">;</span>
+<span class="token keyword">INSERT</span> <span class="token keyword">INTO</span> events <span class="token punctuation">(</span>ts<span class="token punctuation">,</span> uid<span class="token punctuation">,</span> ev<span class="token punctuation">)</span>
+<span class="token keyword">FROM</span> <span class="token keyword">INFILE</span> <span class="token string">'events.csv'</span>
+FORMAT CSVWithNames<span class="token punctuation">;</span>
+
+<span class="token comment">-- 2. 先探查再建表</span>
+<span class="token keyword">DESCRIBE</span> <span class="token keyword">TABLE</span> <span class="token keyword">file</span><span class="token punctuation">(</span><span class="token string">'events.csv'</span><span class="token punctuation">,</span> <span class="token string">'CSVWithNames'</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+
+<span class="token comment">-- 3. Native 高速搬运</span>
+<span class="token comment">-- shell:</span>
+<span class="token comment">-- clickhouse-client -q "SELECT * FROM db1.t FORMAT Native" > t.native</span>
+<span class="token comment">-- clickhouse-client -q "INSERT INTO db2.t FORMAT Native" &lt; t.native</span>
+
+<span class="token comment">-- 4. JSONEachRow 写入</span>
+<span class="token keyword">INSERT</span> <span class="token keyword">INTO</span> events FORMAT JSONEachRow
+&#123;<span class="token string">"ts"</span>:<span class="token string">"2027-02-03 10:00:00"</span><span class="token punctuation">,</span><span class="token string">"uid"</span>:<span class="token number">1</span><span class="token punctuation">,</span><span class="token string">"ev"</span>:<span class="token string">"click"</span>&#125;
+&#123;<span class="token string">"ts"</span>:<span class="token string">"2027-02-03 10:00:01"</span><span class="token punctuation">,</span><span class="token string">"uid"</span>:<span class="token number">2</span><span class="token punctuation">,</span><span class="token string">"ev"</span>:<span class="token string">"view"</span>&#125;<span class="token punctuation">;</span>
+
+<span class="token comment">-- 5. Parquet 直读</span>
+<span class="token keyword">SELECT</span> <span class="token function">count</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token keyword">FROM</span> s3<span class="token punctuation">(</span><span class="token string">'https://bucket/d.parquet'</span><span class="token punctuation">,</span> <span class="token string">'AK'</span><span class="token punctuation">,</span> <span class="token string">'SK'</span><span class="token punctuation">,</span> <span class="token string">'Parquet'</span><span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="Java-侧怎么落地"><a href="#Java-侧怎么落地" class="headerlink" title="Java 侧怎么落地"></a>Java 侧怎么落地</h3><pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token comment">// RowBinary 是 Java 侧高吞吐写入的常见选择（比 JSON 快、比 Native 简单）</span>
+<span class="token comment">// 但更常用的是 JDBC batch（见 CH56）或 HTTP + JSONEachRow</span>
+<span class="token class-name">String</span> body <span class="token operator">=</span> rows<span class="token punctuation">.</span><span class="token function">stream</span><span class="token punctuation">(</span><span class="token punctuation">)</span>
+        <span class="token punctuation">.</span><span class="token function">map</span><span class="token punctuation">(</span>r <span class="token operator">-></span> objectMapper<span class="token punctuation">.</span><span class="token function">writeValueAsString</span><span class="token punctuation">(</span>r<span class="token punctuation">)</span><span class="token punctuation">)</span>
+        <span class="token punctuation">.</span><span class="token function">collect</span><span class="token punctuation">(</span><span class="token class-name">Collectors</span><span class="token punctuation">.</span><span class="token function">joining</span><span class="token punctuation">(</span><span class="token string">"\n"</span><span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token comment">// POST /?query=INSERT INTO events FORMAT JSONEachRow</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>工程结论（非官方原文）：Java 侧不必追 <code>Native</code>（内部块格式无稳定协议保证），<code>RowBinary</code> 或 <code>JSONEachRow</code> 更可控；吞吐瓶颈通常在序列化与网络，而不在服务端解析。</p>
+<h2 id="七、常见坑"><a href="#七、常见坑" class="headerlink" title="七、常见坑"></a>七、常见坑</h2><ol>
+<li><strong>CSV 无表头错位</strong>：列顺序变了静默写脏；</li>
+<li><strong>JSON 单文档格式导入大文件</strong>：整个文档进内存，OOM；</li>
+<li><strong><code>Native</code> 跨版本搬运</strong>：大版本升级后内部块不兼容；</li>
+<li><strong>以为 schema 推断一定准</strong>：CSV 采样不足，数字列被推成 String；</li>
+<li><strong><code>FORMAT</code> 位置写错</strong>：必须放语句末尾，放在 <code>WHERE</code> 前语法错误；</li>
+<li><strong>时区&#x2F;日期格式</strong>：<code>best_effort</code>（26.5 默认）会「猜」成功，脏时间静默入库。</li>
+</ol>
+<h2 id="八、版本差异"><a href="#八、版本差异" class="headerlink" title="八、版本差异"></a>八、版本差异</h2><ul>
+<li><code>RowBinary</code>、<code>Native</code> 长期稳定，但不承诺跨版本兼容；</li>
+<li>26.5 起 <code>date_time_input_format</code> 默认 <code>best_effort</code>，CSV&#x2F;JSON 里的时间解析更宽松；</li>
+<li><code>schema_inference_*</code> 系列设置在 23.x~26.x 持续增加，具体名以当前文档为准；</li>
+<li><code>JSON</code> 单文档格式对新 JSON 类型的支持随版本演进。</li>
+</ul>
+<h2 id="九、课后小结"><a href="#九、课后小结" class="headerlink" title="九、课后小结"></a>九、课后小结</h2><ol>
+<li>格式三分类：行式、列式、单文档；<code>Native</code> 最快但不跨版本；</li>
+<li>解析成本：Native &lt; Parquet &lt; TSV &lt; CSV &lt; JSONEachRow &lt; JSON；</li>
+<li>表头与容错靠 <code>input_format_*</code> 三个开关；</li>
+<li>schema 推断是采样，生产要「先推断再人工建表」。</li>
+</ol>
+<h2 id="十、思考题"><a href="#十、思考题" class="headerlink" title="十、思考题"></a>十、思考题</h2><ol>
+<li>为什么 <code>Native</code> 比 <code>JSONEachRow</code> 快很多？<br><strong>参考回答</strong>：<code>Native</code> 是二进制列块格式，类型信息完整、无需逐行解析；JSON 需要逐行解析文本并做类型转换。</li>
+<li><code>input_format_skip_unknown_fields = 1</code> 解决什么问题？<br><strong>参考回答</strong>：输入数据里含有目标表不存在的字段时跳过而不是报错，便于上游先加字段、下游后补列。</li>
+<li>CSV 导入时列顺序和表结构不一致会怎样？<br><strong>参考回答</strong>：无表头的 <code>CSV</code> 按位置对齐，会静默写到错误列；应使用 <code>CSVWithNames</code> 或显式指定列清单。</li>
+<li>为什么不建议对 CSV 直接 <code>CREATE TABLE AS</code> 依赖推断？<br><strong>参考回答</strong>：CSV 的 schema 推断基于采样，脏值或样本不足会导致类型误判（如数字被推成 String），应推断后人工确认再建表。</li>
+</ol>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>Formats 总览：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/interfaces/formats">https://clickhouse.com/docs/interfaces/formats</a></li>
+<li>CSV：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/interfaces/formats/CSV">https://clickhouse.com/docs/interfaces/formats/CSV</a></li>
+<li>JSONEachRow：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/interfaces/formats/JSONEachRow">https://clickhouse.com/docs/interfaces/formats/JSONEachRow</a></li>
+<li>Native：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/interfaces/formats/Native">https://clickhouse.com/docs/interfaces/formats/Native</a></li>
+<li>Parquet：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/interfaces/formats/Parquet">https://clickhouse.com/docs/interfaces/formats/Parquet</a></li>
+<li>设置项：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/operations/settings/settings">https://clickhouse.com/docs/operations/settings/settings</a></li>
+</ul>
+<p>上一篇：<a href="/2027/02/02/database/clickhouse/ch-56-insert-async/">CH56 INSERT 语义与 async_insert</a> ｜ 下一篇：<a href="/2027/02/04/database/clickhouse/ch-58-client-tools/">CH58 客户端工具链</a> ｜ <a href="/2026/12/08/database/clickhouse/ch-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

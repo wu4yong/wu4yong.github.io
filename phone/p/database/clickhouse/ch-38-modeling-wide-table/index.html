@@ -1,0 +1,354 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>ch-38-建模：宽表与排序键 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2027-01-15</span>
+  </div>
+
+  <h1 class="mb-title">ch-38-建模：宽表与排序键</h1>
+  <div class="mb-sub">
+    分类：database · clickhouse
+     ｜ 标签：ClickHouse
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-clickhouse"></div>
+
+<h1 id="建模主线：从查询倒推表结构"><a href="#建模主线：从查询倒推表结构" class="headerlink" title="建模主线：从查询倒推表结构"></a>建模主线：从查询倒推表结构</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/clickhouse/ch-38-modeling-wide-table.svg" alt="从查询倒推表结构的五步"></p>
+<p><em>先有查询，再有表；反过来一定返工｜依据官方 Schema design 指南自绘</em></p>
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>掌握从查询倒推表结构的五步；</li>
+<li>说清反规范化的收益与代价，能判断什么时候该拆宽表；</li>
+<li>会把分区、排序键、TTL 放在一起设计。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><p>CH16 排序键、CH17 分区、CH20 TTL、CH31 字典。这一讲是把它们串成方法论。</p>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>官方 Schema design 指南反复强调三条：</p>
+<ol>
+<li><strong>先看查询</strong>：表结构服务于查询模式，不服务于「范式正确」；</li>
+<li><strong>避免 JOIN</strong>：ClickHouse 的 JOIN 不便宜，能预连接就预连接；</li>
+<li><strong>类型要选对</strong>：能用 <code>LowCardinality</code> 的枚举别用 <code>String</code>，能用窄整数别用宽整数。</li>
+</ol>
+<div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">步骤</div><div class="grid-cell">要回答的问题</div><div class="grid-cell">产出</div></div><div class="grid-row"><div class="grid-cell">1 列查询</div><div class="grid-cell">top 5~10 条查询是什么？过滤哪些列？</div><div class="grid-cell">候选排序键</div></div><div class="grid-row"><div class="grid-cell">2 定粒度</div><div class="grid-cell">一行代表什么？明细还是汇总？</div><div class="grid-cell">表数量与派生关系</div></div><div class="grid-row"><div class="grid-cell">3 排序键</div><div class="grid-cell">哪些列组合能覆盖大多数过滤？</div><div class="grid-cell"><code>ORDER BY</code></div></div><div class="grid-row"><div class="grid-cell">4 宽表化</div><div class="grid-cell">哪些维表可以预展开？</div><div class="grid-cell">需要 JOIN 的列清单</div></div><div class="grid-row"><div class="grid-cell">5 压基数</div><div class="grid-cell">枚举、维表属性、NULL 怎么处理？</div><div class="grid-cell">类型与字典方案</div></div></div>
+
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-为什么「先说查询」"><a href="#1-为什么「先说查询」" class="headerlink" title="1. 为什么「先说查询」"></a>1. 为什么「先说查询」</h3><p>排序键只能命中<strong>最左前缀</strong>。如果你的查询是「按用户查」和「按商品查」两套，一个排序键只能满足一套。所以必须先知道哪套查询更多，再决定谁是主排序键，另一套用 Projection 或独立表补。</p>
+<h3 id="2-反规范化的三笔账"><a href="#2-反规范化的三笔账" class="headerlink" title="2. 反规范化的三笔账"></a>2. 反规范化的三笔账</h3><ul>
+<li>存储：宽表把维表属性摊到每一行，存储会明显变大（配合低基数列与压缩可以缓解）；</li>
+<li>写入：每行多几列，写入与合并变慢；</li>
+<li>一致性：维表属性变了，历史行不会自动改。要么接受「历史值」，要么用字典在查询时实时补。</li>
+</ul>
+<p>工程结论，非官方原文：维度属性变化频繁的，别摊进宽表，用字典；变化很少的（地区、品类、设备型号），摊进去最划算。</p>
+<h3 id="3-粒度决定表数量"><a href="#3-粒度决定表数量" class="headerlink" title="3. 粒度决定表数量"></a>3. 粒度决定表数量</h3><p>一行是「一次曝光」还是「一次点击」还是「每秒每渠道的汇总」，直接决定：</p>
+<ul>
+<li>需要几张表；</li>
+<li>是否需要物化视图做降粒度；</li>
+<li>保留期怎么设（明细短、汇总长）。</li>
+</ul>
+<h3 id="4-分区与-TTL-必须一起想"><a href="#4-分区与-TTL-必须一起想" class="headerlink" title="4. 分区与 TTL 必须一起想"></a>4. 分区与 TTL 必须一起想</h3><ul>
+<li>分区粒度 &#x3D; 单批数据量：按月分区，单月几十 GB 到几 TB 是正常区间；</li>
+<li>TTL 删除是按分区整块生效的，分区太细会让 part 数爆炸；</li>
+<li>冷热分层的 <code>TO VOLUME</code> 也要整块搬迁，同样依赖分区。</li>
+</ul>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ol>
+<li><strong>广告投放分析</strong>：宽表把广告主、行业、素材类型摊进来，排序列 <code>(advertiser_id, ts)</code>；</li>
+<li><strong>埋点明细 + 小时汇总</strong>：两张表 + 一个 MV；</li>
+<li><strong>用户画像</strong>：按 <code>user_id</code> 排序，标签用 <code>Map</code> 或 <code>JSON</code>；</li>
+<li><strong>多维报表</strong>：主排序键选主维度，其余用 Projection；</li>
+<li><strong>不宽表</strong>：维表每天变（如实时库存），用字典或保留 JOIN。</li>
+</ol>
+<h2 id="六、示例代码-实操步骤"><a href="#六、示例代码-实操步骤" class="headerlink" title="六、示例代码&#x2F;实操步骤"></a>六、示例代码&#x2F;实操步骤</h2><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 宽表：把维表属性摊进来，排序列按查询设计</span>
+<span class="token keyword">CREATE</span> <span class="token keyword">TABLE</span> demo<span class="token punctuation">.</span>ad_wide
+<span class="token punctuation">(</span>
+    ts            <span class="token keyword">DateTime</span><span class="token punctuation">,</span>
+    advertiser_id UInt32<span class="token punctuation">,</span>
+    industry      LowCardinality<span class="token punctuation">(</span>String<span class="token punctuation">)</span><span class="token punctuation">,</span>
+    ad_format     LowCardinality<span class="token punctuation">(</span>String<span class="token punctuation">)</span><span class="token punctuation">,</span>
+    campaign_id   UInt64<span class="token punctuation">,</span>
+    impressions   UInt64<span class="token punctuation">,</span>
+    clicks        UInt64<span class="token punctuation">,</span>
+    cost          <span class="token keyword">Decimal</span><span class="token punctuation">(</span><span class="token number">18</span><span class="token punctuation">,</span> <span class="token number">4</span><span class="token punctuation">)</span>
+<span class="token punctuation">)</span>
+<span class="token keyword">ENGINE</span> <span class="token operator">=</span> MergeTree
+<span class="token keyword">PARTITION</span> <span class="token keyword">BY</span> toYYYYMM<span class="token punctuation">(</span>ts<span class="token punctuation">)</span>
+<span class="token keyword">ORDER</span> <span class="token keyword">BY</span> <span class="token punctuation">(</span>advertiser_id<span class="token punctuation">,</span> industry<span class="token punctuation">,</span> ts<span class="token punctuation">)</span>
+TTL ts <span class="token operator">+</span> <span class="token keyword">INTERVAL</span> <span class="token number">400</span> <span class="token keyword">DAY</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 验证排序键是否命中</span>
+<span class="token keyword">EXPLAIN</span> indexes <span class="token operator">=</span> <span class="token number">1</span>
+<span class="token keyword">SELECT</span> industry<span class="token punctuation">,</span> <span class="token function">sum</span><span class="token punctuation">(</span>impressions<span class="token punctuation">)</span> <span class="token keyword">FROM</span> demo<span class="token punctuation">.</span>ad_wide
+<span class="token keyword">WHERE</span> advertiser_id <span class="token operator">=</span> <span class="token number">1001</span> <span class="token operator">AND</span> ts <span class="token operator">>=</span> <span class="token string">'2027-01-01'</span> <span class="token keyword">GROUP</span> <span class="token keyword">BY</span> industry<span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 需要另一套维度时，用 Projection 而不是重建表</span>
+<span class="token keyword">ALTER</span> <span class="token keyword">TABLE</span> demo<span class="token punctuation">.</span>ad_wide
+<span class="token keyword">ADD</span> PROJECTION by_campaign <span class="token punctuation">(</span><span class="token keyword">SELECT</span> <span class="token operator">*</span> <span class="token keyword">ORDER</span> <span class="token keyword">BY</span> campaign_id<span class="token punctuation">,</span> ts<span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token keyword">ALTER</span> <span class="token keyword">TABLE</span> demo<span class="token punctuation">.</span>ad_wide MATERIALIZE PROJECTION by_campaign<span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 需要看「当前」维表属性，用字典实时补</span>
+<span class="token keyword">SELECT</span> a<span class="token punctuation">.</span>industry <span class="token keyword">AS</span> hist_industry<span class="token punctuation">,</span>
+       dictGet<span class="token punctuation">(</span><span class="token string">'demo.dict_advertiser'</span><span class="token punctuation">,</span> <span class="token string">'industry'</span><span class="token punctuation">,</span> a<span class="token punctuation">.</span>advertiser_id<span class="token punctuation">)</span> <span class="token keyword">AS</span> now_industry
+<span class="token keyword">FROM</span> demo<span class="token punctuation">.</span>ad_wide a <span class="token keyword">LIMIT</span> <span class="token number">10</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="Java-侧怎么落地"><a href="#Java-侧怎么落地" class="headerlink" title="Java 侧怎么落地"></a>Java 侧怎么落地</h3><p>建表前先把「接口里跑得最多的 10 条 SQL」贴出来，逐条标出过滤列、分组列、时间范围。这一步不做，后面一定会因为排序键选错而重写全表。</p>
+<h2 id="七、常见坑"><a href="#七、常见坑" class="headerlink" title="七、常见坑"></a>七、常见坑</h2><ol>
+<li><strong>按范式建模再抱怨慢</strong>：三张表 JOIN 起步就是几秒；</li>
+<li><strong>把高频变化维度摊进宽表</strong>：数据永远对不上实时值；</li>
+<li><strong>排序键按「看起来重要」排</strong>：不看查询，等于没设计；</li>
+<li><strong>分区按小时</strong>：part 数爆炸；</li>
+<li><strong>明细与汇总混在一张表</strong>：两种粒度互相污染。</li>
+</ol>
+<h2 id="八、版本差异"><a href="#八、版本差异" class="headerlink" title="八、版本差异"></a>八、版本差异</h2><ul>
+<li><strong>26.x</strong>：<code>LowCardinality</code>、<code>JSON</code>、<code>Variant</code> 等类型的能力随版本增强，宽表里存半结构化属性更现实；</li>
+<li><strong>26.5 起</strong>：<code>date_time_input_format</code> 默认 <code>best_effort</code>，导入宽表时脏时间更容易被静默接受，需要在 ETL 侧校验；</li>
+<li><strong>本文基线</strong>：26.8 LTS。</li>
+</ul>
+<h2 id="九、课后小结"><a href="#九、课后小结" class="headerlink" title="九、课后小结"></a>九、课后小结</h2><ul>
+<li>建模顺序是「查询 → 粒度 → 排序键 → 宽表 → 类型」；</li>
+<li>排序键只能满足最左前缀，另一套维度用 Projection；</li>
+<li>反规范化省 JOIN，但付存储与一致性成本；</li>
+<li>维度变化频繁就留在字典，不要摊进宽表；</li>
+<li>分区、TTL、冷热分层要一起设计。</li>
+</ul>
+<h2 id="十、思考题"><a href="#十、思考题" class="headerlink" title="十、思考题"></a>十、思考题</h2><ol>
+<li><p>为什么官方强调「避免 JOIN」而不是「禁止 JOIN」？</p>
+<p><strong>参考回答</strong>：JOIN 本身可用，但 ClickHouse 的 JOIN 往往要把右表构造成哈希结构放进内存，右表大就会内存爆或被外部化落盘。小维表 JOIN 完全没问题，问题在于把大表 JOIN 大表当成常规手段。</p>
+</li>
+<li><p>宽表会让存储翻几倍，怎么缓解？</p>
+<p><strong>参考回答</strong>：重复的字符串列改成 <code>LowCardinality</code>（字典编码）、时间用窄类型、金额用 <code>Decimal</code> 而非 <code>String</code>，再配合 CODEC（如 <code>ZSTD</code>）。重复度越高的列，字典编码与压缩的收益越大。</p>
+</li>
+<li><p>一个表既要按广告主查又要按活动查，怎么处理？</p>
+<p><strong>参考回答</strong>：把出现频率更高的那个做主排序键，另一个用 Projection 建独立排序的副本；如果两边都极高频且数据量很大，拆成两张表分别写入更彻底，代价是存储双份。</p>
+</li>
+<li><p>为什么分区粒度不能按「查询的时间范围」直接决定？</p>
+<p><strong>参考回答</strong>：分区粒度首先受数据量与 part 数约束。按天分区在单日数据量小时会产生大量小 part，合并压力大；按月分区又会让 TTL 与冷热迁移的最小单位变成一个月。要同时权衡查询裁剪、part 数量、TTL 精度三件事。</p>
+</li>
+</ol>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>Schema design &#x2F; 数据建模：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/guides">https://clickhouse.com/docs/guides</a></li>
+<li>MergeTree 主键与排序键：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/engines/table-engines/mergetree-family/mergetree">https://clickhouse.com/docs/engines/table-engines/mergetree-family/mergetree</a></li>
+<li>LowCardinality：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/sql-reference/data-types/lowcardinality">https://clickhouse.com/docs/sql-reference/data-types/lowcardinality</a></li>
+<li>Projection：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/engines/table-engines/mergetree-family/mergetree#projection">https://clickhouse.com/docs/engines/table-engines/mergetree-family/mergetree#projection</a></li>
+</ul>
+<p>上一篇：<a href="/2027/01/14/database/clickhouse/ch-37-refreshable-mv/">CH37 Refreshable MV</a> ｜ 下一篇：<a href="/2027/01/16/database/clickhouse/ch-39-anti-patterns/">CH39 反模式清单</a> ｜ <a href="/2026/12/08/database/clickhouse/ch-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

@@ -1,0 +1,330 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>ch-15-MergeTree 物理结构 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-12-23</span>
+  </div>
+
+  <h1 class="mb-title">ch-15-MergeTree 物理结构</h1>
+  <div class="mb-sub">
+    分类：database · clickhouse
+     ｜ 标签：ClickHouse
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-clickhouse"></div>
+
+<h1 id="MergeTree-物理结构：part、granule-与-mark"><a href="#MergeTree-物理结构：part、granule-与-mark" class="headerlink" title="MergeTree 物理结构：part、granule 与 mark"></a>MergeTree 物理结构：part、granule 与 mark</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/clickhouse/ch-15-part-structure.svg" alt="一个 part 里的四件套"></p>
+<p><em>列文件 + mark + 稀疏索引 + 校验，决定了一条查询的读取路径｜依据官方 MergeTree 存储说明自绘</em></p>
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>说清一个 part 目录里有哪些文件、各干什么；</li>
+<li>理解 granule 与 mark 的一一对应关系，以及 <code>index_granularity</code> 的作用；</li>
+<li>看懂 part 名字（<code>all_1_1_0</code>）的含义。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><p>CH03 的七个概念、CH14 的建表。这一讲开始「打开」一个 part。</p>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>官方对 MergeTree 存储的描述：</p>
+<blockquote>
+<p>A table consists of data parts sorted by primary key. When data is inserted in a table, separate data parts are created and each of them is lexicographically sorted by primary key. … Each data part is logically divided into granules. A granule is the smallest indivisible data set that ClickHouse reads when selecting data. … For each data part, ClickHouse creates an index file that stores the marks.</p>
+</blockquote>
+<p>一个 part 目录（Wide 格式）里通常有：</p>
+<div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">文件</div><div class="grid-cell">作用</div></div><div class="grid-row"><div class="grid-cell"><code>columns.txt</code></div><div class="grid-cell">列名与类型清单</div></div><div class="grid-row"><div class="grid-cell"><code>col.bin</code></div><div class="grid-cell">每一列的数据文件（每列一个）</div></div><div class="grid-row"><div class="grid-cell"><code>col.mrk2</code> &#x2F; <code>.mrk3</code></div><div class="grid-cell">mark 文件，记录每个 granule 在 .bin 中的偏移与行数</div></div><div class="grid-row"><div class="grid-cell"><code>primary.cidx</code></div><div class="grid-cell">主键稀疏索引</div></div><div class="grid-row"><div class="grid-cell"><code>count.txt</code></div><div class="grid-cell">行数</div></div><div class="grid-row"><div class="grid-cell"><code>checksums.txt</code></div><div class="grid-cell">各文件校验和</div></div><div class="grid-row"><div class="grid-cell"><code>minmax_*.idx</code></div><div class="grid-cell">分区级别的列极值（用于分区裁剪）</div></div></div>
+
+<p>part 的目录名形如 <code>202612_1_1_0</code> 或 <code>all_1_1_0</code>，四段分别是：分区 ID、最小块号、最大块号、合并层级。</p>
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-granule、mark、block-三者的关系"><a href="#1-granule、mark、block-三者的关系" class="headerlink" title="1. granule、mark、block 三者的关系"></a>1. granule、mark、block 三者的关系</h3><ul>
+<li><strong>block</strong>：一次插入写入的数据块，大小受 <code>max_insert_block_size</code> 影响；</li>
+<li><strong>part</strong>：一个 block（或几个）落地后的目录；</li>
+<li><strong>granule</strong>：part 内按 <code>index_granularity</code>（默认 8192 行）切出的逻辑块；</li>
+<li><strong>mark</strong>：每个 granule 在列文件中的「书签」，记偏移与行数。</li>
+</ul>
+<p>读取时：查主键索引 → 找到候选 granule → 按 mark 的偏移 seek 到 <code>.bin</code> → 顺序扫这个 granule 的行。</p>
+<p>所以「最小读取单位是 8192 行」这句话的物理依据，就是 mark 的粒度。</p>
+<h3 id="2-Wide-与-Compact"><a href="#2-Wide-与-Compact" class="headerlink" title="2. Wide 与 Compact"></a>2. Wide 与 Compact</h3><p>小 part 如果每列一个文件，文件数会爆炸（列数 × part 数）。官方因此提供 Compact 格式：所有列写在一个文件里，减少文件句柄与元数据开销。</p>
+<p>切换阈值由表级 settings 控制：<code>min_bytes_for_wide_part</code>、<code>min_rows_for_wide_part</code>。小于阈值写 Compact，超过写 Wide。</p>
+<h3 id="3-part-名里的块号区间"><a href="#3-part-名里的块号区间" class="headerlink" title="3. part 名里的块号区间"></a>3. part 名里的块号区间</h3><p><code>202612_3_7_1</code> 表示：分区 202612，覆盖第 3 到第 7 个块，合并层级 1。层级越高说明合并次数越多、part 越大。后台合并只会合并「同分区且块号相邻」的 part，这也是跨分区数据永远不会被合到一起的原因。</p>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ol>
+<li><strong>查 part 数量</strong>：<code>system.parts</code> 里 <code>active = 1</code>；</li>
+<li><strong>查某一列的物理大小</strong>：<code>system.columns</code> 的 <code>data_compressed_bytes</code>；</li>
+<li><strong>判断是否 Compact</strong>：<code>system.parts</code> 的 <code>part_type</code>；</li>
+<li><strong>排查「读了很多字节但只返回几行」</strong>：看 mark 数与 granule 大小，通常是过滤条件没吃到主键。</li>
+</ol>
+<h2 id="六、示例代码-实操步骤"><a href="#六、示例代码-实操步骤" class="headerlink" title="六、示例代码&#x2F;实操步骤"></a>六、示例代码&#x2F;实操步骤</h2><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 看 part 的文件构成（需要能访问数据目录，或用 system.parts 的字段）</span>
+<span class="token keyword">SELECT</span>
+    name<span class="token punctuation">,</span> part_type<span class="token punctuation">,</span> <span class="token keyword">rows</span><span class="token punctuation">,</span> marks<span class="token punctuation">,</span>
+    formatReadableSize<span class="token punctuation">(</span>bytes_on_disk<span class="token punctuation">)</span> <span class="token keyword">AS</span> size<span class="token punctuation">,</span>
+    primary_key_size<span class="token punctuation">,</span> marks_bytes
+<span class="token keyword">FROM</span> system<span class="token punctuation">.</span>parts
+<span class="token keyword">WHERE</span> <span class="token keyword">database</span> <span class="token operator">=</span> <span class="token string">'demo'</span> <span class="token operator">AND</span> <span class="token keyword">table</span> <span class="token operator">=</span> <span class="token string">'orders'</span> <span class="token operator">AND</span> active
+<span class="token keyword">ORDER</span> <span class="token keyword">BY</span> name<span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- Compact 与 Wide 的切换</span>
+<span class="token keyword">ALTER</span> <span class="token keyword">TABLE</span> demo<span class="token punctuation">.</span>orders <span class="token keyword">MODIFY</span> SETTING min_rows_for_wide_part <span class="token operator">=</span> <span class="token number">1000000</span><span class="token punctuation">;</span>
+<span class="token comment">-- 之后小于 100 万行的 part 会用 Compact</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 用 EXPLAIN 看读了多少 granule</span>
+<span class="token keyword">EXPLAIN</span> indexes <span class="token operator">=</span> <span class="token number">1</span>
+<span class="token keyword">SELECT</span> <span class="token function">count</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token keyword">FROM</span> demo<span class="token punctuation">.</span>orders <span class="token keyword">WHERE</span> shop_id <span class="token operator">=</span> <span class="token number">42</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="Java-侧怎么落地"><a href="#Java-侧怎么落地" class="headerlink" title="Java 侧怎么落地"></a>Java 侧怎么落地</h3><p>监控 <code>system.parts</code> 的 <code>marks</code> 总数与 <code>bytes_on_disk</code>，比监控 QPS 更能提前发现「part 碎片化」。建议按表维度做日环比告警。</p>
+<h2 id="七、常见坑"><a href="#七、常见坑" class="headerlink" title="七、常见坑"></a>七、常见坑</h2><ol>
+<li><strong>以为 part 数等于插入次数</strong>：一次插入跨分区会生成多个 part；</li>
+<li><strong>忽略 Compact 阈值</strong>：小 part 太多时文件句柄被打满；</li>
+<li><strong>把 <code>marks</code> 当行数</strong>：marks 是 granule 数，行数要看 <code>rows</code>；</li>
+<li><strong>频繁小批量写</strong>：part 数涨得比合并快，最终报 <code>too many parts</code>；</li>
+<li><strong>手动删数据目录</strong>：绕过元数据，表直接损坏。</li>
+</ol>
+<h2 id="八、版本差异"><a href="#八、版本差异" class="headerlink" title="八、版本差异"></a>八、版本差异</h2><ul>
+<li><strong>26.x</strong>：<code>system.parts</code> 字段随版本增加（如更细的统计列），以 <code>DESCRIBE system.parts</code> 为准；</li>
+<li><strong>26.5 起</strong>：新增 <code>system.zookeeper_watches</code>，排查副本元数据问题时有用；</li>
+<li><strong>本文基线</strong>：26.8 LTS，<code>index_granularity</code> 默认 8192。</li>
+</ul>
+<h2 id="九、课后小结"><a href="#九、课后小结" class="headerlink" title="九、课后小结"></a>九、课后小结</h2><ul>
+<li>part 目录四件套：列数据、mark、稀疏索引、校验；</li>
+<li>granule 默认 8192 行，mark 是它的书签，读取从这里定位；</li>
+<li>Wide&#x2F;Compact 由行数与字节阈值切换；</li>
+<li>part 名编码了分区、块号区间与合并层级；</li>
+<li>合并只在同分区的相邻块之间发生。</li>
+</ul>
+<h2 id="十、思考题"><a href="#十、思考题" class="headerlink" title="十、思考题"></a>十、思考题</h2><ol>
+<li><p>为什么 mark 文件能让 ClickHouse「不算全表就知道数据在哪」？</p>
+<p><strong>参考回答</strong>：mark 记录了每个 granule 在列文件里的字节偏移与行数，配合主键索引（每个 granule 的起始键值）可以在不读数据的情况下二分定位。定位后直接 seek 到偏移处顺序读，跳过了大量无关字节。</p>
+</li>
+<li><p>一张表 200 列、每天 1000 个 part，会有什么问题？</p>
+<p><strong>参考回答</strong>：Wide 格式下文件数约为 200 × 1000 &#x3D; 20 万个，加上 mark 与索引文件，文件句柄与元数据开销会显著上升，合并也更慢。应加大写入批量、减少分区数，或让阈值切到 Compact。</p>
+</li>
+<li><p><code>202612_3_7_1</code> 里的 <code>1</code> 代表什么？</p>
+<p><strong>参考回答</strong>：合并层级（merge level），表示这个 part 经过了几轮合并。层级只用于合并调度参考，不改变数据语义。</p>
+</li>
+<li><p>为什么 <code>SELECT *</code> 在宽表上代价特别高？</p>
+<p><strong>参考回答</strong>：列存下每列是独立文件，<code>SELECT *</code> 要把所有列文件都打开、解压、按行对齐拼装。列数越多，IO 与解压开销越大，而且无法利用「只读需要的列」这个核心优势。</p>
+</li>
+</ol>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>MergeTree 引擎（存储结构、granule 与 mark）：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/engines/table-engines/mergetree-family/mergetree">https://clickhouse.com/docs/engines/table-engines/mergetree-family/mergetree</a></li>
+<li>system.parts：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/operations/system-tables/parts">https://clickhouse.com/docs/operations/system-tables/parts</a></li>
+<li>system.columns：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/operations/system-tables/columns">https://clickhouse.com/docs/operations/system-tables/columns</a></li>
+</ul>
+<p>上一篇：<a href="/2026/12/22/database/clickhouse/ch-14-create-table/">CH14 建表与库引擎</a> ｜ 下一篇：<a href="/2026/12/24/database/clickhouse/ch-16-sorting-key/">CH16 排序键与稀疏索引</a> ｜ <a href="/2026/12/08/database/clickhouse/ch-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

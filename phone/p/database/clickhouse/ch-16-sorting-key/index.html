@@ -1,0 +1,350 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>ch-16-排序键与稀疏索引 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-12-24</span>
+  </div>
+
+  <h1 class="mb-title">ch-16-排序键与稀疏索引</h1>
+  <div class="mb-sub">
+    分类：database · clickhouse
+     ｜ 标签：ClickHouse
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-clickhouse"></div>
+
+<h1 id="排序键与主键：稀疏索引怎么定位数据"><a href="#排序键与主键：稀疏索引怎么定位数据" class="headerlink" title="排序键与主键：稀疏索引怎么定位数据"></a>排序键与主键：稀疏索引怎么定位数据</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/clickhouse/ch-16-sorting-key.svg" alt="排序键与稀疏索引的三条路径"></p>
+<p><em>二分 mark → 按偏移 seek → granule 内顺扫｜依据官方 MergeTree 主键说明自绘</em></p>
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>分清排序键（<code>ORDER BY</code>）与主键（<code>PRIMARY KEY</code>）的区别与联系；</li>
+<li>说清稀疏索引的查找三步，以及「前缀」为什么决定能不能裁剪；</li>
+<li>会为一张表设计排序键：先看查询，再看基数。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><p>CH15 的 granule 与 mark。这一讲是 M3 的核心，也是全系列最重要的一讲。</p>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>官方对主键的描述：</p>
+<blockquote>
+<p>The table’s primary key determines the sort order within each table part (clustered index). The primary key also does not reference individual rows but blocks of 8192 rows called granules. This makes primary keys of huge data sets small enough to remain loaded in main memory.</p>
+</blockquote>
+<p>关于 <code>PRIMARY KEY</code> 与 <code>ORDER BY</code> 的关系，官方说明：如果只写 <code>ORDER BY</code>，它同时充当主键；如果两者都写，<code>PRIMARY KEY</code> 必须是 <code>ORDER BY</code> 的前缀。也就是说：</p>
+<ul>
+<li><code>ORDER BY</code> 决定<strong>物理顺序</strong>；</li>
+<li><code>PRIMARY KEY</code> 决定<strong>哪些列进索引</strong>（默认与排序键相同）。</li>
+</ul>
+<p>为什么允许不同？官方举的例子是 <code>SummingMergeTree</code> &#x2F; <code>AggregatingMergeTree</code> 的场景：维度列很多，全放索引太重，可以只把「用于范围扫描的少量列」设为主键，其余维度留给排序键。</p>
+<div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">写法</div><div class="grid-cell">物理顺序</div><div class="grid-cell">索引内容</div><div class="grid-cell">典型用途</div></div><div class="grid-row"><div class="grid-cell">只写 ORDER BY</div><div class="grid-cell">按它排序</div><div class="grid-cell">与它相同</div><div class="grid-cell">绝大多数场景</div></div><div class="grid-row"><div class="grid-cell">PRIMARY KEY + ORDER BY</div><div class="grid-cell">按 ORDER BY</div><div class="grid-cell">只索引前缀列</div><div class="grid-cell">维度高、想减小索引</div></div></div>
+
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-查找三步"><a href="#1-查找三步" class="headerlink" title="1. 查找三步"></a>1. 查找三步</h3><ol>
+<li><strong>二分 marks</strong>：主键索引存的是「每个 granule 第一行的键值」，在内存里二分找到可能的 granule 区间；</li>
+<li><strong>按 mark seek</strong>：mark 给出该 granule 在列文件中的字节偏移与行数，直接定位；</li>
+<li><strong>granule 内顺扫</strong>：最多 8192 行，逐行判断条件。</li>
+</ol>
+<p>这也是为什么「前缀」如此重要：只有 <code>WHERE</code> 的列构成了排序键的<strong>最左前缀</strong>，二分才有意义。<code>ORDER BY (a, b)</code> 上查 <code>b = 1</code>，无法二分，只能扫全部 granule。</p>
+<h3 id="2-基数与顺序的取舍"><a href="#2-基数与顺序的取舍" class="headerlink" title="2. 基数与顺序的取舍"></a>2. 基数与顺序的取舍</h3><p>排序键的列顺序应该按「过滤频率 × 选择性」排：</p>
+<ul>
+<li>最常出现在 <code>WHERE</code> 里的列放前面；</li>
+<li>同一列上，范围查询多的适合放前面（时间戳通常放第二位，让第一列先缩小范围）。</li>
+</ul>
+<p>工程结论，非官方原文：<code>ORDER BY (tenant_id, ts)</code> 优于 <code>(ts, tenant_id)</code>，因为多租户场景下先按租户切，再按时间范围扫，granule 命中率更高。</p>
+<h3 id="3-排序键不能后期改"><a href="#3-排序键不能后期改" class="headerlink" title="3. 排序键不能后期改"></a>3. 排序键不能后期改</h3><p><code>ALTER TABLE ... MODIFY ORDER BY</code> 只对<strong>新写入</strong>的 part 生效，历史 part 必须重写（<code>OPTIMIZE</code>）才符合新顺序。所以排序键一旦定错，代价是一次全量重写。</p>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ol>
+<li><strong>多租户 SaaS 埋点</strong>：<code>ORDER BY (tenant_id, event, ts)</code>；</li>
+<li><strong>单一大客户日志</strong>：<code>ORDER BY (service, level, ts)</code>；</li>
+<li><strong>按用户查行为</strong>：<code>ORDER BY (user_id, ts)</code>，牺牲按时间的全局扫描；</li>
+<li><strong>既要又要</strong>：主排序键选高频那一个，另一个用 Projection（CH19）补；</li>
+<li><strong>验证是否命中</strong>：<code>EXPLAIN indexes = 1</code> 看 <code>Granules</code> 是否远小于总数。</li>
+</ol>
+<h2 id="六、示例代码-实操步骤"><a href="#六、示例代码-实操步骤" class="headerlink" title="六、示例代码&#x2F;实操步骤"></a>六、示例代码&#x2F;实操步骤</h2><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">CREATE</span> <span class="token keyword">TABLE</span> demo<span class="token punctuation">.</span>events
+<span class="token punctuation">(</span>
+    ts        <span class="token keyword">DateTime</span><span class="token punctuation">,</span>
+    tenant_id UInt32<span class="token punctuation">,</span>
+    event     LowCardinality<span class="token punctuation">(</span>String<span class="token punctuation">)</span><span class="token punctuation">,</span>
+    user_id   UInt64
+<span class="token punctuation">)</span>
+<span class="token keyword">ENGINE</span> <span class="token operator">=</span> MergeTree
+<span class="token keyword">PARTITION</span> <span class="token keyword">BY</span> toYYYYMM<span class="token punctuation">(</span>ts<span class="token punctuation">)</span>
+<span class="token keyword">ORDER</span> <span class="token keyword">BY</span> <span class="token punctuation">(</span>tenant_id<span class="token punctuation">,</span> event<span class="token punctuation">,</span> ts<span class="token punctuation">)</span><span class="token punctuation">;</span>
+
+<span class="token comment">-- 命中前缀：只扫相关 granule</span>
+<span class="token keyword">EXPLAIN</span> indexes <span class="token operator">=</span> <span class="token number">1</span> <span class="token keyword">SELECT</span> <span class="token function">count</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token keyword">FROM</span> demo<span class="token punctuation">.</span>events <span class="token keyword">WHERE</span> tenant_id <span class="token operator">=</span> <span class="token number">7</span> <span class="token operator">AND</span> event <span class="token operator">=</span> <span class="token string">'buy'</span><span class="token punctuation">;</span>
+
+<span class="token comment">-- 不命中前缀：扫全部 granule</span>
+<span class="token keyword">EXPLAIN</span> indexes <span class="token operator">=</span> <span class="token number">1</span> <span class="token keyword">SELECT</span> <span class="token function">count</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token keyword">FROM</span> demo<span class="token punctuation">.</span>events <span class="token keyword">WHERE</span> user_id <span class="token operator">=</span> <span class="token number">12345</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 主键与排序键分离：只索引前两列</span>
+<span class="token keyword">CREATE</span> <span class="token keyword">TABLE</span> demo<span class="token punctuation">.</span>metrics
+<span class="token punctuation">(</span>
+    tenant_id UInt32<span class="token punctuation">,</span>
+    metric    LowCardinality<span class="token punctuation">(</span>String<span class="token punctuation">)</span><span class="token punctuation">,</span>
+    tag       String<span class="token punctuation">,</span>
+    ts        <span class="token keyword">DateTime</span><span class="token punctuation">,</span>
+    v         Float64
+<span class="token punctuation">)</span>
+<span class="token keyword">ENGINE</span> <span class="token operator">=</span> MergeTree
+<span class="token keyword">PARTITION</span> <span class="token keyword">BY</span> toYYYYMM<span class="token punctuation">(</span>ts<span class="token punctuation">)</span>
+<span class="token keyword">ORDER</span> <span class="token keyword">BY</span> <span class="token punctuation">(</span>tenant_id<span class="token punctuation">,</span> metric<span class="token punctuation">,</span> tag<span class="token punctuation">,</span> ts<span class="token punctuation">)</span>
+<span class="token keyword">PRIMARY</span> <span class="token keyword">KEY</span> <span class="token punctuation">(</span>tenant_id<span class="token punctuation">,</span> metric<span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="Java-侧怎么落地"><a href="#Java-侧怎么落地" class="headerlink" title="Java 侧怎么落地"></a>Java 侧怎么落地</h3><p>DAO 层的查询条件顺序要与排序键前缀对齐。<code>WHERE user_id = ? AND ts &gt; ?</code> 在一个 <code>ORDER BY (tenant_id, ts)</code> 的表上等于全表扫，这类 SQL 在上线前就该被评审拦下。</p>
+<h2 id="七、常见坑"><a href="#七、常见坑" class="headerlink" title="七、常见坑"></a>七、常见坑</h2><ol>
+<li><strong>排序键放低选择性列在最前</strong>：<code>ORDER BY (status, ts)</code>，status 只有 3 个值，二分几乎没效果；</li>
+<li><strong>查询列不在前缀</strong>：<code>ORDER BY (a, b)</code> 却按 <code>b</code> 过滤；</li>
+<li><strong>以为主键唯一</strong>：重复键完全允许，去重要靠 <code>ReplacingMergeTree</code>；</li>
+<li><strong>排序键列太多</strong>：索引变大，写入与合并变慢；</li>
+<li><strong>用高基数列做首列</strong>：<code>ORDER BY (uuid, ts)</code>，每个 granule 只有一行有效命中。</li>
+</ol>
+<h2 id="八、版本差异"><a href="#八、版本差异" class="headerlink" title="八、版本差异"></a>八、版本差异</h2><ul>
+<li><strong>26.x</strong>：<code>PRIMARY KEY</code> 必须是 <code>ORDER BY</code> 前缀的约束稳定；<code>ALTER ... MODIFY ORDER BY</code> 的行为以官方 ALTER 文档为准；</li>
+<li><strong>本文基线</strong>：26.8 LTS。</li>
+</ul>
+<h2 id="九、课后小结"><a href="#九、课后小结" class="headerlink" title="九、课后小结"></a>九、课后小结</h2><ul>
+<li><code>ORDER BY</code> 定物理顺序，<code>PRIMARY KEY</code> 定索引列（默认相同）；</li>
+<li>稀疏索引查找三步：二分 mark、按偏移 seek、granule 内顺扫；</li>
+<li>只有最左前缀能吃到索引；</li>
+<li>排序键顺序 &#x3D; 过滤频率 × 选择性；</li>
+<li>排序键改起来要重写历史数据。</li>
+</ul>
+<h2 id="十、思考题"><a href="#十、思考题" class="headerlink" title="十、思考题"></a>十、思考题</h2><ol>
+<li><p><code>ORDER BY (a, b, c)</code> 上，<code>WHERE b = 1 AND c = 2</code> 能裁剪吗？</p>
+<p><strong>参考回答</strong>：不能有效裁剪。稀疏索引按 (a, b, c) 的元组排序，缺少最左列 a 就无法定位区间。能用的只有跳数索引（如果 b&#x2F;c 上建了），或者改成 <code>WHERE a IN (...)</code> 补齐前缀。</p>
+</li>
+<li><p>为什么排序键里放 <code>UUID</code> 作为首列效果很差？</p>
+<p><strong>参考回答</strong>：UUID 基数等于行数，每个 granule 的起始值与相邻 granule 几乎无规律，等值查询只能命中一个 granule（收益有限），范围查询则退化。首列应该选「能快速缩小范围」的低中基数列。</p>
+</li>
+<li><p><code>PRIMARY KEY</code> 比 <code>ORDER BY</code> 短，收益在哪、风险在哪？</p>
+<p><strong>参考回答</strong>：收益是索引更小、内存占用更低，写入时维护索引的开销也更小。风险是主键前缀之外的排序列无法用于二分裁剪，只能靠顺序扫描或跳数索引，查询模式变化时要重新评估。</p>
+</li>
+<li><p>一张表既按时间查、又按用户查，怎么设计最合理？</p>
+<p><strong>参考回答</strong>：先选访问频率更高的那个做主排序键（通常是多租户&#x2F;多用户维度 + 时间），另一个用 Projection 建一套独立排序；或者拆成两张表分别服务两类查询，用物化视图同步。硬塞进一个排序键一定有一边吃亏。</p>
+</li>
+</ol>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>MergeTree（主键、排序键、稀疏索引）：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/engines/table-engines/mergetree-family/mergetree">https://clickhouse.com/docs/engines/table-engines/mergetree-family/mergetree</a></li>
+<li>CREATE TABLE 语法：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/sql-reference/statements/create/table">https://clickhouse.com/docs/sql-reference/statements/create/table</a></li>
+<li>EXPLAIN：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/sql-reference/statements/explain">https://clickhouse.com/docs/sql-reference/statements/explain</a></li>
+</ul>
+<p>上一篇：<a href="/2026/12/23/database/clickhouse/ch-15-part-structure/">CH15 MergeTree 物理结构</a> ｜ 下一篇：<a href="/2026/12/25/database/clickhouse/ch-17-partitioning/">CH17 分区键与裁剪</a> ｜ <a href="/2026/12/08/database/clickhouse/ch-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

@@ -1,0 +1,358 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>ch-32-Kafka 引擎 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2027-01-09</span>
+  </div>
+
+  <h1 class="mb-title">ch-32-Kafka 引擎</h1>
+  <div class="mb-sub">
+    分类：database · clickhouse
+     ｜ 标签：ClickHouse
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-clickhouse"></div>
+
+<h1 id="Kafka-引擎：消费者-物化视图-目标表"><a href="#Kafka-引擎：消费者-物化视图-目标表" class="headerlink" title="Kafka 引擎：消费者 + 物化视图 + 目标表"></a>Kafka 引擎：消费者 + 物化视图 + 目标表</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/clickhouse/ch-32-kafka.svg" alt="Kafka 引擎的三段链路"></p>
+<p><em>引擎表是流，不是查询入口｜依据官方 Kafka engine 文档自绘</em></p>
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>说清 Kafka 引擎的定位：一个常驻消费者；</li>
+<li>会配 <code>kafka_num_consumers</code>、<code>kafka_group_name</code>、<code>kafka_format</code>；</li>
+<li>理解「每条消息只消费一次」的语义，以及至少一次投递下的去重责任。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><p>CH35 物化视图（本模块下一讲）。这里先按「MV 是插入触发器」来理解。</p>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>创建语法（官方）：</p>
+<pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">ENGINE</span> <span class="token operator">=</span> Kafka<span class="token punctuation">(</span><span class="token punctuation">)</span>
+SETTINGS
+  kafka_broker_list <span class="token operator">=</span> <span class="token string">'host:port'</span><span class="token punctuation">,</span>
+  kafka_topic_list <span class="token operator">=</span> <span class="token string">'topic1,topic2'</span><span class="token punctuation">,</span>
+  kafka_group_name <span class="token operator">=</span> <span class="token string">'group_name'</span><span class="token punctuation">,</span>
+  kafka_format <span class="token operator">=</span> <span class="token string">'JSONEachRow'</span><span class="token punctuation">,</span>
+  kafka_num_consumers <span class="token operator">=</span> N<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>四个必填参数：broker 列表、topic 列表、消费组、消息格式。</p>
+<p>官方对 <code>kafka_num_consumers</code> 的约束说得很明确：</p>
+<blockquote>
+<p>The total number of consumers should not exceed the number of partitions in the topic, since only one consumer can be assigned per partition, and must not be greater than the number of physical cores.</p>
+</blockquote>
+<p>常用可选参数：</p>
+<ul>
+<li><code>kafka_max_block_size</code>：一次 poll 的最大消息数，默认跟随 <code>max_insert_block_size</code>；</li>
+<li><code>kafka_skip_broken_messages = N</code>：每块容忍 N 条解析失败的消息，默认 0；</li>
+<li><code>kafka_handle_error_mode</code>：<code>default</code> 抛异常 &#x2F; <code>stream</code> 把异常与原始消息写进 <code>_error</code>、<code>_raw_message</code> &#x2F; <code>dead_letter_queue</code> 写入 <code>system.dead_letter_queue</code>；</li>
+<li><code>kafka_commit_every_batch</code>：按批提交而非整块提交。</li>
+</ul>
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-引擎表只负责「读消息」"><a href="#1-引擎表只负责「读消息」" class="headerlink" title="1. 引擎表只负责「读消息」"></a>1. 引擎表只负责「读消息」</h3><p>官方明确：<code>SELECT</code> 对读取消息没什么用（除调试），因为每条消息只能被读一次。正确姿势是：</p>
+<ol>
+<li>用 Kafka 引擎建消费者表；</li>
+<li>建目标表；</li>
+<li>建物化视图把 block 转进目标表。</li>
+</ol>
+<h3 id="2-消息到-block-的成形"><a href="#2-消息到-block-的成形" class="headerlink" title="2. 消息到 block 的成形"></a>2. 消息到 block 的成形</h3><p>消息会被攒成 block，大小是 <code>max_insert_block_size</code>；如果超过 <code>stream_flush_interval_ms</code> 还没攒满，就直接 flush。所以延迟由「块满」或「超时」两者先到者决定。</p>
+<h3 id="3-消费位点与「只消费一次」"><a href="#3-消费位点与「只消费一次」" class="headerlink" title="3. 消费位点与「只消费一次」"></a>3. 消费位点与「只消费一次」</h3><p>官方说明：投递的消息会被自动跟踪，同一 group 内每条只算一次。想重读就换 group 名。</p>
+<p>但要注意语义边界：位点提交与目标表写入是两件事。写入失败重试就可能重复，所以「至少一次」是常态，端到端「恰好一次」要靠目标表去重（ReplacingMergeTree 或业务幂等键）。</p>
+<p>26.x 还提供实验性的 Keeper 位点存储（<code>allow_experimental_kafka_offsets_storage_in_keeper</code> + <code>kafka_keeper_path</code> &#x2F; <code>kafka_replica_name</code>），目的是不依赖 Kafka 自身的位点，并在写入失败时重放相同数量的消息——官方标注该实现仍是实验特性，不适合直接上生产。</p>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ol>
+<li><strong>日志入湖</strong>：topic → Kafka 表 → MV → MergeTree；</li>
+<li><strong>CDC 落表</strong>：配合 ReplacingMergeTree 的版本列；</li>
+<li><strong>多副本消费</strong>：同一 group 名在多个节点建同名表，topic 会自动分配；</li>
+<li><strong>不该用</strong>：需要按条件查询消息内容（它只读一次）、需要回放历史（换 group 或改用 S3&#x2F;对象存储）；</li>
+<li><strong>降级</strong>：解析失败率高时开 <code>stream</code> 模式，把脏数据留在 <code>_raw_message</code> 里排查。</li>
+</ol>
+<h2 id="六、示例代码-实操步骤"><a href="#六、示例代码-实操步骤" class="headerlink" title="六、示例代码&#x2F;实操步骤"></a>六、示例代码&#x2F;实操步骤</h2><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">CREATE</span> <span class="token keyword">TABLE</span> demo<span class="token punctuation">.</span>kafka_q
+<span class="token punctuation">(</span>
+    ts    <span class="token keyword">DateTime</span><span class="token punctuation">,</span>
+    <span class="token keyword">level</span> LowCardinality<span class="token punctuation">(</span>String<span class="token punctuation">)</span><span class="token punctuation">,</span>
+    msg   String
+<span class="token punctuation">)</span>
+<span class="token keyword">ENGINE</span> <span class="token operator">=</span> Kafka
+SETTINGS kafka_broker_list <span class="token operator">=</span> <span class="token string">'kafka-1:9092,kafka-2:9092'</span><span class="token punctuation">,</span>
+         kafka_topic_list <span class="token operator">=</span> <span class="token string">'app_log'</span><span class="token punctuation">,</span>
+         kafka_group_name <span class="token operator">=</span> <span class="token string">'ch_app_log'</span><span class="token punctuation">,</span>
+         kafka_format <span class="token operator">=</span> <span class="token string">'JSONEachRow'</span><span class="token punctuation">,</span>
+         kafka_num_consumers <span class="token operator">=</span> <span class="token number">4</span><span class="token punctuation">,</span>
+         kafka_handle_error_mode <span class="token operator">=</span> <span class="token string">'stream'</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">CREATE</span> <span class="token keyword">TABLE</span> demo<span class="token punctuation">.</span>app_log
+<span class="token punctuation">(</span>
+    ts    <span class="token keyword">DateTime</span><span class="token punctuation">,</span>
+    <span class="token keyword">level</span> LowCardinality<span class="token punctuation">(</span>String<span class="token punctuation">)</span><span class="token punctuation">,</span>
+    msg   String
+<span class="token punctuation">)</span>
+<span class="token keyword">ENGINE</span> <span class="token operator">=</span> MergeTree
+<span class="token keyword">PARTITION</span> <span class="token keyword">BY</span> toYYYYMM<span class="token punctuation">(</span>ts<span class="token punctuation">)</span>
+<span class="token keyword">ORDER</span> <span class="token keyword">BY</span> <span class="token punctuation">(</span><span class="token keyword">level</span><span class="token punctuation">,</span> ts<span class="token punctuation">)</span><span class="token punctuation">;</span>
+
+<span class="token keyword">CREATE</span> MATERIALIZED <span class="token keyword">VIEW</span> demo<span class="token punctuation">.</span>app_log_mv <span class="token keyword">TO</span> demo<span class="token punctuation">.</span>app_log <span class="token keyword">AS</span>
+<span class="token keyword">SELECT</span> ts<span class="token punctuation">,</span> <span class="token keyword">level</span><span class="token punctuation">,</span> msg <span class="token keyword">FROM</span> demo<span class="token punctuation">.</span>kafka_q<span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 观察消费情况</span>
+<span class="token keyword">SELECT</span> <span class="token keyword">database</span><span class="token punctuation">,</span> <span class="token keyword">table</span><span class="token punctuation">,</span> num_consumers<span class="token punctuation">,</span> assignments<span class="token punctuation">.</span>topic<span class="token punctuation">,</span> assignments<span class="token punctuation">.</span>partition_id
+<span class="token keyword">FROM</span> system<span class="token punctuation">.</span>kafka_consumers<span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="Java-侧怎么落地"><a href="#Java-侧怎么落地" class="headerlink" title="Java 侧怎么落地"></a>Java 侧怎么落地</h3><p>如果业务已经在 Java 侧消费 Kafka，就不要让 ClickHouse 再当消费者——两条链路会重复写入。二选一：要么 Java 批量写 ClickHouse，要么直接让 ClickHouse 消费 topic。混用必须用不同的 group 且明确数据归属。</p>
+<h2 id="七、常见坑"><a href="#七、常见坑" class="headerlink" title="七、常见坑"></a>七、常见坑</h2><ol>
+<li><strong>直接 <code>SELECT * FROM kafka_q</code> 调试</strong>：消息被消费掉，物化视图再也拿不到；</li>
+<li><strong><code>kafka_num_consumers</code> 超过分区数</strong>：多出来的消费者分不到分区，白占资源；</li>
+<li><strong>group 名每个节点都不一样</strong>：同一 topic 被重复消费多份；</li>
+<li><strong>解析失败没设跳过</strong>：一条脏消息卡住整条链路；</li>
+<li><strong>以为位点提交 &#x3D; 数据一定落表</strong>：中间失败会重放，必须自己去重。</li>
+</ol>
+<h2 id="八、版本差异"><a href="#八、版本差异" class="headerlink" title="八、版本差异"></a>八、版本差异</h2><ul>
+<li><strong>26.x</strong>：<code>kafka_handle_error_mode</code> 支持 <code>stream</code> 与 <code>dead_letter_queue</code>；</li>
+<li><strong>26.x</strong>：Keeper 位点存储仍为实验特性，需要显式打开开关；</li>
+<li><strong>26.x</strong>：ClickHouse Cloud 官方建议改用 ClickPipes；</li>
+<li><strong>本文基线</strong>：26.8 LTS。</li>
+</ul>
+<h2 id="九、课后小结"><a href="#九、课后小结" class="headerlink" title="九、课后小结"></a>九、课后小结</h2><ul>
+<li>Kafka 引擎是一个常驻消费者，不是一个可查询的表；</li>
+<li>消费者数 ≤ 分区数 ≤ 物理核数；</li>
+<li>消息攒成 block 落表，延迟由块大小与超时决定；</li>
+<li>每条消息在 group 内只消费一次，重读要换 group；</li>
+<li>端到端去重靠目标表，不靠引擎。</li>
+</ul>
+<h2 id="十、思考题"><a href="#十、思考题" class="headerlink" title="十、思考题"></a>十、思考题</h2><ol>
+<li><p>为什么消费者数不能超过分区数？</p>
+<p><strong>参考回答</strong>：Kafka 的分配规则是一个分区同一时刻只能给一个消费者。消费者多于分区时，多出来的消费者拿不到任何分区，只是在空转，不会提高吞吐。</p>
+</li>
+<li><p>物化视图挂上之后，源表还能直接 SELECT 吗？</p>
+<p><strong>参考回答</strong>：能，但会把消息读走。Kafka 引擎的消息只消费一次，直接 SELECT 会让 MV 拿不到这部分数据。官方建议只把引擎表当流使用，查询走目标表。</p>
+</li>
+<li><p>「至少一次」在什么环节被打破成「可能重复」？</p>
+<p><strong>参考回答</strong>：block 已经写进目标表、但位点还没提交时进程崩溃，重启后从旧位点重新消费，同一批消息会再写一遍。反之若先提交位点再写入，就会丢数据。所以默认是至少一次。</p>
+</li>
+<li><p>一条格式错误的 JSON 反复卡住消费，怎么处理？</p>
+<p><strong>参考回答</strong>：设 <code>kafka_skip_broken_messages = N</code> 跳过，或把 <code>kafka_handle_error_mode</code> 设为 <code>stream</code>，让引擎把原始消息与异常写进 <code>_raw_message</code> &#x2F; <code>_error</code> 虚拟列，落一张死信表后再人工处理。</p>
+</li>
+</ol>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>Kafka table engine：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/engines/table-engines/integrations/kafka">https://clickhouse.com/docs/engines/table-engines/integrations/kafka</a></li>
+<li>system.kafka_consumers：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/operations/system-tables/kafka_consumers">https://clickhouse.com/docs/operations/system-tables/kafka_consumers</a></li>
+<li>Formats：<a target="_blank" rel="noopener" href="https://clickhouse.com/docs/interfaces/formats">https://clickhouse.com/docs/interfaces/formats</a></li>
+</ul>
+<p>上一篇：<a href="/2027/01/08/database/clickhouse/ch-31-dictionary/">CH31 Dictionary 引擎与外部字典</a> ｜ 下一篇：<a href="/2027/01/10/database/clickhouse/ch-33-s3-s3queue/">CH33 S3 与 S3Queue</a> ｜ <a href="/2026/12/08/database/clickhouse/ch-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>
