@@ -1,0 +1,374 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>mg-17-删除与批量写 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-12-26</span>
+  </div>
+
+  <h1 class="mb-title">mg-17-删除与批量写</h1>
+  <div class="mb-sub">
+    分类：database · mongodb
+     ｜ 标签：MongoDB
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-mongodb"></div>
+
+<h1 id="删除与批量写：bulkWrite-的执行顺序语义"><a href="#删除与批量写：bulkWrite-的执行顺序语义" class="headerlink" title="删除与批量写：bulkWrite 的执行顺序语义"></a>删除与批量写：bulkWrite 的执行顺序语义</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/mongodb/mg-17-bulkwrite.svg" alt="批量写的两种顺序"></p>
+<p><em>ordered: true 串行遇错即停；ordered: false 并行跳过失败项｜依据官方 bulkWrite 文档自绘</em></p>
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>分清 <code>deleteOne</code>、<code>deleteMany</code>、<code>drop</code> 三种「删」的代价；</li>
+<li>掌握 <code>bulkWrite</code> 的两种顺序语义与错误结构；</li>
+<li>知道删除大量数据时为什么不建议一次性 <code>deleteMany</code>。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><p>前两讲的更新与 upsert。知道索引维护的成本。</p>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>官方 Delete 文档：</p>
+<blockquote>
+<p><code>db.collection.deleteOne()</code> deletes at most one document that matches the filter.</p>
+<p><code>db.collection.deleteMany()</code> deletes all documents that match the filter.</p>
+</blockquote>
+<p>官方的三条注意事项：</p>
+<ol>
+<li><strong>删除不会释放磁盘空间</strong>：被删除的文档留下空洞，由后续写入复用（WiredTiger 的 free list）；</li>
+<li><strong>上限集合（capped）不能删除文档</strong>，只能 <code>drop</code>；</li>
+<li><strong><code>deleteMany(&#123;&#125;)</code> 等价于清空集合，但比 <code>drop</code> 慢得多</strong>，因为要逐条删除并维护索引。</li>
+</ol>
+<p><code>bulkWrite</code> 官方定义：</p>
+<blockquote>
+<p><code>db.collection.bulkWrite()</code> performs multiple write operations with controls for order of execution.</p>
+</blockquote>
+<p>支持的操作：<code>insertOne</code>、<code>updateOne</code>、<code>updateMany</code>、<code>replaceOne</code>、<code>deleteOne</code>、<code>deleteMany</code>。</p>
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-三种「删」的代价差异"><a href="#1-三种「删」的代价差异" class="headerlink" title="1. 三种「删」的代价差异"></a>1. 三种「删」的代价差异</h3><div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">操作</div><div class="grid-cell">机制</div><div class="grid-cell">代价</div><div class="grid-cell">何时用</div></div><div class="grid-row"><div class="grid-cell"><hr></div><div class="grid-cell"><hr></div><div class="grid-cell"><hr></div><div class="grid-cell"><hr></div></div><div class="grid-row"><div class="grid-cell"><code>deleteOne</code></div><div class="grid-cell">定位一条并删除，维护所有索引</div><div class="grid-cell">低</div><div class="grid-cell">业务单条删除</div></div><div class="grid-row"><div class="grid-cell"><code>deleteMany</code></div><div class="grid-cell">逐条删除匹配文档</div><div class="grid-cell">与条数成正比</div><div class="grid-cell">有条件清理</div></div><div class="grid-row"><div class="grid-cell"><code>drop()</code></div><div class="grid-cell">删除集合与全部索引文件</div><div class="grid-cell">极低</div><div class="grid-cell">清空整表、重建</div></div><div class="grid-row"><div class="grid-cell">TTL</div><div class="grid-cell">后台线程逐条删</div><div class="grid-cell">低但滞后</div><div class="grid-cell">自动过期</div></div></div>
+
+<p>结论很直接：<strong>要清空集合就用 <code>drop</code>，不要用 <code>deleteMany(&#123;&#125;)</code></strong>。</p>
+<h3 id="2-为什么删除不释放磁盘"><a href="#2-为什么删除不释放磁盘" class="headerlink" title="2. 为什么删除不释放磁盘"></a>2. 为什么删除不释放磁盘</h3><p>WiredTiger 把删除的页标记为空闲，供后续插入复用。所以「删了 100 GB 数据，磁盘还是满的」是正常现象。要真正回收，需要 <code>compact</code> 命令（会阻塞该集合的写入，官方建议在维护窗口执行）。</p>
+<h3 id="3-ordered-的两种语义"><a href="#3-ordered-的两种语义" class="headerlink" title="3. ordered 的两种语义"></a>3. <code>ordered</code> 的两种语义</h3><ul>
+<li><code>ordered: true</code>（默认）：按数组顺序串行执行，遇错立即停止，后续操作不执行；</li>
+<li><code>ordered: false</code>：服务端可并行执行，某个操作失败不影响其他，错误汇总在 <code>writeErrors</code>。</li>
+</ul>
+<p>这直接影响幂等设计：<strong>有前后依赖的批次必须 <code>ordered: true</code></strong>（比如先插入父再插入子，且依赖唯一索引校验），否则可能出现「子先于父执行」的中间态。</p>
+<h3 id="4-错误结构"><a href="#4-错误结构" class="headerlink" title="4. 错误结构"></a>4. 错误结构</h3><p><code>bulkWrite</code> 抛出的 <code>MongoBulkWriteException</code> 包含：</p>
+<ul>
+<li><code>writeErrors</code>：每个失败操作的 <code>index</code>、<code>code</code>、<code>errmsg</code>；</li>
+<li><code>writeConcernErrors</code>：写关注相关错误（如 <code>wtimeout</code>）；</li>
+<li><code>result</code>：<code>insertedCount</code>、<code>matchedCount</code>、<code>modifiedCount</code>、<code>deletedCount</code>、<code>upsertedIds</code>。</li>
+</ul>
+<h3 id="5-批量写与事务"><a href="#5-批量写与事务" class="headerlink" title="5. 批量写与事务"></a>5. 批量写与事务</h3><p>事务里可以放 <code>bulkWrite</code>，但事务有 60 秒默认时限与 oplog 大小限制，大批量写入应拆成多个事务。事务内的 <code>bulkWrite</code> 失败会整体回滚。</p>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ol>
+<li><strong>用户注销</strong>：<code>deleteMany(&#123; userId &#125;)</code> 清掉该用户的临时数据；</li>
+<li><strong>数据归档</strong>：先把数据 <code>$merge</code> 到归档集合，再 <code>deleteMany</code> 删除热数据；</li>
+<li><strong>重建索引</strong>：<code>drop</code> + 重新导入，比 <code>deleteMany(&#123;&#125;)</code> 快得多；</li>
+<li><strong>指标批量更新</strong>：<code>bulkWrite</code> 混合 <code>updateOne</code> 与 <code>insertOne</code>；</li>
+<li><strong>对账修正</strong>：<code>ordered: false</code> + 逐条记录错误。</li>
+</ol>
+<h2 id="六、示例代码-实操步骤"><a href="#六、示例代码-实操步骤" class="headerlink" title="六、示例代码&#x2F;实操步骤"></a>六、示例代码&#x2F;实操步骤</h2><h3 id="1-单条与批量删除"><a href="#1-单条与批量删除" class="headerlink" title="1. 单条与批量删除"></a>1. 单条与批量删除</h3><pre class="line-numbers language-javascript" data-language="javascript"><code class="language-javascript">db<span class="token punctuation">.</span>sessions<span class="token punctuation">.</span><span class="token function">deleteOne</span><span class="token punctuation">(</span><span class="token punctuation">&#123;</span> <span class="token literal-property property">_id</span><span class="token operator">:</span> <span class="token string">"s-1"</span> <span class="token punctuation">&#125;</span><span class="token punctuation">)</span>
+db<span class="token punctuation">.</span>sessions<span class="token punctuation">.</span><span class="token function">deleteMany</span><span class="token punctuation">(</span><span class="token punctuation">&#123;</span> <span class="token literal-property property">createdAt</span><span class="token operator">:</span> <span class="token punctuation">&#123;</span> <span class="token literal-property property">$lt</span><span class="token operator">:</span> <span class="token keyword">new</span> <span class="token class-name">Date</span><span class="token punctuation">(</span><span class="token string">"2026-11-01"</span><span class="token punctuation">)</span> <span class="token punctuation">&#125;</span> <span class="token punctuation">&#125;</span><span class="token punctuation">)</span>
+db<span class="token punctuation">.</span>sessions<span class="token punctuation">.</span><span class="token function">drop</span><span class="token punctuation">(</span><span class="token punctuation">)</span>          <span class="token comment">// 清空整表，最快</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="2-分批删除，避免长事务与大范围锁"><a href="#2-分批删除，避免长事务与大范围锁" class="headerlink" title="2. 分批删除，避免长事务与大范围锁"></a>2. 分批删除，避免长事务与大范围锁</h3><pre class="line-numbers language-javascript" data-language="javascript"><code class="language-javascript"><span class="token keyword">let</span> total <span class="token operator">=</span> <span class="token number">0</span>
+<span class="token keyword">while</span> <span class="token punctuation">(</span><span class="token boolean">true</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+  <span class="token keyword">const</span> ids <span class="token operator">=</span> db<span class="token punctuation">.</span>logs<span class="token punctuation">.</span><span class="token function">find</span><span class="token punctuation">(</span><span class="token punctuation">&#123;</span> <span class="token literal-property property">ts</span><span class="token operator">:</span> <span class="token punctuation">&#123;</span> <span class="token literal-property property">$lt</span><span class="token operator">:</span> <span class="token keyword">new</span> <span class="token class-name">Date</span><span class="token punctuation">(</span><span class="token string">"2026-06-01"</span><span class="token punctuation">)</span> <span class="token punctuation">&#125;</span> <span class="token punctuation">&#125;</span><span class="token punctuation">)</span>
+                   <span class="token punctuation">.</span><span class="token function">limit</span><span class="token punctuation">(</span><span class="token number">5000</span><span class="token punctuation">)</span><span class="token punctuation">.</span><span class="token function">project</span><span class="token punctuation">(</span><span class="token punctuation">&#123;</span> <span class="token literal-property property">_id</span><span class="token operator">:</span> <span class="token number">1</span> <span class="token punctuation">&#125;</span><span class="token punctuation">)</span><span class="token punctuation">.</span><span class="token function">toArray</span><span class="token punctuation">(</span><span class="token punctuation">)</span>
+  <span class="token keyword">if</span> <span class="token punctuation">(</span>ids<span class="token punctuation">.</span>length <span class="token operator">===</span> <span class="token number">0</span><span class="token punctuation">)</span> <span class="token keyword">break</span>
+  <span class="token keyword">const</span> r <span class="token operator">=</span> db<span class="token punctuation">.</span>logs<span class="token punctuation">.</span><span class="token function">deleteMany</span><span class="token punctuation">(</span><span class="token punctuation">&#123;</span> <span class="token literal-property property">_id</span><span class="token operator">:</span> <span class="token punctuation">&#123;</span> $<span class="token keyword">in</span><span class="token operator">:</span> ids<span class="token punctuation">.</span><span class="token function">map</span><span class="token punctuation">(</span><span class="token parameter">d</span> <span class="token operator">=></span> d<span class="token punctuation">.</span>_id<span class="token punctuation">)</span> <span class="token punctuation">&#125;</span> <span class="token punctuation">&#125;</span><span class="token punctuation">)</span>
+  total <span class="token operator">+=</span> r<span class="token punctuation">.</span>deletedCount
+  <span class="token function">print</span><span class="token punctuation">(</span><span class="token string">"deleted"</span><span class="token punctuation">,</span> total<span class="token punctuation">)</span>
+  <span class="token function">sleep</span><span class="token punctuation">(</span><span class="token number">100</span><span class="token punctuation">)</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="3-bulkWrite：有序"><a href="#3-bulkWrite：有序" class="headerlink" title="3. bulkWrite：有序"></a>3. bulkWrite：有序</h3><pre class="line-numbers language-javascript" data-language="javascript"><code class="language-javascript">db<span class="token punctuation">.</span>orders<span class="token punctuation">.</span><span class="token function">bulkWrite</span><span class="token punctuation">(</span><span class="token punctuation">[</span>
+  <span class="token punctuation">&#123;</span> <span class="token literal-property property">insertOne</span><span class="token operator">:</span> <span class="token punctuation">&#123;</span> <span class="token literal-property property">document</span><span class="token operator">:</span> <span class="token punctuation">&#123;</span> <span class="token literal-property property">_id</span><span class="token operator">:</span> <span class="token number">1</span><span class="token punctuation">,</span> <span class="token literal-property property">status</span><span class="token operator">:</span> <span class="token string">"CREATED"</span> <span class="token punctuation">&#125;</span> <span class="token punctuation">&#125;</span> <span class="token punctuation">&#125;</span><span class="token punctuation">,</span>
+  <span class="token punctuation">&#123;</span> <span class="token literal-property property">updateOne</span><span class="token operator">:</span> <span class="token punctuation">&#123;</span> <span class="token literal-property property">filter</span><span class="token operator">:</span> <span class="token punctuation">&#123;</span> <span class="token literal-property property">_id</span><span class="token operator">:</span> <span class="token number">1</span> <span class="token punctuation">&#125;</span><span class="token punctuation">,</span> <span class="token literal-property property">update</span><span class="token operator">:</span> <span class="token punctuation">&#123;</span> <span class="token literal-property property">$set</span><span class="token operator">:</span> <span class="token punctuation">&#123;</span> <span class="token literal-property property">status</span><span class="token operator">:</span> <span class="token string">"PAID"</span> <span class="token punctuation">&#125;</span> <span class="token punctuation">&#125;</span> <span class="token punctuation">&#125;</span> <span class="token punctuation">&#125;</span><span class="token punctuation">,</span>
+  <span class="token punctuation">&#123;</span> <span class="token literal-property property">deleteOne</span><span class="token operator">:</span> <span class="token punctuation">&#123;</span> <span class="token literal-property property">filter</span><span class="token operator">:</span> <span class="token punctuation">&#123;</span> <span class="token literal-property property">_id</span><span class="token operator">:</span> <span class="token number">2</span> <span class="token punctuation">&#125;</span> <span class="token punctuation">&#125;</span> <span class="token punctuation">&#125;</span>
+<span class="token punctuation">]</span><span class="token punctuation">,</span> <span class="token punctuation">&#123;</span> <span class="token literal-property property">ordered</span><span class="token operator">:</span> <span class="token boolean">true</span> <span class="token punctuation">&#125;</span><span class="token punctuation">)</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="4-bulkWrite：无序-收集错误"><a href="#4-bulkWrite：无序-收集错误" class="headerlink" title="4. bulkWrite：无序 + 收集错误"></a>4. bulkWrite：无序 + 收集错误</h3><pre class="line-numbers language-javascript" data-language="javascript"><code class="language-javascript"><span class="token keyword">try</span> <span class="token punctuation">&#123;</span>
+  <span class="token keyword">const</span> r <span class="token operator">=</span> db<span class="token punctuation">.</span>stock<span class="token punctuation">.</span><span class="token function">bulkWrite</span><span class="token punctuation">(</span><span class="token punctuation">[</span>
+    <span class="token punctuation">&#123;</span> <span class="token literal-property property">updateOne</span><span class="token operator">:</span> <span class="token punctuation">&#123;</span> <span class="token literal-property property">filter</span><span class="token operator">:</span> <span class="token punctuation">&#123;</span> <span class="token literal-property property">sku</span><span class="token operator">:</span> <span class="token string">"A"</span> <span class="token punctuation">&#125;</span><span class="token punctuation">,</span> <span class="token literal-property property">update</span><span class="token operator">:</span> <span class="token punctuation">&#123;</span> <span class="token literal-property property">$inc</span><span class="token operator">:</span> <span class="token punctuation">&#123;</span> <span class="token literal-property property">qty</span><span class="token operator">:</span> <span class="token operator">-</span><span class="token number">1</span> <span class="token punctuation">&#125;</span> <span class="token punctuation">&#125;</span> <span class="token punctuation">&#125;</span> <span class="token punctuation">&#125;</span><span class="token punctuation">,</span>
+    <span class="token punctuation">&#123;</span> <span class="token literal-property property">updateOne</span><span class="token operator">:</span> <span class="token punctuation">&#123;</span> <span class="token literal-property property">filter</span><span class="token operator">:</span> <span class="token punctuation">&#123;</span> <span class="token literal-property property">sku</span><span class="token operator">:</span> <span class="token string">"B"</span> <span class="token punctuation">&#125;</span><span class="token punctuation">,</span> <span class="token literal-property property">update</span><span class="token operator">:</span> <span class="token punctuation">&#123;</span> <span class="token literal-property property">$inc</span><span class="token operator">:</span> <span class="token punctuation">&#123;</span> <span class="token literal-property property">qty</span><span class="token operator">:</span> <span class="token operator">-</span><span class="token number">1</span> <span class="token punctuation">&#125;</span> <span class="token punctuation">&#125;</span> <span class="token punctuation">&#125;</span> <span class="token punctuation">&#125;</span><span class="token punctuation">,</span>
+    <span class="token punctuation">&#123;</span> <span class="token literal-property property">insertOne</span><span class="token operator">:</span> <span class="token punctuation">&#123;</span> <span class="token literal-property property">document</span><span class="token operator">:</span> <span class="token punctuation">&#123;</span> <span class="token literal-property property">sku</span><span class="token operator">:</span> <span class="token string">"A"</span><span class="token punctuation">,</span> <span class="token literal-property property">qty</span><span class="token operator">:</span> <span class="token number">1</span> <span class="token punctuation">&#125;</span> <span class="token punctuation">&#125;</span> <span class="token punctuation">&#125;</span>   <span class="token comment">// 与唯一索引冲突</span>
+  <span class="token punctuation">]</span><span class="token punctuation">,</span> <span class="token punctuation">&#123;</span> <span class="token literal-property property">ordered</span><span class="token operator">:</span> <span class="token boolean">false</span> <span class="token punctuation">&#125;</span><span class="token punctuation">)</span>
+
+  <span class="token function">print</span><span class="token punctuation">(</span>r<span class="token punctuation">.</span>modifiedCount<span class="token punctuation">,</span> r<span class="token punctuation">.</span>insertedCount<span class="token punctuation">)</span>
+<span class="token punctuation">&#125;</span> <span class="token keyword">catch</span> <span class="token punctuation">(</span>e<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+  <span class="token function">print</span><span class="token punctuation">(</span><span class="token string">"errors"</span><span class="token punctuation">,</span> e<span class="token punctuation">.</span>writeErrors<span class="token punctuation">.</span>length<span class="token punctuation">)</span>
+  e<span class="token punctuation">.</span>writeErrors<span class="token punctuation">.</span><span class="token function">forEach</span><span class="token punctuation">(</span><span class="token parameter">we</span> <span class="token operator">=></span> <span class="token function">print</span><span class="token punctuation">(</span>we<span class="token punctuation">.</span>index<span class="token punctuation">,</span> we<span class="token punctuation">.</span>code<span class="token punctuation">,</span> we<span class="token punctuation">.</span>errmsg<span class="token punctuation">)</span><span class="token punctuation">)</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="5-删除后回收空间（谨慎）"><a href="#5-删除后回收空间（谨慎）" class="headerlink" title="5. 删除后回收空间（谨慎）"></a>5. 删除后回收空间（谨慎）</h3><pre class="line-numbers language-javascript" data-language="javascript"><code class="language-javascript">db<span class="token punctuation">.</span><span class="token function">runCommand</span><span class="token punctuation">(</span><span class="token punctuation">&#123;</span> <span class="token literal-property property">compact</span><span class="token operator">:</span> <span class="token string">"logs"</span><span class="token punctuation">,</span> <span class="token literal-property property">force</span><span class="token operator">:</span> <span class="token boolean">true</span> <span class="token punctuation">&#125;</span><span class="token punctuation">)</span><span aria-hidden="true" class="line-numbers-rows"><span></span></span></code></pre>
+
+<p><code>compact</code> 会阻塞该集合的写入，且副本集上需要对每个成员分别执行，生产上放在维护窗口。</p>
+<h3 id="Java-侧怎么落地：批量操作要用-BulkOperations"><a href="#Java-侧怎么落地：批量操作要用-BulkOperations" class="headerlink" title="Java 侧怎么落地：批量操作要用 BulkOperations"></a>Java 侧怎么落地：批量操作要用 <code>BulkOperations</code></h3><pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token class-name">BulkOperations</span> ops <span class="token operator">=</span> mongoTemplate<span class="token punctuation">.</span><span class="token function">bulkOps</span><span class="token punctuation">(</span><span class="token class-name">BulkMode</span><span class="token punctuation">.</span><span class="token constant">UNORDERED</span><span class="token punctuation">,</span> <span class="token class-name">Order</span><span class="token punctuation">.</span><span class="token keyword">class</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+docs<span class="token punctuation">.</span><span class="token function">forEach</span><span class="token punctuation">(</span>d <span class="token operator">-></span> ops<span class="token punctuation">.</span><span class="token function">updateOne</span><span class="token punctuation">(</span>
+    <span class="token class-name">Query</span><span class="token punctuation">.</span><span class="token function">query</span><span class="token punctuation">(</span><span class="token class-name">Criteria</span><span class="token punctuation">.</span><span class="token function">where</span><span class="token punctuation">(</span><span class="token string">"orderNo"</span><span class="token punctuation">)</span><span class="token punctuation">.</span><span class="token function">is</span><span class="token punctuation">(</span>d<span class="token punctuation">.</span><span class="token function">getOrderNo</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">,</span>
+    <span class="token class-name">Update</span><span class="token punctuation">.</span><span class="token function">update</span><span class="token punctuation">(</span><span class="token string">"status"</span><span class="token punctuation">,</span> d<span class="token punctuation">.</span><span class="token function">getStatus</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token class-name">BulkWriteResult</span> r <span class="token operator">=</span> ops<span class="token punctuation">.</span><span class="token function">execute</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+log<span class="token punctuation">.</span><span class="token function">info</span><span class="token punctuation">(</span><span class="token string">"matched=&#123;&#125; modified=&#123;&#125;"</span><span class="token punctuation">,</span> r<span class="token punctuation">.</span><span class="token function">getMatchedCount</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">,</span> r<span class="token punctuation">.</span><span class="token function">getModifiedCount</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>要点：<code>BulkMode.UNORDERED</code> 对应 <code>ordered: false</code>；失败会抛 <code>BulkOperationException</code>，从中取 <code>getErrors()</code>。</p>
+<h2 id="七、常见坑"><a href="#七、常见坑" class="headerlink" title="七、常见坑"></a>七、常见坑</h2><ol>
+<li><strong><code>deleteMany(&#123;&#125;)</code> 清空大表</strong>。耗时是 <code>drop</code> 的几十倍，还占满 oplog；</li>
+<li><strong>以为删除能释放磁盘</strong>。空间只被标记为空闲，需要 <code>compact</code> 才回收；</li>
+<li><strong><code>ordered: false</code> 不看错误</strong>。部分操作失败，业务数据半对半错；</li>
+<li><strong>依赖 <code>ordered: false</code> 的顺序</strong>。服务端并行执行，顺序不确定；</li>
+<li><strong>删除后立刻统计</strong>。从节点可能还没同步，读偏好为 <code>secondary</code> 时数字不对；</li>
+<li><strong>在上限集合上删除</strong>。直接报错，只能 <code>drop</code>。</li>
+</ol>
+<h2 id="八、版本差异"><a href="#八、版本差异" class="headerlink" title="八、版本差异"></a>八、版本差异</h2><ul>
+<li><strong>9.0</strong>：<code>deleteOne</code> &#x2F; <code>deleteMany</code> &#x2F; <code>bulkWrite</code> 语义稳定；</li>
+<li><strong>4.4 起</strong>：<code>bulkWrite</code> 的 <code>let</code> 变量支持更完整，可在批量操作里复用参数；</li>
+<li><strong>5.0 起</strong>：<code>compact</code> 在副本集上可按成员滚动执行，影响面更可控；</li>
+<li><strong>6.0 起</strong>：<code>deleteMany</code> 在分片集群上的广播删除路径有优化，语义不变。</li>
+</ul>
+<h2 id="九、课后小结"><a href="#九、课后小结" class="headerlink" title="九、课后小结"></a>九、课后小结</h2><ul>
+<li>单条删 <code>deleteOne</code>，条件删 <code>deleteMany</code>，清空用 <code>drop</code>；</li>
+<li>删除不释放磁盘，回收要 <code>compact</code>；</li>
+<li><code>bulkWrite</code> 的 <code>ordered</code> 决定「遇错停还是继续」；</li>
+<li>无序批量必须检查 <code>writeErrors</code>，否则会漏数据；</li>
+<li>大批量删除要分批，避免长事务与复制延迟。</li>
+</ul>
+<h2 id="十、思考题"><a href="#十、思考题" class="headerlink" title="十、思考题"></a>十、思考题</h2><ol>
+<li><p>为什么 <code>drop</code> 比 <code>deleteMany(&#123;&#125;)</code> 快这么多？</p>
+<p><strong>参考回答</strong>：<code>drop</code> 直接删除集合的元数据与底层文件，不逐条维护索引；<code>deleteMany(&#123;&#125;)</code> 要扫描全部文档、逐条删除并更新每个索引，oplog 也会记录每一条删除，代价随数据量线性增长。</p>
+</li>
+<li><p><code>ordered: false</code> 的批次里，如果第一条插入父文档失败，第二条插入子文档会怎样？</p>
+<p><strong>参考回答</strong>：会照常执行。无序模式下服务端可并行、互不影响，子文档可能被插入，形成孤儿数据。有前后依赖的批次必须用 <code>ordered: true</code>，或把依赖校验放到应用层&#x2F;事务里。</p>
+</li>
+<li><p>删除大量历史数据后，磁盘空间会被自动回收吗？</p>
+<p><strong>参考回答</strong>：不会。WiredTiger 只把被删文档占用的空间标记为空闲，供后续插入复用；文件不会自动缩小。要真正回收需执行 <code>compact</code>，且该操作会阻塞写入。</p>
+</li>
+<li><p>事务里能放多大批量的 <code>bulkWrite</code>？</p>
+<p><strong>参考回答</strong>：受事务 60 秒默认时限（<code>transactionLifetimeLimitSeconds</code>）与 oplog 条目大小限制约束。实践上应把大批量拆成多个小事务，每个事务控制在数百到数千次操作，并预留重试预算。</p>
+</li>
+</ol>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>Delete Documents：<a target="_blank" rel="noopener" href="https://www.mongodb.com/docs/manual/tutorial/remove-documents/">https://www.mongodb.com/docs/manual/tutorial/remove-documents/</a></li>
+<li><code>bulkWrite</code>：<a target="_blank" rel="noopener" href="https://www.mongodb.com/docs/manual/reference/method/db.collection.bulkWrite/">https://www.mongodb.com/docs/manual/reference/method/db.collection.bulkWrite/</a></li>
+<li><code>compact</code>：<a target="_blank" rel="noopener" href="https://www.mongodb.com/docs/manual/reference/command/compact/">https://www.mongodb.com/docs/manual/reference/command/compact/</a></li>
+<li>上限集合限制：<a target="_blank" rel="noopener" href="https://www.mongodb.com/docs/manual/core/capped-collections/">https://www.mongodb.com/docs/manual/core/capped-collections/</a></li>
+</ul>
+<p>上一篇：<a href="/2026/12/26/database/mongodb/mg-16-upsert-and-setoninsert/">MG16 upsert 与 $setOnInsert</a> ｜ 下一篇：<a href="/2026/12/26/database/mongodb/mg-18-find-projection-sort-pagination/">MG18 投影、排序与分页</a> ｜ <a href="/2026/12/24/database/mongodb/mg-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

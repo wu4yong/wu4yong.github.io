@@ -1,0 +1,391 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>mg-16-upsert 与 $setOnInsert - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-12-26</span>
+  </div>
+
+  <h1 class="mb-title">mg-16-upsert 与 $setOnInsert</h1>
+  <div class="mb-sub">
+    分类：database · mongodb
+     ｜ 标签：MongoDB
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-mongodb"></div>
+
+<h1 id="upsert-与-setOnInsert：幂等写入的标准写法"><a href="#upsert-与-setOnInsert：幂等写入的标准写法" class="headerlink" title="upsert 与 <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>s</mi><mi>e</mi><mi>t</mi><mi>O</mi><mi>n</mi><mi>I</mi><mi>n</mi><mi>s</mi><mi>e</mi><mi>r</mi><mi>t</mi><mtext>：幂等写入的标准写法</mtext><mi mathvariant="normal">&quot;</mi><mo>&gt;</mo><mo>&lt;</mo><mi mathvariant="normal">/</mi><mi>a</mi><mo>&gt;</mo><mi>u</mi><mi>p</mi><mi>s</mi><mi>e</mi><mi>r</mi><mi>t</mi><mtext>与</mtext></mrow><annotation encoding="application/x-tex">setOnInsert：幂等写入的标准写法&quot;&gt;&lt;/a&gt;upsert 与 </annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.7335em;vertical-align:-0.0391em;"></span><span class="mord mathnormal">se</span><span class="mord mathnormal" style="margin-right:0.0278em;">tO</span><span class="mord mathnormal">n</span><span class="mord mathnormal" style="margin-right:0.0785em;">I</span><span class="mord mathnormal">n</span><span class="mord mathnormal" style="margin-right:0.0278em;">ser</span><span class="mord mathnormal">t</span><span class="mord cjk_fallback">：幂等写入的标准写法</span><span class="mord">&quot;</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">&gt;&lt;</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord">/</span><span class="mord mathnormal">a</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">&gt;</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.8778em;vertical-align:-0.1944em;"></span><span class="mord mathnormal">u</span><span class="mord mathnormal">p</span><span class="mord mathnormal" style="margin-right:0.0278em;">ser</span><span class="mord mathnormal">t</span><span class="mord cjk_fallback">与</span></span></span></span>setOnInsert：幂等写入的标准写法</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/mongodb/mg-16-upsert.svg" alt="upsert 的两种结局"></p>
+<p><em>命中则更新，未命中则「按查询条件 + 更新内容」拼出新文档插入｜依据官方 upsert 文档自绘</em></p>
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>说清 upsert 插入时的文档是怎么拼出来的；</li>
+<li>会用 <code>$setOnInsert</code> 区分「首次插入」与「后续更新」；</li>
+<li>知道并发 upsert 为什么会撞 <code>E11000</code>，以及怎么处理。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><p>上一讲的更新操作符，唯一索引的作用。</p>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>官方 <code>update</code> 命令文档对 upsert 的定义：</p>
+<blockquote>
+<p>If <code>upsert: true</code> and no documents match the filter, <code>update()</code> creates a new document based on the filter and update expression.</p>
+</blockquote>
+<p>拼接规则（官方原文要点）：</p>
+<ul>
+<li>过滤器里的<strong>等值条件</strong>会进入新文档；</li>
+<li>过滤器里的<strong>操作符条件</strong>（如 <code>$gt</code>、<code>$in</code>）不会进入新文档；</li>
+<li>更新表达式里的 <code>$set</code> 等会应用上去；</li>
+<li><code>$setOnInsert</code> 只在插入时生效，更新时被忽略。</li>
+</ul>
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-新文档是「拼」出来的"><a href="#1-新文档是「拼」出来的" class="headerlink" title="1. 新文档是「拼」出来的"></a>1. 新文档是「拼」出来的</h3><pre class="line-numbers language-javascript" data-language="javascript"><code class="language-javascript">db<span class="token punctuation">.</span>users<span class="token punctuation">.</span><span class="token function">updateOne</span><span class="token punctuation">(</span>
+  <span class="token punctuation">&#123;</span> <span class="token literal-property property">userId</span><span class="token operator">:</span> <span class="token number">10086</span><span class="token punctuation">,</span> <span class="token literal-property property">tenant</span><span class="token operator">:</span> <span class="token string">"app"</span> <span class="token punctuation">&#125;</span><span class="token punctuation">,</span>              <span class="token comment">// 等值条件 → 进新文档</span>
+  <span class="token punctuation">&#123;</span>
+    <span class="token literal-property property">$set</span><span class="token operator">:</span> <span class="token punctuation">&#123;</span> <span class="token literal-property property">lastLoginAt</span><span class="token operator">:</span> <span class="token keyword">new</span> <span class="token class-name">Date</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token punctuation">&#125;</span><span class="token punctuation">,</span>
+    <span class="token literal-property property">$setOnInsert</span><span class="token operator">:</span> <span class="token punctuation">&#123;</span> <span class="token literal-property property">createdAt</span><span class="token operator">:</span> <span class="token keyword">new</span> <span class="token class-name">Date</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">,</span> <span class="token literal-property property">status</span><span class="token operator">:</span> <span class="token string">"ACTIVE"</span> <span class="token punctuation">&#125;</span>
+  <span class="token punctuation">&#125;</span><span class="token punctuation">,</span>
+  <span class="token punctuation">&#123;</span> <span class="token literal-property property">upsert</span><span class="token operator">:</span> <span class="token boolean">true</span> <span class="token punctuation">&#125;</span>
+<span class="token punctuation">)</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>未命中时插入的文档是：</p>
+<pre class="line-numbers language-javascript" data-language="javascript"><code class="language-javascript"><span class="token punctuation">&#123;</span> <span class="token literal-property property">_id</span><span class="token operator">:</span> <span class="token function">ObjectId</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">,</span> <span class="token literal-property property">userId</span><span class="token operator">:</span> <span class="token number">10086</span><span class="token punctuation">,</span> <span class="token literal-property property">tenant</span><span class="token operator">:</span> <span class="token string">"app"</span><span class="token punctuation">,</span> <span class="token literal-property property">lastLoginAt</span><span class="token operator">:</span> …<span class="token punctuation">,</span> <span class="token literal-property property">createdAt</span><span class="token operator">:</span> …<span class="token punctuation">,</span> <span class="token literal-property property">status</span><span class="token operator">:</span> <span class="token string">"ACTIVE"</span> <span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span></span></code></pre>
+
+<p>如果过滤器写成 <code>{ userId: { $gt: 100 } }</code>，其中的操作符条件不会进新文档，插入结果可能缺 <code>userId</code>——这是 upsert 最容易踩的坑。</p>
+<h3 id="2-为什么并发-upsert-会报重复键"><a href="#2-为什么并发-upsert-会报重复键" class="headerlink" title="2. 为什么并发 upsert 会报重复键"></a>2. 为什么并发 upsert 会报重复键</h3><p>两个客户端同时 upsert 同一个 <code>userId</code>：</p>
+<ol>
+<li>都没查到；</li>
+<li>都尝试插入；</li>
+<li>唯一索引只允许一个成功，另一个收到 <code>E11000</code>。</li>
+</ol>
+<p>这是官方明确记录的行为：<strong>upsert 可能因为并发产生重复键错误</strong>。正确的处理方式是捕获 <code>11000</code> 后重试一次（此时会命中已插入的文档，走更新路径）。</p>
+<h3 id="3-setOnInsert-解决「创建时间被刷新」"><a href="#3-setOnInsert-解决「创建时间被刷新」" class="headerlink" title="3. $setOnInsert 解决「创建时间被刷新」"></a>3. <code>$setOnInsert</code> 解决「创建时间被刷新」</h3><p>如果直接用 <code>$set: { createdAt: new Date() }</code> + upsert，每次更新都会把 <code>createdAt</code> 改成当前时间。<code>$setOnInsert</code> 保证它只在插入时写一次。</p>
+<h3 id="4-findOneAndUpdate-upsert-的返回值"><a href="#4-findOneAndUpdate-upsert-的返回值" class="headerlink" title="4. findOneAndUpdate + upsert 的返回值"></a>4. <code>findOneAndUpdate</code> + upsert 的返回值</h3><p><code>findOneAndUpdate(..., { upsert: true, returnDocument: &quot;after&quot; })</code> 会返回更新后（或新插入）的文档，适合「拿到最终状态」的场景。不加 <code>returnDocument: &quot;after&quot;</code> 默认返回更新前的文档，upsert 插入时返回 <code>null</code>。</p>
+<h3 id="5-upsert-与事务"><a href="#5-upsert-与事务" class="headerlink" title="5. upsert 与事务"></a>5. upsert 与事务</h3><p>upsert 是单文档操作，本身原子；但「upsert 后再写另一张表」不是原子的，要放进事务。事务内的 upsert 遇到写冲突会抛 <code>WriteConflict</code>，官方建议重试。</p>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ol>
+<li><strong>用户登录态</strong>：upsert 更新 <code>lastLoginAt</code>，<code>$setOnInsert</code> 写 <code>createdAt</code>；</li>
+<li><strong>每日统计</strong>：<code>{date, appId}</code> 作为过滤条件，<code>$inc</code> 计数；</li>
+<li><strong>配置同步</strong>：外部系统推送配置，按 <code>configKey</code> upsert；</li>
+<li><strong>幂等接口</strong>：客户端带 <code>requestId</code>，upsert 到去重表；</li>
+<li><strong>计数器</strong>：<code>$inc</code> + upsert，避免「先查再插」的竞态。</li>
+</ol>
+<h2 id="六、示例代码-实操步骤"><a href="#六、示例代码-实操步骤" class="headerlink" title="六、示例代码&#x2F;实操步骤"></a>六、示例代码&#x2F;实操步骤</h2><h3 id="1-标准写法：upsert-setOnInsert"><a href="#1-标准写法：upsert-setOnInsert" class="headerlink" title="1. 标准写法：upsert + <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>s</mi><mi>e</mi><mi>t</mi><mi>O</mi><mi>n</mi><mi>I</mi><mi>n</mi><mi>s</mi><mi>e</mi><mi>r</mi><mi>t</mi><mi mathvariant="normal">&quot;</mi><mo>&gt;</mo><mo>&lt;</mo><mi mathvariant="normal">/</mi><mi>a</mi><mo>&gt;</mo><mn>1.</mn><mtext>标准写法：</mtext><mi>u</mi><mi>p</mi><mi>s</mi><mi>e</mi><mi>r</mi><mi>t</mi><mo>+</mo></mrow><annotation encoding="application/x-tex">setOnInsert&quot;&gt;&lt;/a&gt;1. 标准写法：upsert + </annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.7335em;vertical-align:-0.0391em;"></span><span class="mord mathnormal">se</span><span class="mord mathnormal" style="margin-right:0.0278em;">tO</span><span class="mord mathnormal">n</span><span class="mord mathnormal" style="margin-right:0.0785em;">I</span><span class="mord mathnormal">n</span><span class="mord mathnormal" style="margin-right:0.0278em;">ser</span><span class="mord mathnormal">t</span><span class="mord">&quot;</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">&gt;&lt;</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord">/</span><span class="mord mathnormal">a</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">&gt;</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.8778em;vertical-align:-0.1944em;"></span><span class="mord">1.</span><span class="mord cjk_fallback">标准写法：</span><span class="mord mathnormal">u</span><span class="mord mathnormal">p</span><span class="mord mathnormal" style="margin-right:0.0278em;">ser</span><span class="mord mathnormal">t</span><span class="mord">+</span></span></span></span>setOnInsert</h3><pre class="line-numbers language-javascript" data-language="javascript"><code class="language-javascript">db<span class="token punctuation">.</span>daily_stats<span class="token punctuation">.</span><span class="token function">updateOne</span><span class="token punctuation">(</span>
+  <span class="token punctuation">&#123;</span> <span class="token literal-property property">date</span><span class="token operator">:</span> <span class="token string">"2026-12-26"</span><span class="token punctuation">,</span> <span class="token literal-property property">appId</span><span class="token operator">:</span> <span class="token string">"order"</span> <span class="token punctuation">&#125;</span><span class="token punctuation">,</span>
+  <span class="token punctuation">&#123;</span>
+    <span class="token literal-property property">$inc</span><span class="token operator">:</span> <span class="token punctuation">&#123;</span> <span class="token literal-property property">pv</span><span class="token operator">:</span> <span class="token number">1</span><span class="token punctuation">,</span> <span class="token literal-property property">uv</span><span class="token operator">:</span> <span class="token number">1</span> <span class="token punctuation">&#125;</span><span class="token punctuation">,</span>
+    <span class="token literal-property property">$setOnInsert</span><span class="token operator">:</span> <span class="token punctuation">&#123;</span> <span class="token literal-property property">createdAt</span><span class="token operator">:</span> <span class="token keyword">new</span> <span class="token class-name">Date</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token punctuation">&#125;</span>
+  <span class="token punctuation">&#125;</span><span class="token punctuation">,</span>
+  <span class="token punctuation">&#123;</span> <span class="token literal-property property">upsert</span><span class="token operator">:</span> <span class="token boolean">true</span> <span class="token punctuation">&#125;</span>
+<span class="token punctuation">)</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="2-检查是插入还是更新"><a href="#2-检查是插入还是更新" class="headerlink" title="2. 检查是插入还是更新"></a>2. 检查是插入还是更新</h3><pre class="line-numbers language-javascript" data-language="javascript"><code class="language-javascript"><span class="token keyword">const</span> r <span class="token operator">=</span> db<span class="token punctuation">.</span>daily_stats<span class="token punctuation">.</span><span class="token function">updateOne</span><span class="token punctuation">(</span>
+  <span class="token punctuation">&#123;</span> <span class="token literal-property property">date</span><span class="token operator">:</span> <span class="token string">"2026-12-26"</span><span class="token punctuation">,</span> <span class="token literal-property property">appId</span><span class="token operator">:</span> <span class="token string">"order"</span> <span class="token punctuation">&#125;</span><span class="token punctuation">,</span>
+  <span class="token punctuation">&#123;</span> <span class="token literal-property property">$inc</span><span class="token operator">:</span> <span class="token punctuation">&#123;</span> <span class="token literal-property property">pv</span><span class="token operator">:</span> <span class="token number">1</span> <span class="token punctuation">&#125;</span><span class="token punctuation">,</span> <span class="token literal-property property">$setOnInsert</span><span class="token operator">:</span> <span class="token punctuation">&#123;</span> <span class="token literal-property property">createdAt</span><span class="token operator">:</span> <span class="token keyword">new</span> <span class="token class-name">Date</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token punctuation">&#125;</span> <span class="token punctuation">&#125;</span><span class="token punctuation">,</span>
+  <span class="token punctuation">&#123;</span> <span class="token literal-property property">upsert</span><span class="token operator">:</span> <span class="token boolean">true</span> <span class="token punctuation">&#125;</span>
+<span class="token punctuation">)</span>
+
+<span class="token function">print</span><span class="token punctuation">(</span>r<span class="token punctuation">.</span>upsertedCount<span class="token punctuation">,</span> r<span class="token punctuation">.</span>upsertedId<span class="token punctuation">,</span> r<span class="token punctuation">.</span>matchedCount<span class="token punctuation">,</span> r<span class="token punctuation">.</span>modifiedCount<span class="token punctuation">)</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p><code>upsertedCount === 1</code> 表示本次是插入。</p>
+<h3 id="3-处理并发重复键"><a href="#3-处理并发重复键" class="headerlink" title="3. 处理并发重复键"></a>3. 处理并发重复键</h3><pre class="line-numbers language-javascript" data-language="javascript"><code class="language-javascript"><span class="token keyword">function</span> <span class="token function">upsertWithRetry</span><span class="token punctuation">(</span><span class="token parameter">filter<span class="token punctuation">,</span> update</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+  <span class="token keyword">try</span> <span class="token punctuation">&#123;</span>
+    <span class="token keyword">return</span> db<span class="token punctuation">.</span>users<span class="token punctuation">.</span><span class="token function">updateOne</span><span class="token punctuation">(</span>filter<span class="token punctuation">,</span> update<span class="token punctuation">,</span> <span class="token punctuation">&#123;</span> <span class="token literal-property property">upsert</span><span class="token operator">:</span> <span class="token boolean">true</span> <span class="token punctuation">&#125;</span><span class="token punctuation">)</span>
+  <span class="token punctuation">&#125;</span> <span class="token keyword">catch</span> <span class="token punctuation">(</span>e<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+    <span class="token keyword">if</span> <span class="token punctuation">(</span>e<span class="token punctuation">.</span>code <span class="token operator">===</span> <span class="token number">11000</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+      <span class="token keyword">return</span> db<span class="token punctuation">.</span>users<span class="token punctuation">.</span><span class="token function">updateOne</span><span class="token punctuation">(</span>filter<span class="token punctuation">,</span> update<span class="token punctuation">,</span> <span class="token punctuation">&#123;</span> <span class="token literal-property property">upsert</span><span class="token operator">:</span> <span class="token boolean">true</span> <span class="token punctuation">&#125;</span><span class="token punctuation">)</span>  <span class="token comment">// 第二次必然命中</span>
+    <span class="token punctuation">&#125;</span>
+    <span class="token keyword">throw</span> e
+  <span class="token punctuation">&#125;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="4-拿到最终文档"><a href="#4-拿到最终文档" class="headerlink" title="4. 拿到最终文档"></a>4. 拿到最终文档</h3><pre class="line-numbers language-javascript" data-language="javascript"><code class="language-javascript"><span class="token keyword">const</span> doc <span class="token operator">=</span> db<span class="token punctuation">.</span>users<span class="token punctuation">.</span><span class="token function">findOneAndUpdate</span><span class="token punctuation">(</span>
+  <span class="token punctuation">&#123;</span> <span class="token literal-property property">userId</span><span class="token operator">:</span> <span class="token function">NumberLong</span><span class="token punctuation">(</span><span class="token number">10086</span><span class="token punctuation">)</span> <span class="token punctuation">&#125;</span><span class="token punctuation">,</span>
+  <span class="token punctuation">&#123;</span> <span class="token literal-property property">$set</span><span class="token operator">:</span> <span class="token punctuation">&#123;</span> <span class="token literal-property property">lastLoginAt</span><span class="token operator">:</span> <span class="token keyword">new</span> <span class="token class-name">Date</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token punctuation">&#125;</span><span class="token punctuation">,</span> <span class="token literal-property property">$setOnInsert</span><span class="token operator">:</span> <span class="token punctuation">&#123;</span> <span class="token literal-property property">createdAt</span><span class="token operator">:</span> <span class="token keyword">new</span> <span class="token class-name">Date</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token punctuation">&#125;</span> <span class="token punctuation">&#125;</span><span class="token punctuation">,</span>
+  <span class="token punctuation">&#123;</span> <span class="token literal-property property">upsert</span><span class="token operator">:</span> <span class="token boolean">true</span><span class="token punctuation">,</span> <span class="token literal-property property">returnDocument</span><span class="token operator">:</span> <span class="token string">"after"</span> <span class="token punctuation">&#125;</span>
+<span class="token punctuation">)</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="5-幂等接口的去重表"><a href="#5-幂等接口的去重表" class="headerlink" title="5. 幂等接口的去重表"></a>5. 幂等接口的去重表</h3><pre class="line-numbers language-javascript" data-language="javascript"><code class="language-javascript">db<span class="token punctuation">.</span>idempotency<span class="token punctuation">.</span><span class="token function">createIndex</span><span class="token punctuation">(</span><span class="token punctuation">&#123;</span> <span class="token literal-property property">requestId</span><span class="token operator">:</span> <span class="token number">1</span> <span class="token punctuation">&#125;</span><span class="token punctuation">,</span> <span class="token punctuation">&#123;</span> <span class="token literal-property property">unique</span><span class="token operator">:</span> <span class="token boolean">true</span> <span class="token punctuation">&#125;</span><span class="token punctuation">)</span>
+
+<span class="token keyword">try</span> <span class="token punctuation">&#123;</span>
+  db<span class="token punctuation">.</span>idempotency<span class="token punctuation">.</span><span class="token function">insertOne</span><span class="token punctuation">(</span><span class="token punctuation">&#123;</span> <span class="token literal-property property">requestId</span><span class="token operator">:</span> <span class="token string">"req-123"</span><span class="token punctuation">,</span> <span class="token literal-property property">createdAt</span><span class="token operator">:</span> <span class="token keyword">new</span> <span class="token class-name">Date</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token punctuation">&#125;</span><span class="token punctuation">)</span>
+  <span class="token comment">// 首次，执行业务</span>
+<span class="token punctuation">&#125;</span> <span class="token keyword">catch</span> <span class="token punctuation">(</span>e<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+  <span class="token keyword">if</span> <span class="token punctuation">(</span>e<span class="token punctuation">.</span>code <span class="token operator">===</span> <span class="token number">11000</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+    <span class="token comment">// 重复请求，直接返回上次结果</span>
+  <span class="token punctuation">&#125;</span> <span class="token keyword">else</span> <span class="token keyword">throw</span> e
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="Java-侧怎么落地：把重试封装在仓储层"><a href="#Java-侧怎么落地：把重试封装在仓储层" class="headerlink" title="Java 侧怎么落地：把重试封装在仓储层"></a>Java 侧怎么落地：把重试封装在仓储层</h3><pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">public</span> <span class="token class-name">UpdateResult</span> <span class="token function">upsertStat</span><span class="token punctuation">(</span><span class="token class-name">String</span> date<span class="token punctuation">,</span> <span class="token class-name">String</span> appId<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+    <span class="token keyword">var</span> filter <span class="token operator">=</span> <span class="token class-name">Filters</span><span class="token punctuation">.</span><span class="token function">and</span><span class="token punctuation">(</span><span class="token class-name">Filters</span><span class="token punctuation">.</span><span class="token function">eq</span><span class="token punctuation">(</span><span class="token string">"date"</span><span class="token punctuation">,</span> date<span class="token punctuation">)</span><span class="token punctuation">,</span> <span class="token class-name">Filters</span><span class="token punctuation">.</span><span class="token function">eq</span><span class="token punctuation">(</span><span class="token string">"appId"</span><span class="token punctuation">,</span> appId<span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token keyword">var</span> update <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">Document</span><span class="token punctuation">(</span><span class="token string">"$inc"</span><span class="token punctuation">,</span> <span class="token keyword">new</span> <span class="token class-name">Document</span><span class="token punctuation">(</span><span class="token string">"pv"</span><span class="token punctuation">,</span> <span class="token number">1</span><span class="token punctuation">)</span><span class="token punctuation">)</span>
+        <span class="token punctuation">.</span><span class="token function">append</span><span class="token punctuation">(</span><span class="token string">"$setOnInsert"</span><span class="token punctuation">,</span> <span class="token keyword">new</span> <span class="token class-name">Document</span><span class="token punctuation">(</span><span class="token string">"createdAt"</span><span class="token punctuation">,</span> <span class="token keyword">new</span> <span class="token class-name">Date</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token keyword">try</span> <span class="token punctuation">&#123;</span>
+        <span class="token keyword">return</span> stats<span class="token punctuation">.</span><span class="token function">updateOne</span><span class="token punctuation">(</span>filter<span class="token punctuation">,</span> update<span class="token punctuation">,</span> <span class="token keyword">new</span> <span class="token class-name">UpdateOptions</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">.</span><span class="token function">upsert</span><span class="token punctuation">(</span><span class="token boolean">true</span><span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token punctuation">&#125;</span> <span class="token keyword">catch</span> <span class="token punctuation">(</span><span class="token class-name">MongoWriteException</span> e<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+        <span class="token keyword">if</span> <span class="token punctuation">(</span>e<span class="token punctuation">.</span><span class="token function">getError</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">.</span><span class="token function">getCode</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">==</span> <span class="token number">11000</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+            <span class="token keyword">return</span> stats<span class="token punctuation">.</span><span class="token function">updateOne</span><span class="token punctuation">(</span>filter<span class="token punctuation">,</span> update<span class="token punctuation">,</span> <span class="token keyword">new</span> <span class="token class-name">UpdateOptions</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">.</span><span class="token function">upsert</span><span class="token punctuation">(</span><span class="token boolean">true</span><span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token punctuation">&#125;</span>
+        <span class="token keyword">throw</span> e<span class="token punctuation">;</span>
+    <span class="token punctuation">&#125;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h2 id="七、常见坑"><a href="#七、常见坑" class="headerlink" title="七、常见坑"></a>七、常见坑</h2><ol>
+<li><strong>过滤器里用范围条件 + upsert</strong>。新文档缺关键字段，落成「半条记录」；</li>
+<li><strong>用 <code>$set</code> 写 <code>createdAt</code></strong>。每次更新都被刷新，创建时间失去意义；</li>
+<li><strong>并发 upsert 不捕 <code>11000</code></strong>。偶发报错，监控里表现为「随机失败」；</li>
+<li><strong>upsert 与唯一索引缺失</strong>。没有唯一索引就没有并发保护，会插入多条；</li>
+<li><strong><code>findOneAndUpdate</code> 忘了 <code>returnDocument: &quot;after&quot;</code></strong>。拿到旧值，误判为没更新；</li>
+<li><strong>以为 upsert 能防重放</strong>。它保证「键不存在才插入」，不能保「业务只执行一次」——业务幂等要另做。</li>
+</ol>
+<h2 id="八、版本差异"><a href="#八、版本差异" class="headerlink" title="八、版本差异"></a>八、版本差异</h2><ul>
+<li><strong>9.0</strong>：upsert 语义未变；</li>
+<li><strong>4.2 起</strong>：<code>findOneAndUpdate</code> 支持 <code>returnDocument: &quot;after&quot;</code> 的聚合管道更新；</li>
+<li><strong>5.0 起</strong>：分片集群上的 upsert 需要分片键参与过滤器，否则报错；</li>
+<li><strong>驱动侧</strong>：不同驱动对 <code>upsertedId</code> 的返回时机不同，以返回值判断而不是靠异常。</li>
+</ul>
+<h2 id="九、课后小结"><a href="#九、课后小结" class="headerlink" title="九、课后小结"></a>九、课后小结</h2><ul>
+<li>upsert &#x3D; 未命中则按「等值过滤条件 + 更新表达式」拼文档插入；</li>
+<li>操作符条件不进新文档，所以过滤器要写成等值形式；</li>
+<li><code>$setOnInsert</code> 只在插入时生效，用来写创建时间与初始状态；</li>
+<li>并发 upsert 会撞 <code>E11000</code>，捕获后重试一次即可；</li>
+<li>upsert 保证键唯一，不保证业务只执行一次。</li>
+</ul>
+<h2 id="十、思考题"><a href="#十、思考题" class="headerlink" title="十、思考题"></a>十、思考题</h2><ol>
+<li><p>过滤器 <code>{ userId: 10086, score: { $gt: 60 } }</code> 加 upsert，未命中时插入的文档长什么样？</p>
+<p><strong>参考回答</strong>：只包含等值条件 <code>userId: 10086</code> 与更新表达式的内容，不含 <code>score</code>（操作符条件不参与拼接）。这条文档往往不满足业务预期，所以 upsert 的过滤器应尽量只放等值条件。</p>
+</li>
+<li><p>为什么 upsert 需要唯一索引才算「并发安全」？</p>
+<p><strong>参考回答</strong>：没有唯一索引时，两个并发 upsert 都能「查不到 → 插入」，最终产生两条相同业务键的文档。唯一索引让第二个插入失败，从而把竞态收敛成可捕获的错误。</p>
+</li>
+<li><p><code>$setOnInsert</code> 和一个应用层 <code>if (exists) … else …</code> 相比有什么优势？</p>
+<p><strong>参考回答</strong>：<code>$setOnInsert</code> 在服务端与更新同一原子操作内完成判断，不存在「查到不存在 → 插入前被别人插入」的窗口；应用层判断是两次操作，必须额外用唯一索引兜底。</p>
+</li>
+<li><p>upsert 在分片集群上有什么额外要求？</p>
+<p><strong>参考回答</strong>：过滤器必须包含完整的分片键（等值），否则 mongos 无法确定目标分片，会直接报错。分片键不完整时只能改用「先查后插 + 事务」或调整分片键。</p>
+</li>
+</ol>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li><code>db.collection.updateOne()</code> 与 upsert：<a target="_blank" rel="noopener" href="https://www.mongodb.com/docs/manual/reference/method/db.collection.updateOne/">https://www.mongodb.com/docs/manual/reference/method/db.collection.updateOne/</a></li>
+<li>Update 命令与 upsert 行为：<a target="_blank" rel="noopener" href="https://www.mongodb.com/docs/manual/reference/command/update/">https://www.mongodb.com/docs/manual/reference/command/update/</a></li>
+<li><code>$setOnInsert</code>：<a target="_blank" rel="noopener" href="https://www.mongodb.com/docs/manual/reference/operator/update/setOnInsert/">https://www.mongodb.com/docs/manual/reference/operator/update/setOnInsert/</a></li>
+<li><code>findOneAndUpdate</code>：<a target="_blank" rel="noopener" href="https://www.mongodb.com/docs/manual/reference/method/db.collection.findOneAndUpdate/">https://www.mongodb.com/docs/manual/reference/method/db.collection.findOneAndUpdate/</a></li>
+</ul>
+<p>上一篇：<a href="/2026/12/26/database/mongodb/mg-15-update-operators/">MG15 更新操作符全解</a> ｜ 下一篇：<a href="/2026/12/26/database/mongodb/mg-17-delete-and-bulkwrite/">MG17 删除与批量写</a> ｜ <a href="/2026/12/24/database/mongodb/mg-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

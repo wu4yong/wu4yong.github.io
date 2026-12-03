@@ -1,0 +1,371 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>mg-43-snapshot-isolation - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-12-28</span>
+  </div>
+
+  <h1 class="mb-title">mg-43-snapshot-isolation</h1>
+  <div class="mb-sub">
+    分类：database · mongodb
+     ｜ 标签：MongoDB
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-mongodb"></div>
+
+<h1 id="事务里的读己之写与快照隔离"><a href="#事务里的读己之写与快照隔离" class="headerlink" title="事务里的读己之写与快照隔离"></a>事务里的读己之写与快照隔离</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/mongodb/mg-43-snapshot.svg" alt="快照与写冲突"></p>
+<p><em>事务读固定快照，自己的写可见；两条事务改同一文档则后到者冲突｜依据官方事务文档自绘</em></p>
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>理解快照隔离（snapshot isolation）在 MongoDB 里的表现；</li>
+<li>分清「事务内可见」与「事务外可见」；</li>
+<li>知道冲突为什么表现为 <code>WriteConflict</code> 而不是等待；</li>
+<li>会判断幻读、不可重复读在事务里的表现。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><p>MG41 读写关注，MG42 事务语法。</p>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>官方 Transactions 页：</p>
+<blockquote>
+<p>Transactions use snapshot isolation.</p>
+</blockquote>
+<blockquote>
+<p>Reads within a transaction see a consistent snapshot of the data as of the start of the transaction.</p>
+</blockquote>
+<blockquote>
+<p>Writes within a transaction are visible to subsequent reads within the same transaction.</p>
+</blockquote>
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-快照是什么"><a href="#1-快照是什么" class="headerlink" title="1. 快照是什么"></a>1. 快照是什么</h3><p>事务开始时（准确说是第一次读时）确定一个快照时间点 <code>atClusterTime</code>。之后事务内所有读都基于这个快照，不受其他事务提交影响。</p>
+<p>效果：同一个事务里读两次同一文档，结果一定相同（可重复读）。</p>
+<h3 id="2-读己之写"><a href="#2-读己之写" class="headerlink" title="2. 读己之写"></a>2. 读己之写</h3><p>事务内先 <code>updateOne</code> 再 <code>find</code>，能看到自己刚改的值——因为写进入的是事务私有视图，读会读这个视图。</p>
+<p>但事务外的其他会话看不到，直到 <code>commitTransaction</code> 成功。</p>
+<h3 id="3-快照隔离解决什么、不解决什么"><a href="#3-快照隔离解决什么、不解决什么" class="headerlink" title="3. 快照隔离解决什么、不解决什么"></a>3. 快照隔离解决什么、不解决什么</h3><div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">现象</div><div class="grid-cell">快照隔离下</div></div><div class="grid-row"><div class="grid-cell"><hr></div><div class="grid-cell"><hr></div></div><div class="grid-row"><div class="grid-cell">脏读</div><div class="grid-cell">不会发生</div></div><div class="grid-row"><div class="grid-cell">不可重复读</div><div class="grid-cell">不会发生</div></div><div class="grid-row"><div class="grid-cell">幻读</div><div class="grid-cell">不会发生（快照固定）</div></div><div class="grid-row"><div class="grid-cell">写偏斜（write skew）</div><div class="grid-cell"><strong>可能发生</strong></div></div></div>
+
+<p>写偏斜：两个事务读同一组数据、各自基于读到的值写不同文档，两边都不冲突，但合起来违反业务约束。快照隔离不防这个，需要应用层加锁或改用串行化逻辑（MongoDB 不提供串行化隔离级别）。</p>
+<h3 id="4-冲突为什么是-WriteConflict"><a href="#4-冲突为什么是-WriteConflict" class="headerlink" title="4. 冲突为什么是 WriteConflict"></a>4. 冲突为什么是 <code>WriteConflict</code></h3><p>快照隔离下，两个事务改同一文档时，后提交者无法把修改合入已变化的文档，服务端直接返回 <code>WriteConflict</code> 错误，让应用重试。它<strong>不会阻塞等待</strong>，所以不存在死锁，但需要应用处理重试。</p>
+<h3 id="5-事务外的可见性"><a href="#5-事务外的可见性" class="headerlink" title="5. 事务外的可见性"></a>5. 事务外的可见性</h3><p><code>commitTransaction</code> 成功且达到 <code>w: &quot;majority&quot;</code> 后，其他会话才能读到。若读关注是 <code>local</code> 且读从节点，可能还要等复制。</p>
+<h3 id="6-事务内的读关注只能是-snapshot"><a href="#6-事务内的读关注只能是-snapshot" class="headerlink" title="6. 事务内的读关注只能是 snapshot"></a>6. 事务内的读关注只能是 snapshot</h3><p>事务启动时指定 <code>readConcern</code>，之后不能改。默认就是 <code>snapshot</code>（在事务上下文中），显式写 <code>local</code> 在事务内不适用。</p>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ol>
+<li><strong>转账前后查余额</strong>：事务内读两次结果一致；</li>
+<li><strong>库存校验 + 扣减</strong>：同一事务内读己之写；</li>
+<li><strong>对账任务</strong>：用快照读保证多集合一致；</li>
+<li><strong>写偏斜反例</strong>：两个医生同时值班校验，都看到「还有人在岗」然后各自请假；</li>
+<li><strong>高并发扣减</strong>：<code>WriteConflict</code> 频发，考虑单文档原子替代。</li>
+</ol>
+<h2 id="六、示例代码-实操步骤"><a href="#六、示例代码-实操步骤" class="headerlink" title="六、示例代码&#x2F;实操步骤"></a>六、示例代码&#x2F;实操步骤</h2><h3 id="1-事务内读己之写"><a href="#1-事务内读己之写" class="headerlink" title="1. 事务内读己之写"></a>1. 事务内读己之写</h3><pre class="line-numbers language-javascript" data-language="javascript"><code class="language-javascript"><span class="token keyword">const</span> session <span class="token operator">=</span> client<span class="token punctuation">.</span><span class="token function">startSession</span><span class="token punctuation">(</span><span class="token punctuation">)</span>
+session<span class="token punctuation">.</span><span class="token function">startTransaction</span><span class="token punctuation">(</span><span class="token punctuation">)</span>
+<span class="token keyword">const</span> c <span class="token operator">=</span> db<span class="token punctuation">.</span><span class="token function">collection</span><span class="token punctuation">(</span><span class="token string">"accounts"</span><span class="token punctuation">)</span>
+<span class="token keyword">await</span> c<span class="token punctuation">.</span><span class="token function">updateOne</span><span class="token punctuation">(</span><span class="token punctuation">&#123;</span> <span class="token literal-property property">_id</span><span class="token operator">:</span> <span class="token string">"A"</span> <span class="token punctuation">&#125;</span><span class="token punctuation">,</span> <span class="token punctuation">&#123;</span> <span class="token literal-property property">$inc</span><span class="token operator">:</span> <span class="token punctuation">&#123;</span> <span class="token literal-property property">balance</span><span class="token operator">:</span> <span class="token operator">-</span><span class="token number">100</span> <span class="token punctuation">&#125;</span> <span class="token punctuation">&#125;</span><span class="token punctuation">,</span> <span class="token punctuation">&#123;</span> session <span class="token punctuation">&#125;</span><span class="token punctuation">)</span>
+<span class="token keyword">const</span> after <span class="token operator">=</span> <span class="token keyword">await</span> c<span class="token punctuation">.</span><span class="token function">findOne</span><span class="token punctuation">(</span><span class="token punctuation">&#123;</span> <span class="token literal-property property">_id</span><span class="token operator">:</span> <span class="token string">"A"</span> <span class="token punctuation">&#125;</span><span class="token punctuation">,</span> <span class="token punctuation">&#123;</span> session <span class="token punctuation">&#125;</span><span class="token punctuation">)</span>
+console<span class="token punctuation">.</span><span class="token function">log</span><span class="token punctuation">(</span>after<span class="token punctuation">.</span>balance<span class="token punctuation">)</span>   <span class="token comment">// 已扣减</span>
+<span class="token keyword">await</span> session<span class="token punctuation">.</span><span class="token function">commitTransaction</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="2-事务外看不到未提交"><a href="#2-事务外看不到未提交" class="headerlink" title="2. 事务外看不到未提交"></a>2. 事务外看不到未提交</h3><pre class="line-numbers language-javascript" data-language="javascript"><code class="language-javascript"><span class="token comment">// 会话 1：开事务并写入，不提交</span>
+<span class="token comment">// 会话 2：</span>
+db<span class="token punctuation">.</span>accounts<span class="token punctuation">.</span><span class="token function">findOne</span><span class="token punctuation">(</span><span class="token punctuation">&#123;</span> <span class="token literal-property property">_id</span><span class="token operator">:</span> <span class="token string">"A"</span> <span class="token punctuation">&#125;</span><span class="token punctuation">)</span>   <span class="token comment">// 仍是旧值</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="3-制造-WriteConflict"><a href="#3-制造-WriteConflict" class="headerlink" title="3. 制造 WriteConflict"></a>3. 制造 WriteConflict</h3><pre class="line-numbers language-javascript" data-language="javascript"><code class="language-javascript"><span class="token comment">// 两个会话同时对同一文档 startTransaction 并 updateOne</span>
+<span class="token comment">// 后提交者收到：</span>
+<span class="token comment">// WriteConflict: WriteConflict error: this operation conflicted with another operation.</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="4-重试封装"><a href="#4-重试封装" class="headerlink" title="4. 重试封装"></a>4. 重试封装</h3><pre class="line-numbers language-javascript" data-language="javascript"><code class="language-javascript"><span class="token keyword">async</span> <span class="token keyword">function</span> <span class="token function">runTx</span><span class="token punctuation">(</span><span class="token parameter">fn<span class="token punctuation">,</span> retries <span class="token operator">=</span> <span class="token number">3</span></span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+  <span class="token keyword">for</span> <span class="token punctuation">(</span><span class="token keyword">let</span> i <span class="token operator">=</span> <span class="token number">0</span><span class="token punctuation">;</span> i <span class="token operator">&lt;</span> retries<span class="token punctuation">;</span> i<span class="token operator">++</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+    <span class="token keyword">const</span> s <span class="token operator">=</span> client<span class="token punctuation">.</span><span class="token function">startSession</span><span class="token punctuation">(</span><span class="token punctuation">)</span>
+    <span class="token keyword">try</span> <span class="token punctuation">&#123;</span>
+      <span class="token keyword">let</span> result
+      <span class="token keyword">await</span> s<span class="token punctuation">.</span><span class="token function">withTransaction</span><span class="token punctuation">(</span><span class="token keyword">async</span> <span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">=></span> <span class="token punctuation">&#123;</span> result <span class="token operator">=</span> <span class="token keyword">await</span> <span class="token function">fn</span><span class="token punctuation">(</span>s<span class="token punctuation">)</span> <span class="token punctuation">&#125;</span><span class="token punctuation">)</span>
+      <span class="token keyword">return</span> result
+    <span class="token punctuation">&#125;</span> <span class="token keyword">catch</span> <span class="token punctuation">(</span>e<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+      <span class="token keyword">if</span> <span class="token punctuation">(</span>e<span class="token punctuation">.</span><span class="token function">hasErrorLabel</span><span class="token punctuation">(</span><span class="token string">"TransientTransactionError"</span><span class="token punctuation">)</span> <span class="token operator">&amp;&amp;</span> i <span class="token operator">&lt;</span> retries <span class="token operator">-</span> <span class="token number">1</span><span class="token punctuation">)</span> <span class="token keyword">continue</span>
+      <span class="token keyword">throw</span> e
+    <span class="token punctuation">&#125;</span> <span class="token keyword">finally</span> <span class="token punctuation">&#123;</span>
+      <span class="token keyword">await</span> s<span class="token punctuation">.</span><span class="token function">endSession</span><span class="token punctuation">(</span><span class="token punctuation">)</span>
+    <span class="token punctuation">&#125;</span>
+  <span class="token punctuation">&#125;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="5-避免写偏斜：把校验条件放进写操作"><a href="#5-避免写偏斜：把校验条件放进写操作" class="headerlink" title="5. 避免写偏斜：把校验条件放进写操作"></a>5. 避免写偏斜：把校验条件放进写操作</h3><pre class="line-numbers language-javascript" data-language="javascript"><code class="language-javascript"><span class="token comment">// 不好：先读后写，两个事务都通过校验</span>
+<span class="token keyword">const</span> ok <span class="token operator">=</span> <span class="token keyword">await</span> coll<span class="token punctuation">.</span><span class="token function">countDocuments</span><span class="token punctuation">(</span><span class="token punctuation">&#123;</span> <span class="token literal-property property">dept</span><span class="token operator">:</span> <span class="token string">"ER"</span><span class="token punctuation">,</span> <span class="token literal-property property">onDuty</span><span class="token operator">:</span> <span class="token boolean">true</span> <span class="token punctuation">&#125;</span><span class="token punctuation">,</span> <span class="token punctuation">&#123;</span> session <span class="token punctuation">&#125;</span><span class="token punctuation">)</span>
+<span class="token keyword">if</span> <span class="token punctuation">(</span>ok <span class="token operator">></span> <span class="token number">1</span><span class="token punctuation">)</span> <span class="token keyword">await</span> coll<span class="token punctuation">.</span><span class="token function">updateOne</span><span class="token punctuation">(</span><span class="token punctuation">&#123;</span> <span class="token literal-property property">_id</span><span class="token operator">:</span> doctorId <span class="token punctuation">&#125;</span><span class="token punctuation">,</span> <span class="token punctuation">&#123;</span> <span class="token literal-property property">$set</span><span class="token operator">:</span> <span class="token punctuation">&#123;</span> <span class="token literal-property property">onDuty</span><span class="token operator">:</span> <span class="token boolean">false</span> <span class="token punctuation">&#125;</span> <span class="token punctuation">&#125;</span><span class="token punctuation">,</span> <span class="token punctuation">&#123;</span> session <span class="token punctuation">&#125;</span><span class="token punctuation">)</span>
+
+<span class="token comment">// 较好：把约束变成一个文档上的原子条件更新</span>
+<span class="token keyword">await</span> coll<span class="token punctuation">.</span><span class="token function">updateOne</span><span class="token punctuation">(</span>
+  <span class="token punctuation">&#123;</span> <span class="token literal-property property">_id</span><span class="token operator">:</span> <span class="token string">"ER"</span><span class="token punctuation">,</span> <span class="token literal-property property">onDutyCount</span><span class="token operator">:</span> <span class="token punctuation">&#123;</span> <span class="token literal-property property">$gt</span><span class="token operator">:</span> <span class="token number">1</span> <span class="token punctuation">&#125;</span> <span class="token punctuation">&#125;</span><span class="token punctuation">,</span>
+  <span class="token punctuation">&#123;</span> <span class="token literal-property property">$inc</span><span class="token operator">:</span> <span class="token punctuation">&#123;</span> <span class="token literal-property property">onDutyCount</span><span class="token operator">:</span> <span class="token operator">-</span><span class="token number">1</span> <span class="token punctuation">&#125;</span> <span class="token punctuation">&#125;</span><span class="token punctuation">,</span>
+  <span class="token punctuation">&#123;</span> session <span class="token punctuation">&#125;</span>
+<span class="token punctuation">)</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="Java-侧怎么落地：乐观重试模板"><a href="#Java-侧怎么落地：乐观重试模板" class="headerlink" title="Java 侧怎么落地：乐观重试模板"></a>Java 侧怎么落地：乐观重试模板</h3><pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">public</span> <span class="token generics"><span class="token punctuation">&lt;</span><span class="token class-name">T</span><span class="token punctuation">></span></span> <span class="token class-name">T</span> <span class="token function">inTx</span><span class="token punctuation">(</span><span class="token class-name">Supplier</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token class-name">T</span><span class="token punctuation">></span></span> work<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+    <span class="token keyword">for</span> <span class="token punctuation">(</span><span class="token keyword">int</span> i <span class="token operator">=</span> <span class="token number">0</span><span class="token punctuation">;</span> i <span class="token operator">&lt;</span> <span class="token number">3</span><span class="token punctuation">;</span> i<span class="token operator">++</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+        <span class="token keyword">try</span> <span class="token punctuation">&#123;</span>
+            <span class="token keyword">return</span> transactionTemplate<span class="token punctuation">.</span><span class="token function">execute</span><span class="token punctuation">(</span>status <span class="token operator">-></span> work<span class="token punctuation">.</span><span class="token function">get</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token punctuation">&#125;</span> <span class="token keyword">catch</span> <span class="token punctuation">(</span><span class="token class-name">MongoException</span> e<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+            <span class="token keyword">if</span> <span class="token punctuation">(</span><span class="token operator">!</span>e<span class="token punctuation">.</span><span class="token function">hasErrorLabel</span><span class="token punctuation">(</span><span class="token class-name">MongoException</span><span class="token punctuation">.</span><span class="token constant">TRANSIENT_TRANSACTION_ERROR_LABEL</span><span class="token punctuation">)</span><span class="token punctuation">)</span> <span class="token keyword">throw</span> e<span class="token punctuation">;</span>
+        <span class="token punctuation">&#125;</span>
+    <span class="token punctuation">&#125;</span>
+    <span class="token keyword">throw</span> <span class="token keyword">new</span> <span class="token class-name">IllegalStateException</span><span class="token punctuation">(</span><span class="token string">"tx retry exhausted"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h2 id="七、常见坑"><a href="#七、常见坑" class="headerlink" title="七、常见坑"></a>七、常见坑</h2><ol>
+<li><strong>以为快照隔离能防写偏斜</strong>。不能，需应用层约束；</li>
+<li><strong>事务内读两次期望看到别人新提交</strong>。快照固定，看不到；</li>
+<li><strong>不重试 <code>WriteConflict</code></strong>。高并发下大量业务失败；</li>
+<li><strong>事务外读未提交数据</strong>。读不到不是 bug，是隔离性；</li>
+<li><strong>以为会阻塞等待</strong>。MongoDB 直接报冲突，不排队；</li>
+<li><strong>长事务持有旧快照</strong>。导致 oplog 无法截断、缓存压力大。</li>
+</ol>
+<h2 id="八、版本差异"><a href="#八、版本差异" class="headerlink" title="八、版本差异"></a>八、版本差异</h2><ul>
+<li><strong>4.0 起</strong>：副本集事务使用快照隔离；</li>
+<li><strong>4.2 起</strong>：分片事务同样使用快照隔离，<code>atClusterTime</code> 由 mongos 协调；</li>
+<li><strong>5.0 起</strong>：事务内读关注与快照语义进一步明确；</li>
+<li><strong>9.0</strong>：隔离级别仍只有快照隔离，无串行化级别。</li>
+</ul>
+<h2 id="九、课后小结"><a href="#九、课后小结" class="headerlink" title="九、课后小结"></a>九、课后小结</h2><ul>
+<li>事务使用快照隔离，读固定时间点，可重复读；</li>
+<li>事务内能读到自己的写，事务外看不到未提交；</li>
+<li>冲突表现为 <code>WriteConflict</code>，不阻塞、需重试；</li>
+<li>快照隔离防不住写偏斜；</li>
+<li>能用单文档原子约束解决的，不要依赖事务隔离。</li>
+</ul>
+<h2 id="十、思考题"><a href="#十、思考题" class="headerlink" title="十、思考题"></a>十、思考题</h2><ol>
+<li><p>事务内两次读同一文档，中间别人提交了修改，第二次读到什么？</p>
+<p><strong>参考回答</strong>：读到快照时间点的旧值。快照在事务开始后固定，其他事务的提交对当前事务不可见。</p>
+</li>
+<li><p>快照隔离为什么防不住写偏斜？</p>
+<p><strong>参考回答</strong>：两个事务读的是各自快照，写的又是不同文档，彼此没有写冲突，因此都能提交；但合起来违反了「至少一人值班」这类跨文档约束。</p>
+</li>
+<li><p><code>WriteConflict</code> 为什么不用等锁超时？</p>
+<p><strong>参考回答</strong>：快照隔离采用「冲突即失败」策略，服务端不排队等待，直接返回错误让应用重试，避免长事务持锁导致的连锁阻塞。</p>
+</li>
+<li><p>事务内可以改 <code>readConcern</code> 吗？</p>
+<p><strong>参考回答</strong>：不可以。读关注在事务启动时确定，事务内固定为快照语义，中途修改无效或报错。</p>
+</li>
+</ol>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>Transactions：<a target="_blank" rel="noopener" href="https://www.mongodb.com/docs/manual/core/transactions/">https://www.mongodb.com/docs/manual/core/transactions/</a></li>
+<li>事务与快照：<a target="_blank" rel="noopener" href="https://www.mongodb.com/docs/manual/core/transactions/#read-concern">https://www.mongodb.com/docs/manual/core/transactions/#read-concern</a></li>
+<li>读关注 <code>snapshot</code>：<a target="_blank" rel="noopener" href="https://www.mongodb.com/docs/manual/reference/read-concern-snapshot/">https://www.mongodb.com/docs/manual/reference/read-concern-snapshot/</a></li>
+</ul>
+<p>上一篇：<a href="/2026/12/28/database/mongodb/mg-42-multi-document-transactions/">MG42 多文档事务</a> ｜ 下一篇：<a href="/2026/12/28/database/mongodb/mg-44-transaction-retry/">MG44 事务性能与重试</a> ｜ <a href="/2026/12/24/database/mongodb/mg-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

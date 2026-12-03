@@ -1,0 +1,367 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>mg-27-索引构建与隐藏索引 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-12-27</span>
+  </div>
+
+  <h1 class="mb-title">mg-27-索引构建与隐藏索引</h1>
+  <div class="mb-sub">
+    分类：database · mongodb
+     ｜ 标签：MongoDB
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-mongodb"></div>
+
+<h1 id="索引构建：内存上限、滚动建索引与隐藏索引"><a href="#索引构建：内存上限、滚动建索引与隐藏索引" class="headerlink" title="索引构建：内存上限、滚动建索引与隐藏索引"></a>索引构建：内存上限、滚动建索引与隐藏索引</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/mongodb/mg-27-build-hidden.svg" alt="一次索引构建在副本集上的路径"></p>
+<p><em>主节点构建 → oplog 记录 → 从节点跟随构建，commitQuorum 决定何时算完成｜依据官方 Index Builds 文档自绘</em></p>
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>知道索引构建的内存上限与调整方式；</li>
+<li>理解副本集上的索引构建流程与 <code>commitQuorum</code>；</li>
+<li>会用隐藏索引做「先建后验」的安全上线。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><p>M4 前四讲的索引类型，副本集与 oplog 的概念。</p>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>官方 Index Builds on Replica Sets 页：</p>
+<blockquote>
+<p>Starting in MongoDB 4.2, index builds on replica sets use an optimized build process that only holds the exclusive lock at the beginning and end of the build.</p>
+</blockquote>
+<p>内存参数（官方 Parameters 页）：</p>
+<blockquote>
+<p><code>maxIndexBuildMemoryUsageMegabytes</code>：Default 200，Minimum 50。限制单个集合上同时进行的索引构建可占用的内存量。</p>
+</blockquote>
+<p><code>commitQuorum</code>（官方 <code>createIndexes</code> 文档）：</p>
+<blockquote>
+<p><code>commitQuorum</code> 指定在标记索引构建完成前，需要多少个数据承载的投票成员完成构建；默认为 <code>votingMembers</code>。</p>
+</blockquote>
+<p>隐藏索引（官方 Hidden Indexes 页）：</p>
+<blockquote>
+<p>Hidden indexes are not used to support queries, but they continue to be maintained.</p>
+</blockquote>
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-4-2-之后没有「前台-后台索引」之分"><a href="#1-4-2-之后没有「前台-后台索引」之分" class="headerlink" title="1. 4.2 之后没有「前台&#x2F;后台索引」之分"></a>1. 4.2 之后没有「前台&#x2F;后台索引」之分</h3><p>老版本用 <code>background: true</code> 让构建不阻塞读写；4.2 起改为混合构建（hybrid build）：只在开始与结束短暂持有排他锁，中间阶段允许并发读写，同时用 oplog 记录期间的写入，构建完成后回放补齐。</p>
+<p><code>background</code> 选项仍然接受但已无意义，官方建议不要写。</p>
+<h3 id="2-内存上限与临时文件"><a href="#2-内存上限与临时文件" class="headerlink" title="2. 内存上限与临时文件"></a>2. 内存上限与临时文件</h3><p>构建索引需要对键排序。数据量大、键又长时，200 MB 内存不够，服务端会落临时文件（<code>--dbpath</code> 所在磁盘）。这就是为什么「建索引把磁盘写满」是常见事故：临时文件可能达到索引体积的数倍。</p>
+<p>调大上限的代价是挤压 WiredTiger 缓存，需要权衡。官方给出的建议是：<strong>构建多个索引或索引键数据集超过 500 GB 时，才考虑调高</strong>。</p>
+<h3 id="3-commitQuorum：什么时候算「建完了」"><a href="#3-commitQuorum：什么时候算「建完了」" class="headerlink" title="3. commitQuorum：什么时候算「建完了」"></a>3. commitQuorum：什么时候算「建完了」</h3><p>副本集上索引构建会下发到所有数据承载成员。<code>commitQuorum</code> 决定主节点在多少成员完成后才把索引标记为可用：</p>
+<ul>
+<li><code>votingMembers</code>（默认）：所有投票的数据承载成员；</li>
+<li><code>majority</code>：多数派即可；</li>
+<li>数字 N：指定数量。</li>
+</ul>
+<p>设为 <code>majority</code> 能更快完成，但如果某个从节点落后，它会继续在后台构建，期间该节点上的查询可能无法使用新索引。</p>
+<h3 id="4-隐藏索引的用途"><a href="#4-隐藏索引的用途" class="headerlink" title="4. 隐藏索引的用途"></a>4. 隐藏索引的用途</h3><p><code>hidden: true</code> 的索引不参与查询计划，但仍然维护。典型用法：</p>
+<ol>
+<li>先建一个「准备删除」的索引并隐藏；</li>
+<li>观察一段时间，确认没有查询依赖它（<code>$indexStats.ops</code> 为 0）；</li>
+<li>再真正删除。</li>
+</ol>
+<p>这样避免「删错索引导致线上查询全表扫描」的事故。</p>
+<h3 id="5-构建期间的资源竞争"><a href="#5-构建期间的资源竞争" class="headerlink" title="5. 构建期间的资源竞争"></a>5. 构建期间的资源竞争</h3><p>索引构建会消耗 CPU、磁盘 IO 与内存。生产上建议：</p>
+<ul>
+<li>在低峰期执行；</li>
+<li>一次只建一个索引（多个索引用一条 <code>createIndexes</code> 也会共享内存上限）；</li>
+<li>大集合先在从节点上验证耗时。</li>
+</ul>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ol>
+<li><strong>线上加索引</strong>：低峰期 + <code>commitQuorum: &quot;majority&quot;</code> + 监控 oplog 窗口；</li>
+<li><strong>准备删索引</strong>：先 <code>hidden: true</code> 观察一周；</li>
+<li><strong>大集合建索引</strong>：临时调高 <code>maxIndexBuildMemoryUsageMegabytes</code>，并确认磁盘余量；</li>
+<li><strong>从节点落后</strong>：不要在此期间建索引，可能拖得更远；</li>
+<li><strong>唯一索引</strong>：构建前必须清理重复数据，否则直接失败。</li>
+</ol>
+<h2 id="六、示例代码-实操步骤"><a href="#六、示例代码-实操步骤" class="headerlink" title="六、示例代码&#x2F;实操步骤"></a>六、示例代码&#x2F;实操步骤</h2><h3 id="1-普通构建"><a href="#1-普通构建" class="headerlink" title="1. 普通构建"></a>1. 普通构建</h3><pre class="line-numbers language-javascript" data-language="javascript"><code class="language-javascript">db<span class="token punctuation">.</span>orders<span class="token punctuation">.</span><span class="token function">createIndex</span><span class="token punctuation">(</span><span class="token punctuation">&#123;</span> <span class="token literal-property property">tenantId</span><span class="token operator">:</span> <span class="token number">1</span><span class="token punctuation">,</span> <span class="token literal-property property">createdAt</span><span class="token operator">:</span> <span class="token operator">-</span><span class="token number">1</span> <span class="token punctuation">&#125;</span><span class="token punctuation">,</span> <span class="token punctuation">&#123;</span> <span class="token literal-property property">name</span><span class="token operator">:</span> <span class="token string">"idx_tenant_created"</span> <span class="token punctuation">&#125;</span><span class="token punctuation">)</span><span aria-hidden="true" class="line-numbers-rows"><span></span></span></code></pre>
+
+<h3 id="2-指定-commitQuorum"><a href="#2-指定-commitQuorum" class="headerlink" title="2. 指定 commitQuorum"></a>2. 指定 commitQuorum</h3><pre class="line-numbers language-javascript" data-language="javascript"><code class="language-javascript">db<span class="token punctuation">.</span><span class="token function">runCommand</span><span class="token punctuation">(</span><span class="token punctuation">&#123;</span>
+  <span class="token literal-property property">createIndexes</span><span class="token operator">:</span> <span class="token string">"orders"</span><span class="token punctuation">,</span>
+  <span class="token literal-property property">indexes</span><span class="token operator">:</span> <span class="token punctuation">[</span><span class="token punctuation">&#123;</span> <span class="token literal-property property">key</span><span class="token operator">:</span> <span class="token punctuation">&#123;</span> <span class="token literal-property property">tenantId</span><span class="token operator">:</span> <span class="token number">1</span><span class="token punctuation">,</span> <span class="token literal-property property">createdAt</span><span class="token operator">:</span> <span class="token operator">-</span><span class="token number">1</span> <span class="token punctuation">&#125;</span><span class="token punctuation">,</span> <span class="token literal-property property">name</span><span class="token operator">:</span> <span class="token string">"idx_tenant_created"</span> <span class="token punctuation">&#125;</span><span class="token punctuation">]</span><span class="token punctuation">,</span>
+  <span class="token literal-property property">commitQuorum</span><span class="token operator">:</span> <span class="token string">"majority"</span>
+<span class="token punctuation">&#125;</span><span class="token punctuation">)</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="3-查看构建进度"><a href="#3-查看构建进度" class="headerlink" title="3. 查看构建进度"></a>3. 查看构建进度</h3><pre class="line-numbers language-javascript" data-language="javascript"><code class="language-javascript">db<span class="token punctuation">.</span><span class="token function">currentOp</span><span class="token punctuation">(</span><span class="token punctuation">&#123;</span> <span class="token string-property property">"msg"</span><span class="token operator">:</span> <span class="token regex"><span class="token regex-delimiter">/</span><span class="token regex-source language-regex">Index Build</span><span class="token regex-delimiter">/</span></span> <span class="token punctuation">&#125;</span><span class="token punctuation">)</span>
+db<span class="token punctuation">.</span><span class="token function">adminCommand</span><span class="token punctuation">(</span><span class="token punctuation">&#123;</span> <span class="token literal-property property">currentOp</span><span class="token operator">:</span> <span class="token number">1</span><span class="token punctuation">,</span> <span class="token literal-property property">$all</span><span class="token operator">:</span> <span class="token boolean">true</span> <span class="token punctuation">&#125;</span><span class="token punctuation">)</span><span class="token punctuation">.</span>inprog
+  <span class="token punctuation">.</span><span class="token function">filter</span><span class="token punctuation">(</span><span class="token parameter">op</span> <span class="token operator">=></span> op<span class="token punctuation">.</span>msg <span class="token operator">&amp;&amp;</span> op<span class="token punctuation">.</span>msg<span class="token punctuation">.</span><span class="token function">includes</span><span class="token punctuation">(</span><span class="token string">"Index Build"</span><span class="token punctuation">)</span><span class="token punctuation">)</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="4-隐藏与取消隐藏"><a href="#4-隐藏与取消隐藏" class="headerlink" title="4. 隐藏与取消隐藏"></a>4. 隐藏与取消隐藏</h3><pre class="line-numbers language-javascript" data-language="javascript"><code class="language-javascript">db<span class="token punctuation">.</span><span class="token function">runCommand</span><span class="token punctuation">(</span><span class="token punctuation">&#123;</span> <span class="token literal-property property">collMod</span><span class="token operator">:</span> <span class="token string">"orders"</span><span class="token punctuation">,</span> <span class="token literal-property property">index</span><span class="token operator">:</span> <span class="token punctuation">&#123;</span> <span class="token literal-property property">name</span><span class="token operator">:</span> <span class="token string">"idx_tenant_created"</span><span class="token punctuation">,</span> <span class="token literal-property property">hidden</span><span class="token operator">:</span> <span class="token boolean">true</span> <span class="token punctuation">&#125;</span> <span class="token punctuation">&#125;</span><span class="token punctuation">)</span>
+db<span class="token punctuation">.</span><span class="token function">runCommand</span><span class="token punctuation">(</span><span class="token punctuation">&#123;</span> <span class="token literal-property property">collMod</span><span class="token operator">:</span> <span class="token string">"orders"</span><span class="token punctuation">,</span> <span class="token literal-property property">index</span><span class="token operator">:</span> <span class="token punctuation">&#123;</span> <span class="token literal-property property">name</span><span class="token operator">:</span> <span class="token string">"idx_tenant_created"</span><span class="token punctuation">,</span> <span class="token literal-property property">hidden</span><span class="token operator">:</span> <span class="token boolean">false</span> <span class="token punctuation">&#125;</span> <span class="token punctuation">&#125;</span><span class="token punctuation">)</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<p>隐藏后执行 <code>explain</code> 验证：查询计划不再使用该索引。</p>
+<h3 id="5-观察使用量后删除"><a href="#5-观察使用量后删除" class="headerlink" title="5. 观察使用量后删除"></a>5. 观察使用量后删除</h3><pre class="line-numbers language-javascript" data-language="javascript"><code class="language-javascript">db<span class="token punctuation">.</span>orders<span class="token punctuation">.</span><span class="token function">aggregate</span><span class="token punctuation">(</span><span class="token punctuation">[</span><span class="token punctuation">&#123;</span> <span class="token literal-property property">$indexStats</span><span class="token operator">:</span> <span class="token punctuation">&#123;</span><span class="token punctuation">&#125;</span> <span class="token punctuation">&#125;</span><span class="token punctuation">]</span><span class="token punctuation">)</span><span class="token punctuation">.</span><span class="token function">forEach</span><span class="token punctuation">(</span><span class="token parameter">s</span> <span class="token operator">=></span> <span class="token punctuation">&#123;</span>
+  <span class="token function">print</span><span class="token punctuation">(</span>s<span class="token punctuation">.</span>name<span class="token punctuation">,</span> s<span class="token punctuation">.</span>accesses<span class="token punctuation">.</span>ops<span class="token punctuation">)</span>
+<span class="token punctuation">&#125;</span><span class="token punctuation">)</span>
+
+db<span class="token punctuation">.</span>orders<span class="token punctuation">.</span><span class="token function">dropIndex</span><span class="token punctuation">(</span><span class="token string">"idx_tenant_created"</span><span class="token punctuation">)</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="6-调整构建内存"><a href="#6-调整构建内存" class="headerlink" title="6. 调整构建内存"></a>6. 调整构建内存</h3><pre class="line-numbers language-javascript" data-language="javascript"><code class="language-javascript">db<span class="token punctuation">.</span><span class="token function">adminCommand</span><span class="token punctuation">(</span><span class="token punctuation">&#123;</span> <span class="token literal-property property">setParameter</span><span class="token operator">:</span> <span class="token number">1</span><span class="token punctuation">,</span> <span class="token literal-property property">maxIndexBuildMemoryUsageMegabytes</span><span class="token operator">:</span> <span class="token number">1024</span> <span class="token punctuation">&#125;</span><span class="token punctuation">)</span><span aria-hidden="true" class="line-numbers-rows"><span></span></span></code></pre>
+
+<h3 id="Java-侧怎么落地：索引变更走发布流程"><a href="#Java-侧怎么落地：索引变更走发布流程" class="headerlink" title="Java 侧怎么落地：索引变更走发布流程"></a>Java 侧怎么落地：索引变更走发布流程</h3><ol>
+<li>索引变更脚本与代码发布分开，先建索引再发代码；</li>
+<li>建索引脚本带超时与重试，失败要能重跑（幂等：已存在则跳过）；</li>
+<li>每次索引变更记录「目的查询」，便于后续清理。</li>
+</ol>
+<h2 id="七、常见坑"><a href="#七、常见坑" class="headerlink" title="七、常见坑"></a>七、常见坑</h2><ol>
+<li><strong>以为 <code>background: true</code> 还有用</strong>。4.2 起已无意义，写了也只是噪音；</li>
+<li><strong>建索引把磁盘写满</strong>。排序临时文件被低估，生产事故常见；</li>
+<li><strong>一次性建多个大索引</strong>。共享 200 MB 内存上限，全部落盘，IO 打满；</li>
+<li><strong>从节点落后时建索引</strong>。落后加剧，甚至触发全量同步；</li>
+<li><strong>直接删索引</strong>。没有隐藏观察期，删错就是全表扫描；</li>
+<li><strong>唯一索引不先清重</strong>。构建直接失败，且大集合重试成本极高。</li>
+</ol>
+<h2 id="八、版本差异"><a href="#八、版本差异" class="headerlink" title="八、版本差异"></a>八、版本差异</h2><ul>
+<li><strong>4.2 起</strong>：副本集索引构建改为混合构建，<code>background</code> 失效；</li>
+<li><strong>4.4 起</strong>：支持隐藏索引；</li>
+<li><strong>5.0 起</strong>：<code>commitQuorum</code> 支持更细的成员选择；</li>
+<li><strong>8.2 起</strong>：新增 <code>initialSyncIndexBuildMemoryMaxMB</code>（默认 16384 MB），控制初始同步期间的索引构建内存；</li>
+<li><strong>9.0</strong>：构建流程与参数延续 8.x。</li>
+</ul>
+<h2 id="九、课后小结"><a href="#九、课后小结" class="headerlink" title="九、课后小结"></a>九、课后小结</h2><ul>
+<li>4.2 后索引构建是混合构建，不再需要 <code>background</code>；</li>
+<li>构建内存默认 200 MB，超了落临时文件，注意磁盘余量；</li>
+<li><code>commitQuorum</code> 决定何时标记完成；</li>
+<li>隐藏索引用来安全验证「这个索引能不能删」；</li>
+<li>线上建索引要低峰期、单索引、盯 oplog 窗口。</li>
+</ul>
+<h2 id="十、思考题"><a href="#十、思考题" class="headerlink" title="十、思考题"></a>十、思考题</h2><ol>
+<li><p>为什么混合构建能允许并发读写？</p>
+<p><strong>参考回答</strong>：构建期间的新写入会同时记入 oplog，构建完成后回放这些操作把新数据补进索引；排他锁只在开始与结束短暂持有，因此中间阶段可以并发读写。</p>
+</li>
+<li><p>建索引导致磁盘打满，根因是什么？</p>
+<p><strong>参考回答</strong>：索引构建需要对键排序，内存上限（默认 200 MB）不足时会把中间结果落到 <code>dbpath</code> 所在磁盘的临时文件，临时文件体积可能是索引本身的数倍，磁盘余量不足就被写满。</p>
+</li>
+<li><p>隐藏索引与删除索引的区别是什么？</p>
+<p><strong>参考回答</strong>：隐藏索引仍然被维护（写入时更新），只是不参与查询计划；删除则彻底移除，需要时得重建。隐藏是「观察期」工具，删除是最终动作。</p>
+</li>
+<li><p><code>commitQuorum: &quot;majority&quot;</code> 有什么风险？</p>
+<p><strong>参考回答</strong>：多数派完成即标记可用，落后较多的从节点可能在后台继续构建。若此时该节点被提升为主，新索引可能尚未可用，需要额外确认。</p>
+</li>
+</ol>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>Index Builds on Replica Sets：<a target="_blank" rel="noopener" href="https://www.mongodb.com/docs/manual/core/index-creation/">https://www.mongodb.com/docs/manual/core/index-creation/</a></li>
+<li><code>maxIndexBuildMemoryUsageMegabytes</code>：<a target="_blank" rel="noopener" href="https://www.mongodb.com/docs/manual/reference/parameters/">https://www.mongodb.com/docs/manual/reference/parameters/</a></li>
+<li><code>createIndexes</code> 与 <code>commitQuorum</code>：<a target="_blank" rel="noopener" href="https://www.mongodb.com/docs/manual/reference/command/createIndexes/">https://www.mongodb.com/docs/manual/reference/command/createIndexes/</a></li>
+<li>Hidden Indexes：<a target="_blank" rel="noopener" href="https://www.mongodb.com/docs/manual/core/index-hidden/">https://www.mongodb.com/docs/manual/core/index-hidden/</a></li>
+</ul>
+<p>上一篇：<a href="/2026/12/27/database/mongodb/mg-26-unique-sparse-partial/">MG26 唯一、稀疏、部分索引</a> ｜ 下一篇：<a href="/2026/12/27/database/mongodb/mg-28-text-index/">MG28 文本索引</a> ｜ <a href="/2026/12/24/database/mongodb/mg-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>
