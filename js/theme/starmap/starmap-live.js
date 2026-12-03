@@ -206,14 +206,17 @@
     var items = Array.prototype.slice.call(list.querySelectorAll('.log-item'));
     if (!items.length) return;
 
-    var first = posts[0] ? posts[0].title : '未知记录';
-
     var critical = document.createElement('div');
-    critical.className = 'log-item log-item-critical';
+    critical.className = 'log-item log-item-fatal';
     critical.innerHTML =
       '<span class="log-time"></span>' +
-      '<span class="log-tag">严重</span>' +
-      '<span class="log-text">索引偏移超限，已冻结当前批次：' + (first.length > 10 ? first.slice(0, 10) : first) + '</span>';
+      '<span class="log-sep"></span>' +
+      '<span class="log-tag">FATAL</span>' +
+      '<span class="log-text">索引偏移超限冻结</span>' +
+      '<span class="log-actions">' +
+      '<button type="button" class="log-act" data-act="view">查看详情</button>' +
+      '<button type="button" class="log-act" data-act="copy">复制</button>' +
+      '</span>';
 
     var scroller = document.createElement('div');
     scroller.className = 'log-scroller';
@@ -243,8 +246,14 @@
       function p(n) { return n < 10 ? '0' + n : '' + n; }
       Array.prototype.forEach.call(times, function (el, i) {
         var d = new Date(base.getTime() - (i % perRun) * 5000);
-        el.textContent = d.getFullYear() + '.' + p(d.getMonth() + 1) + '.' + p(d.getDate()) +
+        var full = d.getFullYear() + '.' + p(d.getMonth() + 1) + '.' + p(d.getDate()) +
           ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+        var short = p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+        el.textContent = short;
+        el.title = full;
+        el.dataset.full = full;
+        var row = el.closest ? el.closest('.log-item') : null;
+        if (row) row.dataset.ts = full;
       });
     }
     stamp();

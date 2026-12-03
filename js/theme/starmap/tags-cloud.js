@@ -667,6 +667,7 @@
     wrap.appendChild(list);
     wrap.appendChild(scan);
     el.appendChild(wrap);
+    if (window.StarryBlinds) window.StarryBlinds.reveal(wrap);
 
     var api = {
       wrap: wrap,
@@ -745,44 +746,60 @@
   function openHotTag(a) {
     var name = a.getAttribute('data-tag') || (a.textContent || '').trim();
     var href = a.getAttribute('href') || '';
-    var hue = HUES[Math.floor(hash01(name + ':h') * HUES.length) % HUES.length];
-    var cached = hotCache[href];
+    /* 2026-12-03：标签清单统一走 /tag-index.json（tag-swap.js），
+       不再抓标签页里的 .post-item —— 那套标签页早改版，抓不到就是空清单 */
+    if (window.StarmapTagSwap && window.StarmapTagSwap.open(name)) return;
+    if (window.StarmapOpenList) window.StarmapOpenList({ title: name, href: href });
+  }
+
+  /* 对外接口：任何入口想把一批文章铺到坐标矩阵，都调这个
+     opt = { title, items?, href?, hue? } —— 给了 items 直接铺，
+     只给 href 就去抓那页的 .post-item（结果按 href 缓存） */
+  window.StarmapOpenList = function (opt) {
+    if (!opt || !opt.title) return false;
+    var hue = opt.hue != null ? opt.hue
+      : HUES[Math.floor(hash01(opt.title + ':h') * HUES.length) % HUES.length];
+    var href = opt.href || '';
+    var items = opt.items || (href ? hotCache[href] : null) || null;
 
     var api = openPanel(leftPanel, {
-      title: name,
+      title: opt.title,
       hue: hue,
-      count: cached ? cached.length : null,
+      count: items ? items.length : null,
       compact: true,
       backText: '返回索引矩阵',
-      loading: !cached,
+      loading: !items,
       loadingText: '扫描节点 · 读取文章轨道'
     });
-    if (!api) return;
-    if (cached) { api.setItems(cached); return; }
+    if (!api) return false;
+    if (items) { api.setItems(items); return true; }
+    if (!href) { api.setItems([]); return true; }
 
     fetch(href, { credentials: 'same-origin' })
       .then(function (r) { return r.text(); })
       .then(function (html) {
         var doc = new DOMParser().parseFromString(html, 'text/html');
-        var items = [];
+        var list = [];
         doc.querySelectorAll('.post-item').forEach(function (el) {
           var link = el.querySelector('a[href]');
           if (!link) return;
           var dateEl = el.querySelector('span');
-          items.push({
+          list.push({
             url: link.getAttribute('href'),
             title: (link.textContent || '').trim(),
             date: dateEl ? (dateEl.textContent || '').trim() : ''
           });
         });
-        hotCache[href] = items;
-        api.setItems(items);
+        hotCache[href] = list;
+        if (!api.isAlive()) return;
+        api.setItems(list);
       })
       .catch(function () {
         if (!api.isAlive()) return;
         api.setItems([]);
       });
-  }
+    return true;
+  };
 
   document.addEventListener('keydown', function (e) {
     if (e.key === 'Escape' && openPanelEl) closePanel(openPanelEl);
@@ -830,8 +847,10 @@
         var b = hit.b;
         /* 标签光点：展开右侧星轨菜单；碎屑（文章）：直接进阅读器 */
         if (b.kind === 'tag') {
+          logUser('定位标签 · ' + (b.label || b.tagName) + '（' + ((tagPosts[b.tagName] || []).length) + ' 篇）', 'TAG');
           openRainPanel(b);
         } else if (b.href && b.href !== '#') {
+          logUser('打开文章 · ' + (b.label || b.href), 'READ');
           if (window.StarmapReader) {
             window.StarmapReader.open({ url: b.href, title: b.label || '', meta: b.sub || '' });
           } else {
@@ -849,6 +868,11 @@
     st.speedTarget = Math.max(0.4, Math.min(2.2, st.speedTarget - e.deltaY * 0.0014));
   }, { passive: false });
 
+  /* 调试/复用出口：其它模块（星图手记、乐园）也可以写同款操作日志 */
+  window.StarmapLogUser = logUser;
+  window.StarmapPick = pick;
+  window.StarmapBodies = function () { return bodies; };
+
   /* 点击拾取：用上一帧记下的屏幕位置，挑离鼠标最近的那颗 */
   function pick(mx, my) {
     var best = null;
@@ -864,6 +888,36 @@
     return best;
   }
 
+  /* 2026-12-03：雷达区点星球 / 点星轨条目时，先在右侧「信息日志」写一条真实操作，
+     与模拟日志同排版（时间 | 竖线 | 级别 | 正文 + 悬浮操作） */
+  function pad2(n) { return n < 10 ? '0' + n : '' + n; }
+  function logUser(text, level) {
+    if (!text) return;
+    var host = document.querySelector('.log-list .log-scroller') ||
+               document.querySelector('.log-box') ||
+               document.querySelector('.log-list');
+    if (!host) return;
+    var d = new Date();
+    var full = d.getFullYear() + '.' + pad2(d.getMonth() + 1) + '.' + pad2(d.getDate()) +
+      ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
+    var item = document.createElement('div');
+    item.className = 'log-item log-item-user log-item-info';
+    item.dataset.ts = full;
+    item.innerHTML =
+      '<span class="log-time" title="' + full + '">' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds()) + '</span>' +
+      '<span class="log-sep"></span>' +
+      '<span class="log-tag">' + (level || '操作') + '</span>' +
+      '<span class="log-text"></span>' +
+      '<span class="log-actions">' +
+        '<button type="button" class="log-act" data-act="view">查看详情</button>' +
+        '<button type="button" class="log-act" data-act="copy">复制</button>' +
+      '</span>';
+    item.querySelector('.log-text').textContent = text;
+    host.appendChild(item);
+    var rows = host.querySelectorAll('.log-item-user');
+    if (rows.length > 12) rows[0].remove();
+    if (typeof host.scrollTop === 'number') host.scrollTop = host.scrollHeight;
+  }
   function burst(hit) {
     var now = performance.now();
     var hue = hit.b.hue;
