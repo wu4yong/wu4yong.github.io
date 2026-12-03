@@ -1,0 +1,356 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>pg-64-重试与幂等 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-12-08</span>
+  </div>
+
+  <h1 class="mb-title">pg-64-重试与幂等</h1>
+  <div class="mb-sub">
+    分类：database · postgresql
+     ｜ 标签：PostgreSQL
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-postgresql"></div>
+
+<h1 id="重试与幂等：40001、40P01-该怎么重试"><a href="#重试与幂等：40001、40P01-该怎么重试" class="headerlink" title="重试与幂等：40001、40P01 该怎么重试"></a>重试与幂等：40001、40P01 该怎么重试</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/postgresql/pg-64-retry-idempotency.svg" alt="重试与幂等"></p>
+<p><em>能重试的错误很少，能安全重试的逻辑更少｜错误码依据 PostgreSQL 18 附录 A，策略为工程结论</em></p>
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>记住哪些 <code>SQLSTATE</code> 可以重试、哪些绝对不能；</li>
+<li>知道「事务已中止」意味着什么，为什么不能原地重试；</li>
+<li>会写带退避与上限的重试框架，避免重试风暴；</li>
+<li>会用幂等键 + <code>ON CONFLICT</code> 把「可能重复」变成「安全重复」。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><p>PG36（序列化失败与 SSI）、PG32（死锁）、PG30（隔离级别）、PG63（事务边界）。重试是事务语义的下游问题。</p>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>PostgreSQL 的错误码定义在官方 <strong>附录 A PostgreSQL Error Codes</strong>。与本篇相关的几个（类 40 &#x3D; Transaction Rollback）：</p>
+<div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">SQLSTATE</div><div class="grid-cell">名称</div><div class="grid-cell">含义</div><div class="grid-cell">可重试</div></div><div class="grid-row"><div class="grid-cell"><code>40001</code></div><div class="grid-cell">serialization_failure</div><div class="grid-cell">序列化冲突，被 SSI 中止</div><div class="grid-cell">是</div></div><div class="grid-row"><div class="grid-cell"><code>40P01</code></div><div class="grid-cell">deadlock_detected</div><div class="grid-cell">检测到死锁，牺牲本事务</div><div class="grid-cell">是</div></div><div class="grid-row"><div class="grid-cell"><code>55P03</code></div><div class="grid-cell">lock_not_available</div><div class="grid-cell">拿不到锁（<code>NOWAIT</code> &#x2F; <code>lock_timeout</code>）</div><div class="grid-cell">视业务</div></div><div class="grid-row"><div class="grid-cell"><code>23505</code></div><div class="grid-cell">unique_violation</div><div class="grid-cell">唯一约束冲突</div><div class="grid-cell">否（要改成幂等写法）</div></div><div class="grid-row"><div class="grid-cell"><code>57014</code></div><div class="grid-cell">query_canceled</div><div class="grid-cell">语句被取消（超时&#x2F;用户取消）</div><div class="grid-cell">一般否</div></div><div class="grid-row"><div class="grid-cell"><code>53100</code> &#x2F; <code>53200</code> &#x2F; <code>53300</code></div><div class="grid-cell">磁盘满 &#x2F; 内存不足 &#x2F; 连接过多</div><div class="grid-cell">资源类</div><div class="grid-cell">退避后有限重试</div></div></div>
+
+<p>关键规则（官方 13.2 与错误处理文档）：<strong>事务内一旦发生错误，事务进入 aborted 状态，后续语句全部报 <code>25P02</code>（in_failed_sql_transaction），必须先 <code>ROLLBACK</code></strong>。所以「重试」的对象是<strong>整个事务</strong>，不是那一条语句。</p>
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-为什么-40001-必须重试"><a href="#1-为什么-40001-必须重试" class="headerlink" title="1. 为什么 40001 必须重试"></a>1. 为什么 40001 必须重试</h3><p><code>SERIALIZABLE</code> 下 SSI 只能「事后发现」冲突并中止一个事务。被中止不是你的错，重跑一次通常就成功。官方在 13.2.3 明确建议：应用必须准备好重试序列化失败。</p>
+<h3 id="2-为什么-40P01-也要重试，但要改代码"><a href="#2-为什么-40P01-也要重试，但要改代码" class="headerlink" title="2. 为什么 40P01 也要重试，但要改代码"></a>2. 为什么 40P01 也要重试，但要改代码</h3><p>死锁是「检测到」的，牺牲一个事务让另一个继续。重试能成功，但如果加锁顺序不变，死锁会周期性复现。重试是止血，<strong>统一加锁顺序</strong>才是治病（PG32）。</p>
+<h3 id="3-重试必须在事务之外"><a href="#3-重试必须在事务之外" class="headerlink" title="3. 重试必须在事务之外"></a>3. 重试必须在事务之外</h3><p>错误发生后事务已废，正确姿势是：<code>rollback</code> → 重新开事务 → 重跑整个业务方法。任何「在同一个事务里再执行一次」的写法都会得到 <code>25P02</code>。</p>
+<h3 id="4-退避与上限"><a href="#4-退避与上限" class="headerlink" title="4. 退避与上限"></a>4. 退避与上限</h3><p>工程结论（非官方原文）：</p>
+<ul>
+<li>指数退避 + 抖动（jitter），避免同一时刻大量客户端同时重试；</li>
+<li>最大重试次数 3~5 次，超过就上抛并告警；</li>
+<li>重试总时长要小于上游超时（HTTP&#x2F;gRPC deadline），否则上游已经放弃，你还在重试；</li>
+<li>重试要可观测：打点 <code>retry_count</code> 与 <code>sqlstate</code>，否则问题永远查不清。</li>
+</ul>
+<h3 id="5-幂等：比重试更根本"><a href="#5-幂等：比重试更根本" class="headerlink" title="5. 幂等：比重试更根本"></a>5. 幂等：比重试更根本</h3><p>重试的前提是「重复执行不会产生副作用」。三种常见手段：</p>
+<ol>
+<li><strong>唯一键 + <code>ON CONFLICT</code></strong>：把重复插入变成无害；</li>
+<li><strong>幂等键（idempotency key）</strong>：请求带业务唯一号，落库前先查&#x2F;先插；</li>
+<li><strong>状态机 + 条件更新</strong>：<code>UPDATE ... WHERE status = &#39;CREATED&#39;</code>，受影响行数为 0 说明已被处理。</li>
+</ol>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ol>
+<li><strong>高并发扣库存</strong>：<code>SERIALIZABLE</code> + 40001 重试，或改条件更新避免冲突；</li>
+<li><strong>批量任务分片跑</strong>：分片键相同的任务天然串行，减少 40P01；</li>
+<li><strong>消息消费</strong>：至少一次投递 + 幂等键，重投不产生重复数据；</li>
+<li><strong>支付回调</strong>：外部重复通知，用 <code>ON CONFLICT DO NOTHING</code> + 状态机；</li>
+<li><strong>DDL 迁移</strong>：<code>lock_timeout</code> 触发 55P03 时退避重试，避免长时间阻塞业务。</li>
+</ol>
+<h2 id="六、示例代码-实操步骤"><a href="#六、示例代码-实操步骤" class="headerlink" title="六、示例代码&#x2F;实操步骤"></a>六、示例代码&#x2F;实操步骤</h2><h3 id="1-只有这两个码值得自动重试"><a href="#1-只有这两个码值得自动重试" class="headerlink" title="1. 只有这两个码值得自动重试"></a>1. 只有这两个码值得自动重试</h3><pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">private</span> <span class="token keyword">static</span> <span class="token keyword">boolean</span> <span class="token function">retryable</span><span class="token punctuation">(</span><span class="token class-name">SQLException</span> e<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+    <span class="token class-name">String</span> s <span class="token operator">=</span> e<span class="token punctuation">.</span><span class="token function">getSQLState</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token keyword">return</span> <span class="token string">"40001"</span><span class="token punctuation">.</span><span class="token function">equals</span><span class="token punctuation">(</span>s<span class="token punctuation">)</span> <span class="token operator">||</span> <span class="token string">"40P01"</span><span class="token punctuation">.</span><span class="token function">equals</span><span class="token punctuation">(</span>s<span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>不要用「错误信息包含 deadlock」这种字符串匹配，<code>SQLSTATE</code> 才是稳定契约。</p>
+<h3 id="2-带退避的重试模板"><a href="#2-带退避的重试模板" class="headerlink" title="2. 带退避的重试模板"></a>2. 带退避的重试模板</h3><pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">public</span> <span class="token generics"><span class="token punctuation">&lt;</span><span class="token class-name">T</span><span class="token punctuation">></span></span> <span class="token class-name">T</span> <span class="token function">withRetry</span><span class="token punctuation">(</span><span class="token class-name">Supplier</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token class-name">T</span><span class="token punctuation">></span></span> work<span class="token punctuation">,</span> <span class="token keyword">int</span> maxAttempts<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+    <span class="token keyword">for</span> <span class="token punctuation">(</span><span class="token keyword">int</span> attempt <span class="token operator">=</span> <span class="token number">1</span><span class="token punctuation">;</span> <span class="token punctuation">;</span> attempt<span class="token operator">++</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+        <span class="token keyword">try</span> <span class="token punctuation">&#123;</span>
+            <span class="token keyword">return</span> work<span class="token punctuation">.</span><span class="token function">get</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>                  <span class="token comment">// 内部自己开事务、提交、回滚</span>
+        <span class="token punctuation">&#125;</span> <span class="token keyword">catch</span> <span class="token punctuation">(</span><span class="token class-name">RuntimeException</span> ex<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+            <span class="token class-name">SQLException</span> se <span class="token operator">=</span> <span class="token function">unwrapSql</span><span class="token punctuation">(</span>ex<span class="token punctuation">)</span><span class="token punctuation">;</span>
+            <span class="token keyword">if</span> <span class="token punctuation">(</span>se <span class="token operator">==</span> <span class="token keyword">null</span> <span class="token operator">||</span> <span class="token operator">!</span><span class="token function">retryable</span><span class="token punctuation">(</span>se<span class="token punctuation">)</span> <span class="token operator">||</span> attempt <span class="token operator">>=</span> maxAttempts<span class="token punctuation">)</span> <span class="token keyword">throw</span> ex<span class="token punctuation">;</span>
+            <span class="token function">sleep</span><span class="token punctuation">(</span><span class="token function">backoffMillis</span><span class="token punctuation">(</span>attempt<span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">;</span>      <span class="token comment">// 指数 + 抖动</span>
+        <span class="token punctuation">&#125;</span>
+    <span class="token punctuation">&#125;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p><code>work</code> 必须是「一个完整事务」，不能只是某条语句。</p>
+<h3 id="3-幂等写入"><a href="#3-幂等写入" class="headerlink" title="3. 幂等写入"></a>3. 幂等写入</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 幂等插入</span>
+<span class="token keyword">INSERT</span> <span class="token keyword">INTO</span> payments<span class="token punctuation">(</span>idempotency_key<span class="token punctuation">,</span> order_id<span class="token punctuation">,</span> amount<span class="token punctuation">,</span> <span class="token keyword">status</span><span class="token punctuation">)</span>
+<span class="token keyword">VALUES</span> <span class="token punctuation">(</span>$<span class="token number">1</span><span class="token punctuation">,</span> $<span class="token number">2</span><span class="token punctuation">,</span> $<span class="token number">3</span><span class="token punctuation">,</span> <span class="token string">'RECEIVED'</span><span class="token punctuation">)</span>
+<span class="token keyword">ON</span> CONFLICT <span class="token punctuation">(</span>idempotency_key<span class="token punctuation">)</span> <span class="token keyword">DO</span> NOTHING<span class="token punctuation">;</span>
+
+<span class="token comment">-- 幂等状态推进</span>
+<span class="token keyword">UPDATE</span> orders <span class="token keyword">SET</span> <span class="token keyword">status</span> <span class="token operator">=</span> <span class="token string">'PAID'</span>
+<span class="token keyword">WHERE</span> id <span class="token operator">=</span> $<span class="token number">1</span> <span class="token operator">AND</span> <span class="token keyword">status</span> <span class="token operator">=</span> <span class="token string">'CREATED'</span><span class="token punctuation">;</span>
+<span class="token comment">-- 影响 0 行 = 已经处理过或状态不对，按业务返回</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="4-用-lock-timeout-换「快速失败-重试」"><a href="#4-用-lock-timeout-换「快速失败-重试」" class="headerlink" title="4. 用 lock_timeout 换「快速失败 + 重试」"></a>4. 用 <code>lock_timeout</code> 换「快速失败 + 重试」</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">SET</span> <span class="token keyword">LOCAL</span> lock_timeout <span class="token operator">=</span> <span class="token string">'2s'</span><span class="token punctuation">;</span>
+<span class="token keyword">ALTER</span> <span class="token keyword">TABLE</span> orders <span class="token keyword">ADD</span> <span class="token keyword">COLUMN</span> region_code <span class="token keyword">text</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<p>拿不到锁就在 2 秒后失败（<code>55P03</code>），迁移脚本退避重试，比无限等待把业务堵死要好。</p>
+<h3 id="5-观察重试是否有效"><a href="#5-观察重试是否有效" class="headerlink" title="5. 观察重试是否有效"></a>5. 观察重试是否有效</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 全库序列化失败与死锁计数</span>
+<span class="token keyword">SELECT</span> datname<span class="token punctuation">,</span> xact_rollback<span class="token punctuation">,</span> deadlocks <span class="token keyword">FROM</span> pg_stat_database <span class="token keyword">WHERE</span> datname <span class="token operator">=</span> <span class="token string">'appdb'</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<p>如果 <code>deadlocks</code> 持续增长，说明加锁顺序有问题，重试只是掩盖。</p>
+<h2 id="七、常见坑"><a href="#七、常见坑" class="headerlink" title="七、常见坑"></a>七、常见坑</h2><ol>
+<li><strong>原地重试语句</strong>：事务已 aborted，报 <code>25P02</code>；</li>
+<li><strong>重试所有 <code>SQLException</code></strong>：把语法错误、约束冲突也重试，越重越糟；</li>
+<li><strong>没有退避</strong>：故障瞬间打出十倍流量，把库彻底压死；</li>
+<li><strong>重试次数无上限</strong>：请求堆积，线程池耗尽；</li>
+<li><strong>非幂等操作重试</strong>：重复扣款、重复发货；</li>
+<li><strong>重试藏在事务里</strong>：<code>savepoint</code> 救不了 40001 的语义；</li>
+<li><strong>不记录重试原因</strong>：永远不知道线上到底在冲突什么。</li>
+</ol>
+<h2 id="八、版本差异"><a href="#八、版本差异" class="headerlink" title="八、版本差异"></a>八、版本差异</h2><ul>
+<li><strong>PG10 起</strong>：<code>SERIALIZABLE</code> 的 SSI 实现趋于稳定，40001 的产生条件与官方 13.2.3 描述一致；</li>
+<li><strong>PG12 起</strong>：<code>lock_timeout</code> 与 <code>statement_timeout</code> 的交互更明确，<code>55P03</code> 可稳定捕获；</li>
+<li><strong>PG14 起</strong>：<code>idle_session_timeout</code> 可清理挂起的会话，减少「占着锁不干活」导致的 55P03；</li>
+<li><strong>PG18</strong>：错误上下文信息增强，重试日志里能带上更多定位信息（见 41.9）。</li>
+</ul>
+<h2 id="九、课后小结"><a href="#九、课后小结" class="headerlink" title="九、课后小结"></a>九、课后小结</h2><ul>
+<li>可重试的只有 40001、40P01（以及少量资源类错误）；</li>
+<li>重试的对象是整个事务，不是单条语句；</li>
+<li>退避 + 抖动 + 上限 + 可观测，四件套缺一不可；</li>
+<li>死锁重试是止血，改加锁顺序才是治病；</li>
+<li>幂等比重试更重要：能安全重复，才谈得上重试。</li>
+</ul>
+<h2 id="十、思考题"><a href="#十、思考题" class="headerlink" title="十、思考题"></a>十、思考题</h2><ol>
+<li><p>为什么发生 40001 之后不能直接再执行一次 SQL？</p>
+<p><strong>参考回答</strong>：事务一旦出错就进入 aborted 状态，后续语句全部报 <code>25P02</code>，直到 <code>ROLLBACK</code>。必须回滚并重新开启事务，重跑整个业务逻辑，才能得到新的快照与事务号。</p>
+</li>
+<li><p>死锁重试总是成功，还需要改代码吗？</p>
+<p><strong>参考回答</strong>：需要。死锁源于加锁顺序不一致或锁范围过大，重试只是让本次请求通过，同样的模式还会再次触发，形成周期性抖动。应统一加锁顺序、缩短事务、避免不必要的行锁升级。</p>
+</li>
+<li><p>为什么幂等键要落库而不是放在内存？</p>
+<p><strong>参考回答</strong>：内存只在一个实例内有效，重启、扩容、多实例部署都会失效，重复请求仍会写入。落库（唯一索引）才能跨实例、跨重启地保证「同一业务号只处理一次」。</p>
+</li>
+<li><p>重试退避为什么必须加抖动？</p>
+<p><strong>参考回答</strong>：如果所有客户端用同样的退避间隔，它们会在同一时刻一起重试，形成新的尖峰（重试风暴）。加入随机抖动把重试时间打散，才能让负载平滑恢复。</p>
+</li>
+</ol>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>附录 A PostgreSQL Error Codes：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/errcodes-appendix.html">https://www.postgresql.org/docs/18/errcodes-appendix.html</a></li>
+<li>13.2.3 Serializable Isolation Level：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/transaction-iso.html#XACT-SERIALIZABLE">https://www.postgresql.org/docs/18/transaction-iso.html#XACT-SERIALIZABLE</a></li>
+<li>13.3.3 Deadlocks：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/explicit-locking.html#LOCKING-DEADLOCKS">https://www.postgresql.org/docs/18/explicit-locking.html#LOCKING-DEADLOCKS</a></li>
+<li>错误处理与 <code>SQLSTATE</code>：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/plpgsql-errors-and-messages.html">https://www.postgresql.org/docs/18/plpgsql-errors-and-messages.html</a></li>
+</ul>
+<p>上一篇：<a href="/2026/12/08/database/postgresql/pg-63-jdbc-transaction/">PG63 JDBC 与事务边界</a> ｜ 下一篇：<a href="/2026/12/08/database/postgresql/pg-65-troubleshooting/">PG65 排障手册</a> ｜ <a href="/2026/11/14/database/postgresql/pg-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

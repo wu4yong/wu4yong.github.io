@@ -1,0 +1,338 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>pg-36-序列化失败与重试 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-12-03</span>
+  </div>
+
+  <h1 class="mb-title">pg-36-序列化失败与重试</h1>
+  <div class="mb-sub">
+    分类：database · postgresql
+     ｜ 标签：PostgreSQL
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-postgresql"></div>
+
+<h1 id="序列化失败与重试：SSI-与-40001"><a href="#序列化失败与重试：SSI-与-40001" class="headerlink" title="序列化失败与重试：SSI 与 40001"></a>序列化失败与重试：SSI 与 40001</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/postgresql/pg-36-ssi-retry.svg" alt="SSI 与重试"></p>
+<p><em>谓词锁 → 依赖环 → 回滚 → 重试｜依据 PostgreSQL 18 文档 13.2.3 Serializable Isolation Level 自绘</em></p>
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>说清 SSI（Serializable Snapshot Isolation）用谓词锁检测什么；</li>
+<li>知道 40001（serialization_failure）与 40P01（deadlock_detected）的区别与各自的处理方式；</li>
+<li>会写正确的重试：整个事务重跑、随机退避、次数上限、幂等保证。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><p>PG30（MVCC 与隔离级别）、PG32（死锁）。</p>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>官方 <strong>13.2.3 Serializable Isolation Level</strong> 说明：PG 的 <code>SERIALIZABLE</code> 基于 SSI，在快照隔离之上增加对「读写依赖」的跟踪。它不使用传统的两阶段锁，而是记录事务读过哪些数据范围（谓词锁），一旦检测到可能导致不可串行化的依赖环，就中止其中一个事务并报：</p>
+<pre class="line-numbers language-none"><code class="language-none">ERROR:  could not serialize access due to read&#x2F;write dependencies among transactions
+DETAIL:  Reason code: Canceled on conflict out to pivot 12345, during read.
+HINT:  The transaction might succeed if retried.<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<p>SQLSTATE <strong>40001</strong>。官方明确指出：这类错误<strong>是正常的</strong>，应用必须准备好重试。</p>
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-它防的是什么"><a href="#1-它防的是什么" class="headerlink" title="1. 它防的是什么"></a>1. 它防的是什么</h3><p>典型场景：两个事务各自读到「当前没有某条记录」，然后都插入。快照隔离下都能成功，但结果不可串行化。SSI 通过跟踪读写依赖发现这个环，回滚一个。</p>
+<h3 id="2-与-40P01-的区别"><a href="#2-与-40P01-的区别" class="headerlink" title="2. 与 40P01 的区别"></a>2. 与 40P01 的区别</h3><div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">错误码</div><div class="grid-cell">含义</div><div class="grid-cell">触发点</div><div class="grid-cell">处理</div></div><div class="grid-row"><div class="grid-cell">40001</div><div class="grid-cell">序列化失败（SSI 检测到依赖环）</div><div class="grid-cell">语句执行中或提交时</div><div class="grid-cell">整个事务重试</div></div><div class="grid-row"><div class="grid-cell">40P01</div><div class="grid-cell">死锁（锁等待环）</div><div class="grid-cell">等锁超时后检测</div><div class="grid-cell">整个事务重试</div></div><div class="grid-row"><div class="grid-cell">55P03</div><div class="grid-cell">锁不可用（<code>NOWAIT</code>&#x2F;<code>lock_timeout</code>）</div><div class="grid-cell">立即</div><div class="grid-cell">快速失败&#x2F;重试</div></div></div>
+
+<h3 id="3-只读事务也能安全用"><a href="#3-只读事务也能安全用" class="headerlink" title="3. 只读事务也能安全用"></a>3. 只读事务也能安全用</h3><p>官方说明：<code>SERIALIZABLE</code> 的只读事务开销很低，适合做一致性报表——它们不会写，但能保证读到的是一致视图。</p>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ol>
+<li><strong>库存扣减 + 唯一性校验</strong>：SSI 保证「查了再写」的正确性；</li>
+<li><strong>账户余额约束</strong>：多行汇总必须非负；</li>
+<li><strong>排班&#x2F;会议室占用</strong>：范围重叠检测；</li>
+<li><strong>报表快照</strong>：只读 SERIALIZABLE。</li>
+</ol>
+<h2 id="六、示例代码-实操步骤"><a href="#六、示例代码-实操步骤" class="headerlink" title="六、示例代码&#x2F;实操步骤"></a>六、示例代码&#x2F;实操步骤</h2><h3 id="1-复现序列化失败"><a href="#1-复现序列化失败" class="headerlink" title="1. 复现序列化失败"></a>1. 复现序列化失败</h3><p>会话 A：</p>
+<pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">BEGIN</span> <span class="token keyword">ISOLATION</span> <span class="token keyword">LEVEL</span> <span class="token keyword">SERIALIZABLE</span><span class="token punctuation">;</span>
+<span class="token keyword">SELECT</span> <span class="token function">count</span><span class="token punctuation">(</span><span class="token operator">*</span><span class="token punctuation">)</span> <span class="token keyword">FROM</span> app<span class="token punctuation">.</span>bookings <span class="token keyword">WHERE</span> room <span class="token operator">=</span> <span class="token number">1</span> <span class="token operator">AND</span> period <span class="token operator">&amp;&amp;</span> <span class="token string">'[2026-12-10, 2026-12-11)'</span>::tstzrange<span class="token punctuation">;</span>
+<span class="token comment">-- 0</span>
+<span class="token keyword">INSERT</span> <span class="token keyword">INTO</span> app<span class="token punctuation">.</span>bookings <span class="token punctuation">(</span>room<span class="token punctuation">,</span> period<span class="token punctuation">)</span> <span class="token keyword">VALUES</span> <span class="token punctuation">(</span><span class="token number">1</span><span class="token punctuation">,</span> <span class="token string">'[2026-12-10, 2026-12-11)'</span><span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>会话 B 同时做同样的事。两者提交时，其中一个会收到 40001。</p>
+<h3 id="2-正确重试的骨架（伪代码）"><a href="#2-正确重试的骨架（伪代码）" class="headerlink" title="2. 正确重试的骨架（伪代码）"></a>2. 正确重试的骨架（伪代码）</h3><pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">int</span> attempt <span class="token operator">=</span> <span class="token number">0</span><span class="token punctuation">;</span>
+<span class="token keyword">while</span> <span class="token punctuation">(</span><span class="token boolean">true</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+    <span class="token keyword">try</span> <span class="token punctuation">&#123;</span>
+        <span class="token keyword">return</span> <span class="token function">inTransaction</span><span class="token punctuation">(</span>tx <span class="token operator">-></span> <span class="token function">doBusiness</span><span class="token punctuation">(</span>tx<span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">;</span>   <span class="token comment">// 整个事务重跑</span>
+    <span class="token punctuation">&#125;</span> <span class="token keyword">catch</span> <span class="token punctuation">(</span><span class="token class-name">SQLException</span> e<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+        <span class="token class-name">String</span> state <span class="token operator">=</span> e<span class="token punctuation">.</span><span class="token function">getSQLState</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token keyword">if</span> <span class="token punctuation">(</span><span class="token punctuation">(</span><span class="token string">"40001"</span><span class="token punctuation">.</span><span class="token function">equals</span><span class="token punctuation">(</span>state<span class="token punctuation">)</span> <span class="token operator">||</span> <span class="token string">"40P01"</span><span class="token punctuation">.</span><span class="token function">equals</span><span class="token punctuation">(</span>state<span class="token punctuation">)</span><span class="token punctuation">)</span> <span class="token operator">&amp;&amp;</span> <span class="token operator">++</span>attempt <span class="token operator">&lt;</span> <span class="token number">5</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+            <span class="token function">sleep</span><span class="token punctuation">(</span><span class="token function">random</span><span class="token punctuation">(</span><span class="token number">10</span><span class="token punctuation">,</span> <span class="token number">50</span><span class="token punctuation">)</span> <span class="token operator">*</span> attempt<span class="token punctuation">)</span><span class="token punctuation">;</span>          <span class="token comment">// 指数+抖动退避</span>
+            <span class="token keyword">continue</span><span class="token punctuation">;</span>
+        <span class="token punctuation">&#125;</span>
+        <span class="token keyword">throw</span> e<span class="token punctuation">;</span>
+    <span class="token punctuation">&#125;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="3-查看-SSI-相关统计"><a href="#3-查看-SSI-相关统计" class="headerlink" title="3. 查看 SSI 相关统计"></a>3. 查看 SSI 相关统计</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">SELECT</span> datname<span class="token punctuation">,</span> conflicts<span class="token punctuation">,</span> deadlocks <span class="token keyword">FROM</span> pg_stat_database<span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span></span></code></pre>
+
+<p><code>conflicts</code> 上升说明 SSI 在频繁回滚，需要评估是否真的需要 SERIALIZABLE。</p>
+<h3 id="4-只读快照"><a href="#4-只读快照" class="headerlink" title="4. 只读快照"></a>4. 只读快照</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">BEGIN</span> <span class="token keyword">ISOLATION</span> <span class="token keyword">LEVEL</span> <span class="token keyword">SERIALIZABLE</span> <span class="token keyword">READ</span> ONLY DEFERRABLE<span class="token punctuation">;</span>
+<span class="token keyword">SELECT</span> <span class="token punctuation">.</span><span class="token punctuation">.</span><span class="token punctuation">.</span><span class="token punctuation">;</span>   <span class="token comment">-- 会等到一个安全快照</span>
+<span class="token keyword">COMMIT</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<p><code>DEFERRABLE</code> 让事务等到「不会产生序列化冲突」的快照再开始，适合报表。</p>
+<h3 id="Java-侧怎么落地"><a href="#Java-侧怎么落地" class="headerlink" title="Java 侧怎么落地"></a>Java 侧怎么落地</h3><ol>
+<li><strong>重试必须包住整个事务</strong>，包括业务读；</li>
+<li><strong>业务逻辑要可重复执行</strong>：外部副作用（发短信、扣款）要么幂等要么移到事务外；</li>
+<li><strong>退避加抖动</strong>，避免所有事务同时重试再次冲突；</li>
+<li><strong>重试计数器要上报</strong>，突增说明热点或隔离级别选错。</li>
+</ol>
+<h2 id="七、常见坑"><a href="#七、常见坑" class="headerlink" title="七、常见坑"></a>七、常见坑</h2><ol>
+<li><strong>只重试最后一条 SQL</strong>：快照已脏，重试仍会失败；</li>
+<li><strong>在事务里发消息&#x2F;调接口</strong>：重试会重复发送；</li>
+<li><strong>没有重试上限</strong>：高冲突下无限打转，雪崩；</li>
+<li><strong><code>SERIALIZABLE</code> 配长事务</strong>：冲突窗口拉长，40001 概率飙升；</li>
+<li><strong>把 40001 当数据错误展示给用户</strong>：应静默重试；</li>
+<li><strong>以为 RR 不会有 40001</strong>：RR 下并发更新同一行同样会报。</li>
+</ol>
+<h2 id="八、版本差异"><a href="#八、版本差异" class="headerlink" title="八、版本差异"></a>八、版本差异</h2><ul>
+<li><strong>PG18</strong>：SSI 的谓词锁内存管理改进，长事务冲突开销降低；</li>
+<li><strong>PG14</strong>：<code>pg_stat_database.conflicts</code> 早已可用；</li>
+<li><strong>PG9.1</strong>：引入 SSI。</li>
+</ul>
+<h2 id="九、课后小结"><a href="#九、课后小结" class="headerlink" title="九、课后小结"></a>九、课后小结</h2><ul>
+<li>SERIALIZABLE 用谓词锁检测读写依赖环，冲突时回滚并报 40001；</li>
+<li>40001 是正常控制流，必须重试整个事务；</li>
+<li>重试要退避、有上限、业务幂等；</li>
+<li>只读场景可用 <code>DEFERRABLE</code> 拿安全快照。</li>
+</ul>
+<h2 id="十、思考题"><a href="#十、思考题" class="headerlink" title="十、思考题"></a>十、思考题</h2><ol>
+<li><p>为什么重试必须重跑整个事务，而不是只重跑失败的那条语句？</p>
+<p><strong>参考回答</strong>：失败的原因是「本事务读到的快照与并发事务形成了不可串行化的依赖」。只重跑一条语句，事务仍然持有旧的读结果，冲突条件没有消失，重试大概率继续失败。只有重新取快照、重新执行全部读写，才可能得到一致的结果。</p>
+</li>
+<li><p><code>DEFERRABLE</code> 只读事务为什么要「等」？</p>
+<p><strong>参考回答</strong>：它会等到一个「安全快照」——即在此快照下，并发事务不可能与本事务形成序列化冲突。等待通常很短，但能保证只读事务永不因 40001 失败，适合长报表。</p>
+</li>
+<li><p>40001 频繁出现，应该怎么办？</p>
+<p><strong>参考回答</strong>：先确认是否真的需要 SERIALIZABLE，多数业务用 RC + 唯一约束 + <code>FOR UPDATE</code> 即可；其次看热点是否集中在少数行&#x2F;范围，拆分热点或用排队串行化；最后检查事务是否过长，缩短事务能显著降低冲突窗口。</p>
+</li>
+<li><p>重试时为什么建议加随机抖动？</p>
+<p><strong>参考回答</strong>：冲突往往成批发生，若所有失败事务按固定间隔同时重试，会再次撞在一起形成「重试风暴」。随机抖动把重试时间打散，提高整体吞吐。</p>
+</li>
+</ol>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>13.2.3 Serializable Isolation Level：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/transaction-iso.html#XACT-SERIALIZABLE">https://www.postgresql.org/docs/18/transaction-iso.html#XACT-SERIALIZABLE</a></li>
+<li>13.2 Transaction Isolation：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/transaction-iso.html">https://www.postgresql.org/docs/18/transaction-iso.html</a></li>
+<li><code>pg_stat_database</code>：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/monitoring-stats.html">https://www.postgresql.org/docs/18/monitoring-stats.html</a></li>
+</ul>
+<p>上一篇：<a href="/2026/12/03/database/postgresql/pg-35-two-phase-commit/">PG35 两阶段提交</a> ｜ 下一篇：M6 待发布 ｜ <a href="/2026/11/14/database/postgresql/pg-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

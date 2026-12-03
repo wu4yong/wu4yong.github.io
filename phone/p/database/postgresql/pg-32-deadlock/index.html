@@ -1,0 +1,338 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>pg-32-死锁 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-12-03</span>
+  </div>
+
+  <h1 class="mb-title">pg-32-死锁</h1>
+  <div class="mb-sub">
+    分类：database · postgresql
+     ｜ 标签：PostgreSQL
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-postgresql"></div>
+
+<h1 id="死锁：检测、日志与规避顺序"><a href="#死锁：检测、日志与规避顺序" class="headerlink" title="死锁：检测、日志与规避顺序"></a>死锁：检测、日志与规避顺序</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/postgresql/pg-32-deadlock.svg" alt="死锁检测"></p>
+<p><em>等待环路 → 超时检测 → 牺牲一个事务 → 40P01｜依据 PostgreSQL 18 文档 13.3.3 Deadlocks 自绘</em></p>
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>说清死锁检测机制：<code>deadlock_timeout</code>、等待图、牺牲策略；</li>
+<li>会从日志与 <code>pg_stat_activity</code> 里还原一次死锁的两条链路；</li>
+<li>掌握三类规避手段：固定加锁顺序、缩短事务、提前失败（<code>NOWAIT</code>）。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><p>PG31（锁）。理解事务与行锁。</p>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>官方 <strong>13.3.3 Deadlocks</strong> 说明：当一个进程等待锁的时间超过 <code>deadlock_timeout</code>（默认 1 秒）时，PG 会检查是否存在等待环路；若存在，则<strong>中止其中一个事务</strong>并报错：</p>
+<pre class="line-numbers language-none"><code class="language-none">ERROR:  deadlock detected
+DETAIL:  Process 12345 waits for ShareLock on transaction 678; blocked by process 12346.
+         Process 12346 waits for ShareLock on transaction 123; blocked by process 12345.
+HINT:  See server log for query details.<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>SQLSTATE 为 <strong>40P01</strong>。官方强调：死锁无法完全避免，只能通过一致的加锁顺序与短事务来降低概率。</p>
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-检测是「超时后」才做的"><a href="#1-检测是「超时后」才做的" class="headerlink" title="1. 检测是「超时后」才做的"></a>1. 检测是「超时后」才做的</h3><p>PG 不做实时图检测，而是在等锁 1 秒后才启动一次检测。这意味着死锁会先表现为 1 秒的等待，然后才报错——所以调小 <code>deadlock_timeout</code> 能更快失败，但会增加误检开销。</p>
+<h3 id="2-牺牲谁"><a href="#2-牺牲谁" class="headerlink" title="2. 牺牲谁"></a>2. 牺牲谁</h3><p>选择一个事务回滚，通常是代价较小者。被牺牲的事务整个回滚，不只是最后一条语句。</p>
+<h3 id="3-日志里有什么"><a href="#3-日志里有什么" class="headerlink" title="3. 日志里有什么"></a>3. 日志里有什么</h3><p><code>log_lock_waits = on</code> 会记录所有超过 <code>deadlock_timeout</code> 的等待，即使最终没死锁。这是提前发现锁热点的手段。</p>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ol>
+<li><strong>批量转账</strong>：A→B 与 B→A 并发，经典环路；</li>
+<li><strong>库存扣减</strong>：多商品订单按不同顺序加锁；</li>
+<li><strong>批量导入</strong>：多线程按不同主键顺序 upsert；</li>
+<li><strong>DDL 与 DML 混跑</strong>：<code>ALTER TABLE</code> 与长事务互相等待。</li>
+</ol>
+<h2 id="六、示例代码-实操步骤"><a href="#六、示例代码-实操步骤" class="headerlink" title="六、示例代码&#x2F;实操步骤"></a>六、示例代码&#x2F;实操步骤</h2><h3 id="1-构造死锁"><a href="#1-构造死锁" class="headerlink" title="1. 构造死锁"></a>1. 构造死锁</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 会话 A</span>
+<span class="token keyword">BEGIN</span><span class="token punctuation">;</span>
+<span class="token keyword">UPDATE</span> app<span class="token punctuation">.</span>orders <span class="token keyword">SET</span> amount <span class="token operator">=</span> <span class="token number">1</span> <span class="token keyword">WHERE</span> id <span class="token operator">=</span> <span class="token number">1</span><span class="token punctuation">;</span>
+<span class="token comment">-- 会话 B</span>
+<span class="token keyword">BEGIN</span><span class="token punctuation">;</span>
+<span class="token keyword">UPDATE</span> app<span class="token punctuation">.</span>orders <span class="token keyword">SET</span> amount <span class="token operator">=</span> <span class="token number">2</span> <span class="token keyword">WHERE</span> id <span class="token operator">=</span> <span class="token number">2</span><span class="token punctuation">;</span>
+<span class="token comment">-- 会话 A</span>
+<span class="token keyword">UPDATE</span> app<span class="token punctuation">.</span>orders <span class="token keyword">SET</span> amount <span class="token operator">=</span> <span class="token number">3</span> <span class="token keyword">WHERE</span> id <span class="token operator">=</span> <span class="token number">2</span><span class="token punctuation">;</span>   <span class="token comment">-- 等待 B</span>
+<span class="token comment">-- 会话 B</span>
+<span class="token keyword">UPDATE</span> app<span class="token punctuation">.</span>orders <span class="token keyword">SET</span> amount <span class="token operator">=</span> <span class="token number">4</span> <span class="token keyword">WHERE</span> id <span class="token operator">=</span> <span class="token number">1</span><span class="token punctuation">;</span>   <span class="token comment">-- 形成环路，约 1 秒后报 40P01</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="2-观察"><a href="#2-观察" class="headerlink" title="2. 观察"></a>2. 观察</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">SELECT</span> pid<span class="token punctuation">,</span> state<span class="token punctuation">,</span> wait_event_type<span class="token punctuation">,</span> wait_event<span class="token punctuation">,</span> query
+<span class="token keyword">FROM</span> pg_stat_activity
+<span class="token keyword">WHERE</span> cardinality<span class="token punctuation">(</span>pg_blocking_pids<span class="token punctuation">(</span>pid<span class="token punctuation">)</span><span class="token punctuation">)</span> <span class="token operator">></span> <span class="token number">0</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="3-规避写法：固定顺序"><a href="#3-规避写法：固定顺序" class="headerlink" title="3. 规避写法：固定顺序"></a>3. 规避写法：固定顺序</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">BEGIN</span><span class="token punctuation">;</span>
+<span class="token comment">-- 永远按 id 升序加锁</span>
+<span class="token keyword">SELECT</span> id <span class="token keyword">FROM</span> app<span class="token punctuation">.</span>orders <span class="token keyword">WHERE</span> id <span class="token operator">IN</span> <span class="token punctuation">(</span><span class="token number">1</span><span class="token punctuation">,</span> <span class="token number">2</span><span class="token punctuation">)</span> <span class="token keyword">ORDER</span> <span class="token keyword">BY</span> id <span class="token keyword">FOR</span> <span class="token keyword">UPDATE</span><span class="token punctuation">;</span>
+<span class="token keyword">UPDATE</span> app<span class="token punctuation">.</span>orders <span class="token keyword">SET</span> amount <span class="token operator">=</span> <span class="token number">1</span> <span class="token keyword">WHERE</span> id <span class="token operator">=</span> <span class="token number">1</span><span class="token punctuation">;</span>
+<span class="token keyword">UPDATE</span> app<span class="token punctuation">.</span>orders <span class="token keyword">SET</span> amount <span class="token operator">=</span> <span class="token number">2</span> <span class="token keyword">WHERE</span> id <span class="token operator">=</span> <span class="token number">2</span><span class="token punctuation">;</span>
+<span class="token keyword">COMMIT</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="4-提前失败"><a href="#4-提前失败" class="headerlink" title="4. 提前失败"></a>4. 提前失败</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">BEGIN</span><span class="token punctuation">;</span>
+<span class="token keyword">SELECT</span> id <span class="token keyword">FROM</span> app<span class="token punctuation">.</span>orders <span class="token keyword">WHERE</span> id <span class="token operator">=</span> <span class="token number">1</span> <span class="token keyword">FOR</span> <span class="token keyword">UPDATE</span> NOWAIT<span class="token punctuation">;</span>  <span class="token comment">-- 拿不到立刻报 55P03</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<h3 id="5-打开锁等待日志"><a href="#5-打开锁等待日志" class="headerlink" title="5. 打开锁等待日志"></a>5. 打开锁等待日志</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">ALTER</span> SYSTEM <span class="token keyword">SET</span> log_lock_waits <span class="token operator">=</span> <span class="token keyword">on</span><span class="token punctuation">;</span>
+<span class="token keyword">ALTER</span> SYSTEM <span class="token keyword">SET</span> deadlock_timeout <span class="token operator">=</span> <span class="token string">'1s'</span><span class="token punctuation">;</span>
+<span class="token keyword">SELECT</span> pg_reload_conf<span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="Java-侧怎么落地"><a href="#Java-侧怎么落地" class="headerlink" title="Java 侧怎么落地"></a>Java 侧怎么落地</h3><ol>
+<li><strong>批量操作统一排序</strong>（按主键或业务键），这是最有效的一招；</li>
+<li><strong>捕获 40P01 要有重试</strong>，重试整个事务；</li>
+<li><strong>避免事务里跨服务调用</strong>，把等待时间压到毫秒级；</li>
+<li><strong><code>NOWAIT</code> 用于快速失败</strong>，配合上游重试或降级。</li>
+</ol>
+<h2 id="七、常见坑"><a href="#七、常见坑" class="headerlink" title="七、常见坑"></a>七、常见坑</h2><ol>
+<li><strong>多条 <code>UPDATE</code> 顺序随 Map 迭代顺序变化</strong>：哈希顺序不稳定，必然偶发死锁；</li>
+<li><strong>批量 <code>IN</code> 后逐条更新的顺序未排序</strong>；</li>
+<li><strong>长事务持有大量行锁</strong>：冲突窗口变大；</li>
+<li><strong>把 40P01 当致命错误直接抛给用户</strong>：应该重试；</li>
+<li><strong><code>deadlock_timeout</code> 调得过小</strong>：检测开销上升；</li>
+<li><strong>只加大超时时间</strong>：治标不治本，死锁依旧发生。</li>
+</ol>
+<h2 id="八、版本差异"><a href="#八、版本差异" class="headerlink" title="八、版本差异"></a>八、版本差异</h2><ul>
+<li><strong>PG18</strong>：锁等待与 <code>pg_stat_activity</code> 的关联更易读；</li>
+<li><strong>PG14</strong>：<code>pg_blocking_pids</code> 已可精确定位；</li>
+<li><strong>PG9.6</strong>：<code>wait_event</code> 分类细化。</li>
+</ul>
+<h2 id="九、课后小结"><a href="#九、课后小结" class="headerlink" title="九、课后小结"></a>九、课后小结</h2><ul>
+<li>死锁是「等待环」，1 秒超时后检测并牺牲一个事务；</li>
+<li>40P01 必须重试，且重试整个事务；</li>
+<li>固定加锁顺序是最实用的预防手段；</li>
+<li><code>log_lock_waits</code> 让锁热点提前暴露。</li>
+</ul>
+<h2 id="十、思考题"><a href="#十、思考题" class="headerlink" title="十、思考题"></a>十、思考题</h2><ol>
+<li><p>为什么死锁不是立刻报错，而要等 1 秒？</p>
+<p><strong>参考回答</strong>：实时维护等待图代价太高。PG 选择「等锁超时后做一次环路检测」，<code>deadlock_timeout</code> 默认 1 秒就是这个探测周期。代价是死锁会先经历约 1 秒等待才被判定。</p>
+</li>
+<li><p>为什么「按固定顺序加锁」能消除大部分死锁？</p>
+<p><strong>参考回答</strong>：死锁的必要条件是存在等待环。如果所有事务都按同一全序获取锁，就不可能形成环——后请求的锁一定在已持有锁之后，环无法闭合。剩下的只是同一把锁上的排队，不会死锁。</p>
+</li>
+<li><p>40P01 之后应该重试多少次？</p>
+<p><strong>参考回答</strong>：没有固定值，通常 3～5 次并带退避。更重要的是判断重试能否收敛：如果每次都在同一处冲突，说明并发模式有问题（例如热点行同时被大量事务更新），重试只会放大负载，应改设计（拆分热点、排队化）。</p>
+</li>
+<li><p><code>log_lock_waits</code> 与 <code>log_min_duration_statement</code> 有什么区别？</p>
+<p><strong>参考回答</strong>：前者专门记录「等锁超过 <code>deadlock_timeout</code>」的事件，包含谁阻塞了谁，适合排查锁竞争；后者按语句总耗时记录，只能看出慢，看不出慢在等锁还是算得慢。两者互补。</p>
+</li>
+</ol>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>13.3.3 Deadlocks：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/explicit-locking.html#LOCKING-DEADLOCKS">https://www.postgresql.org/docs/18/explicit-locking.html#LOCKING-DEADLOCKS</a></li>
+<li>19.12 锁管理参数（deadlock_timeout、log_lock_waits）：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/runtime-config-locks.html">https://www.postgresql.org/docs/18/runtime-config-locks.html</a></li>
+<li><code>pg_blocking_pids</code>：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/functions-info.html">https://www.postgresql.org/docs/18/functions-info.html</a></li>
+</ul>
+<p>上一篇：<a href="/2026/12/03/database/postgresql/pg-31-locks/">PG31 显式锁</a> ｜ 下一篇：<a href="/2026/12/03/database/postgresql/pg-33-vacuum/">PG33 VACUUM 与表膨胀</a> ｜ <a href="/2026/11/14/database/postgresql/pg-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

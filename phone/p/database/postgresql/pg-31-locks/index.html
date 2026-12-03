@@ -1,0 +1,336 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>pg-31-显式锁 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-12-03</span>
+  </div>
+
+  <h1 class="mb-title">pg-31-显式锁</h1>
+  <div class="mb-sub">
+    分类：database · postgresql
+     ｜ 标签：PostgreSQL
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-postgresql"></div>
+
+<h1 id="显式锁：八种表锁模式与行锁"><a href="#显式锁：八种表锁模式与行锁" class="headerlink" title="显式锁：八种表锁模式与行锁"></a>显式锁：八种表锁模式与行锁</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/postgresql/pg-31-locks.svg" alt="八种表锁模式"></p>
+<p><em>越往下冲突面越大，ACCESS EXCLUSIVE 会堵住一切｜依据 PostgreSQL 18 文档 13.3 Explicit Locking 自绘</em></p>
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>背下八种表锁模式与各自对应的语句，理解冲突矩阵的「越往下越独占」；</li>
+<li>分清表锁与行锁，知道行锁的四种模式与使用场景；</li>
+<li>会用 <code>pg_locks</code> 与 <code>pg_blocking_pids()</code> 定位锁等待。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><p>PG30（MVCC）。了解事务与 DDL。</p>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>官方 <strong>13.3.2 Table-Level Locks</strong> 列出八种表锁模式，按冲突强度递增：</p>
+<div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">模式</div><div class="grid-cell">典型语句</div><div class="grid-cell">特点</div></div><div class="grid-row"><div class="grid-cell">ACCESS SHARE</div><div class="grid-cell"><code>SELECT</code></div><div class="grid-cell">最弱，只与 ACCESS EXCLUSIVE 冲突</div></div><div class="grid-row"><div class="grid-cell">ROW SHARE</div><div class="grid-cell"><code>SELECT FOR UPDATE/SHARE</code></div><div class="grid-cell">与 EXCLUSIVE 以上冲突</div></div><div class="grid-row"><div class="grid-cell">ROW EXCLUSIVE</div><div class="grid-cell"><code>INSERT</code>&#x2F;<code>UPDATE</code>&#x2F;<code>DELETE</code></div><div class="grid-cell">写操作默认持有</div></div><div class="grid-row"><div class="grid-cell">SHARE UPDATE EXCLUSIVE</div><div class="grid-cell"><code>VACUUM</code>、<code>CREATE INDEX CONCURRENTLY</code></div><div class="grid-cell">保护表结构变更</div></div><div class="grid-row"><div class="grid-cell">SHARE</div><div class="grid-cell"><code>CREATE INDEX</code>（非并发）</div><div class="grid-cell">阻塞写入</div></div><div class="grid-row"><div class="grid-cell">SHARE ROW EXCLUSIVE</div><div class="grid-cell">少见</div><div class="grid-cell">自冲突，阻塞面广</div></div><div class="grid-row"><div class="grid-cell">EXCLUSIVE</div><div class="grid-cell">少见</div><div class="grid-cell">阻塞除 ACCESS SHARE 外全部</div></div><div class="grid-row"><div class="grid-cell">ACCESS EXCLUSIVE</div><div class="grid-cell"><code>ALTER TABLE</code>、<code>DROP</code>、<code>TRUNCATE</code></div><div class="grid-cell">阻塞一切，包括 SELECT</div></div></div>
+
+<p>官方 <strong>13.3.2</strong> 同时说明行级锁有四种：<code>FOR UPDATE</code>、<code>FOR NO KEY UPDATE</code>、<code>FOR SHARE</code>、<code>FOR KEY SHARE</code>，且<strong>行锁不阻塞普通 <code>SELECT</code></strong>。</p>
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-为什么-DDL-会堵住全表"><a href="#1-为什么-DDL-会堵住全表" class="headerlink" title="1. 为什么 DDL 会堵住全表"></a>1. 为什么 DDL 会堵住全表</h3><p><code>ALTER TABLE</code> 需要 ACCESS EXCLUSIVE，它与所有模式冲突。一旦它排队，后面的 <code>SELECT</code> 也会排在它后面（锁请求按队列顺序），于是整张表「看起来卡住了」——这就是经典的 DDL 阻塞雪崩。</p>
+<h3 id="2-行锁与-MVCC-的关系"><a href="#2-行锁与-MVCC-的关系" class="headerlink" title="2. 行锁与 MVCC 的关系"></a>2. 行锁与 MVCC 的关系</h3><p>行锁信息存在元组的 <code>xmax</code> 与后台的 tuple lock 里，不占额外锁表条目，所以大量行锁不会撑爆锁表。但<strong>表锁</strong>是每条一个 <code>LOCK</code> 条目，受 <code>max_locks_per_transaction</code> 限制。</p>
+<h3 id="3-锁等待的可观测性"><a href="#3-锁等待的可观测性" class="headerlink" title="3. 锁等待的可观测性"></a>3. 锁等待的可观测性</h3><p><code>pg_locks</code> 里 <code>granted = false</code> 的行就是等待者；<code>pg_blocking_pids(pid)</code> 直接给出阻塞它的进程。</p>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ol>
+<li><strong>在线加索引</strong>：必须 <code>CREATE INDEX CONCURRENTLY</code>，否则 SHARE 锁阻塞写入；</li>
+<li><strong>在线改表结构</strong>：拆成多次小 DDL，并设 <code>lock_timeout</code>；</li>
+<li><strong>队列消费</strong>：<code>FOR UPDATE SKIP LOCKED</code> 实现多消费者无争抢；</li>
+<li><strong>对账任务</strong>：<code>FOR SHARE</code> 防止期间被改。</li>
+</ol>
+<h2 id="六、示例代码-实操步骤"><a href="#六、示例代码-实操步骤" class="headerlink" title="六、示例代码&#x2F;实操步骤"></a>六、示例代码&#x2F;实操步骤</h2><h3 id="1-观察锁"><a href="#1-观察锁" class="headerlink" title="1. 观察锁"></a>1. 观察锁</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 会话 A</span>
+<span class="token keyword">BEGIN</span><span class="token punctuation">;</span>
+<span class="token keyword">SELECT</span> <span class="token operator">*</span> <span class="token keyword">FROM</span> app<span class="token punctuation">.</span>orders <span class="token keyword">WHERE</span> id <span class="token operator">=</span> <span class="token number">1</span> <span class="token keyword">FOR</span> <span class="token keyword">UPDATE</span><span class="token punctuation">;</span>
+
+<span class="token comment">-- 会话 B</span>
+<span class="token keyword">SELECT</span> pid<span class="token punctuation">,</span> locktype<span class="token punctuation">,</span> relation::regclass<span class="token punctuation">,</span> <span class="token keyword">mode</span><span class="token punctuation">,</span> granted
+<span class="token keyword">FROM</span> pg_locks <span class="token keyword">WHERE</span> relation <span class="token operator">=</span> <span class="token string">'app.orders'</span>::regclass<span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="2-找阻塞源"><a href="#2-找阻塞源" class="headerlink" title="2. 找阻塞源"></a>2. 找阻塞源</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">SELECT</span> pid<span class="token punctuation">,</span> pg_blocking_pids<span class="token punctuation">(</span>pid<span class="token punctuation">)</span> <span class="token keyword">AS</span> blockers<span class="token punctuation">,</span> state<span class="token punctuation">,</span> wait_event_type<span class="token punctuation">,</span> wait_event<span class="token punctuation">,</span> query
+<span class="token keyword">FROM</span> pg_stat_activity
+<span class="token keyword">WHERE</span> cardinality<span class="token punctuation">(</span>pg_blocking_pids<span class="token punctuation">(</span>pid<span class="token punctuation">)</span><span class="token punctuation">)</span> <span class="token operator">></span> <span class="token number">0</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="3-安全的-DDL-模板"><a href="#3-安全的-DDL-模板" class="headerlink" title="3. 安全的 DDL 模板"></a>3. 安全的 DDL 模板</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">BEGIN</span><span class="token punctuation">;</span>
+<span class="token keyword">SET</span> <span class="token keyword">LOCAL</span> lock_timeout <span class="token operator">=</span> <span class="token string">'3s'</span><span class="token punctuation">;</span>
+<span class="token keyword">ALTER</span> <span class="token keyword">TABLE</span> app<span class="token punctuation">.</span>orders <span class="token keyword">ADD</span> <span class="token keyword">COLUMN</span> remark <span class="token keyword">text</span><span class="token punctuation">;</span>
+<span class="token keyword">COMMIT</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>拿不到锁就快速失败，不让它排队堵住后面所有查询。</p>
+<h3 id="4-SKIP-LOCKED-做队列"><a href="#4-SKIP-LOCKED-做队列" class="headerlink" title="4. SKIP LOCKED 做队列"></a>4. SKIP LOCKED 做队列</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">WITH</span> picked <span class="token keyword">AS</span> <span class="token punctuation">(</span>
+  <span class="token keyword">SELECT</span> id <span class="token keyword">FROM</span> app<span class="token punctuation">.</span>jobs
+  <span class="token keyword">WHERE</span> <span class="token keyword">status</span> <span class="token operator">=</span> <span class="token string">'pending'</span>
+  <span class="token keyword">ORDER</span> <span class="token keyword">BY</span> created_at
+  <span class="token keyword">LIMIT</span> <span class="token number">10</span>
+  <span class="token keyword">FOR</span> <span class="token keyword">UPDATE</span> SKIP LOCKED
+<span class="token punctuation">)</span>
+<span class="token keyword">UPDATE</span> app<span class="token punctuation">.</span>jobs j <span class="token keyword">SET</span> <span class="token keyword">status</span> <span class="token operator">=</span> <span class="token string">'running'</span>
+<span class="token keyword">FROM</span> picked p <span class="token keyword">WHERE</span> j<span class="token punctuation">.</span>id <span class="token operator">=</span> p<span class="token punctuation">.</span>id
+<span class="token keyword">RETURNING</span> j<span class="token punctuation">.</span>id<span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="Java-侧怎么落地"><a href="#Java-侧怎么落地" class="headerlink" title="Java 侧怎么落地"></a>Java 侧怎么落地</h3><ol>
+<li><strong>所有 DDL 都带 <code>lock_timeout</code></strong>，由运维脚本统一；</li>
+<li><strong>重试要区分锁超时与死锁</strong>：<code>55P03</code>（lock_not_available）与 <code>40P01</code>；</li>
+<li><strong>队列消费用 <code>SKIP LOCKED</code></strong>，别用「先查再更新」的两步法；</li>
+<li><strong>别在事务里做长时间业务计算</strong>，锁会一直持有。</li>
+</ol>
+<h2 id="七、常见坑"><a href="#七、常见坑" class="headerlink" title="七、常见坑"></a>七、常见坑</h2><ol>
+<li><strong><code>ALTER TABLE</code> 直接跑</strong>：高峰期堵死全表；</li>
+<li><strong><code>CREATE INDEX</code> 不带 <code>CONCURRENTLY</code></strong>：阻塞写入；</li>
+<li><strong><code>FOR UPDATE</code> 用在大范围查询</strong>：锁住大量行，冲突率飙升；</li>
+<li><strong>忘记 <code>COMMIT</code></strong>：锁一直不释放；</li>
+<li><strong><code>TRUNCATE</code> 当 <code>DELETE</code> 用</strong>：ACCESS EXCLUSIVE 且不可回滚到中间状态；</li>
+<li><strong>只看 <code>pg_locks</code> 不看 <code>pg_stat_activity</code></strong>：无法知道是哪个 SQL 在等。</li>
+</ol>
+<h2 id="八、版本差异"><a href="#八、版本差异" class="headerlink" title="八、版本差异"></a>八、版本差异</h2><ul>
+<li><strong>PG18</strong>：<code>pg_locks</code> 与 <code>pg_stat_activity</code> 的关联查询性能改进；</li>
+<li><strong>PG14</strong>：<code>pg_blocking_pids</code> 早已可用；</li>
+<li><strong>PG9.5</strong>：引入 <code>SKIP LOCKED</code> 与 <code>NOWAIT</code> 的 <code>FOR</code> 子句。</li>
+</ul>
+<h2 id="九、课后小结"><a href="#九、课后小结" class="headerlink" title="九、课后小结"></a>九、课后小结</h2><ul>
+<li>八种表锁，ACCESS EXCLUSIVE 通吃；</li>
+<li>行锁不阻塞普通查询，表锁才阻塞；</li>
+<li>DDL 排队会引发雪崩，必须设 <code>lock_timeout</code>；</li>
+<li><code>SKIP LOCKED</code> 是队列的标准做法。</li>
+</ul>
+<h2 id="十、思考题"><a href="#十、思考题" class="headerlink" title="十、思考题"></a>十、思考题</h2><ol>
+<li><p>为什么 <code>CREATE INDEX</code> 会阻塞写入而 <code>CREATE INDEX CONCURRENTLY</code> 不会？</p>
+<p><strong>参考回答</strong>：普通 <code>CREATE INDEX</code> 持 SHARE 锁，SHARE 与 ROW EXCLUSIVE（写操作持有）冲突，所以写入被挡。<code>CONCURRENTLY</code> 分三个阶段：先记快照、再扫描建索引、最后合并，全程只持 SHARE UPDATE EXCLUSIVE，不阻塞 DML，代价是耗时更长且失败会留下 invalid 索引。</p>
+</li>
+<li><p>行锁会不会把锁表撑满？</p>
+<p><strong>参考回答</strong>：不会。行锁不是锁表条目，它记录在元组头与 tuple lock 结构中，属于数据页的一部分。真正消耗锁表条目的是表锁、 advisory lock 等；行锁再多也不占 <code>max_locks_per_transaction</code> 的条目。</p>
+</li>
+<li><p>一条 <code>SELECT</code> 为什么会被 DDL 挡住？</p>
+<p><strong>参考回答</strong>：<code>SELECT</code> 需要 ACCESS SHARE，本来只与 ACCESS EXCLUSIVE 冲突。但锁请求按队列处理，一旦有 <code>ALTER TABLE</code> 在排队等 ACCESS EXCLUSIVE，后到的 <code>SELECT</code> 会被排在它后面，形成「先来先等」的连锁阻塞。</p>
+</li>
+<li><p><code>FOR UPDATE</code> 与 <code>FOR NO KEY UPDATE</code> 有什么区别？</p>
+<p><strong>参考回答</strong>：两者都加排他行锁，但 <code>FOR NO KEY UPDATE</code> 不阻止外键检查所需的 <code>FOR KEY SHARE</code>，冲突面更小。多数「读-改-写」场景用 <code>FOR NO KEY UPDATE</code> 就够，只有确实要改主键&#x2F;唯一键时才需要 <code>FOR UPDATE</code>。</p>
+</li>
+</ol>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>13.3 Explicit Locking：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/explicit-locking.html">https://www.postgresql.org/docs/18/explicit-locking.html</a></li>
+<li>13.3.2 Table-Level Locks：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/explicit-locking.html#LOCKING-TABLES">https://www.postgresql.org/docs/18/explicit-locking.html#LOCKING-TABLES</a></li>
+<li>13.3.2 行级锁：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/explicit-locking.html#LOCKING-ROWS">https://www.postgresql.org/docs/18/explicit-locking.html#LOCKING-ROWS</a></li>
+<li><code>pg_locks</code>：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/view-pg-locks.html">https://www.postgresql.org/docs/18/view-pg-locks.html</a></li>
+</ul>
+<p>上一篇：<a href="/2026/12/03/database/postgresql/pg-30-mvcc/">PG30 MVCC 与隔离级别</a> ｜ 下一篇：<a href="/2026/12/03/database/postgresql/pg-32-deadlock/">PG32 死锁</a> ｜ <a href="/2026/11/14/database/postgresql/pg-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

@@ -1,0 +1,353 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>pg-52-PITR 恢复到某一刻 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-12-06</span>
+  </div>
+
+  <h1 class="mb-title">pg-52-PITR 恢复到某一刻</h1>
+  <div class="mb-sub">
+    分类：database · postgresql
+     ｜ 标签：PostgreSQL
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-postgresql"></div>
+
+<h1 id="PITR：归档-recovery-target-恢复到某一刻"><a href="#PITR：归档-recovery-target-恢复到某一刻" class="headerlink" title="PITR：归档 + recovery_target 恢复到某一刻"></a>PITR：归档 + recovery_target 恢复到某一刻</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/postgresql/pg-52-pitr.svg" alt="PITR"></p>
+<p><em>基础备份打底，WAL 前滚到目标点｜依据 PostgreSQL 18 文档 25.3 Continuous Archiving and PITR 自绘</em></p>
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>说清 PITR 的三件必备材料：基础备份、归档 WAL、恢复配置；</li>
+<li>会写 <code>archive_command</code> 与 <code>restore_command</code>，知道它们各自必须满足什么；</li>
+<li>会用 <code>recovery_target_time</code>、<code>recovery_target_name</code> 精确停在某一刻；</li>
+<li>明白时间线的含义，知道为什么恢复不能「倒退重来」。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><p>PG41（物理备份）、PG38（WAL 与检查点）、PG39（崩溃恢复）。这三篇是 PITR 的地基：基础备份给你一个起点，WAL 给你前滚的动力。</p>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>官方 <strong>25.3 Continuous Archiving and Point-in-Time Recovery (PITR)</strong> 描述的两个动作：</p>
+<ol>
+<li><strong>连续归档</strong>：WAL 段写满后，由 <code>archive_command</code> 把它送到归档目录；</li>
+<li><strong>恢复</strong>：用一份基础备份起实例，再用 <code>restore_command</code> 把归档的 WAL 一段段取回来前滚，直到达到 <code>recovery_target</code> 指定的停止点。</li>
+</ol>
+<p>触发恢复的标志在 PG12 之后是 <strong><code>recovery.signal</code></strong> 文件：数据目录里存在它，启动时就进入恢复模式；恢复完成后官方会<strong>删除</strong>该文件，避免下次误入恢复模式。</p>
+<p>必须配置、且官方原文强调「唯一绝对必须指定」的是 <code>restore_command</code>：</p>
+<pre class="line-numbers language-ini" data-language="ini"><code class="language-ini"><span class="token key attr-name">restore_command</span> <span class="token punctuation">=</span> <span class="token value attr-value">'<span class="token inner-value">cp /mnt/server/archivedir/%f %p</span>'</span><span aria-hidden="true" class="line-numbers-rows"><span></span></span></code></pre>
+
+<p><code>%f</code> 是需要的 WAL 文件名，<code>%p</code> 是拷贝目标路径（相对数据目录）。官方特别指出两点：</p>
+<ul>
+<li>命令<strong>找不到文件时必须返回非 0</strong>，这是正常情况，不是错误；</li>
+<li>但如果命令被信号终止（SIGTERM 除外）或 shell 报错（比如命令不存在），<strong>恢复会中止</strong>。</li>
+</ul>
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-恢复的停止点"><a href="#1-恢复的停止点" class="headerlink" title="1. 恢复的停止点"></a>1. 恢复的停止点</h3><p><code>recovery_target</code> 有四种写法（官方 25.3.4）：</p>
+<div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">参数</div><div class="grid-cell">含义</div><div class="grid-cell">适用</div></div><div class="grid-row"><div class="grid-cell"><code>recovery_target_time</code></div><div class="grid-cell">恢复到某个时间戳</div><div class="grid-cell">误删操作前后争分夺秒</div></div><div class="grid-row"><div class="grid-cell"><code>recovery_target_name</code></div><div class="grid-cell">恢复到 <code>pg_create_restore_point()</code> 打的点</div><div class="grid-cell">变更前预先埋点</div></div><div class="grid-row"><div class="grid-cell"><code>recovery_target_lsn</code></div><div class="grid-cell">恢复到某个 WAL 位点</div><div class="grid-cell">精确到字节</div></div><div class="grid-row"><div class="grid-cell"><code>recovery_target_xid</code></div><div class="grid-cell">恢复到某个事务号</div><div class="grid-cell">少用，难定位</div></div><div class="grid-row"><div class="grid-cell"><code>recovery_target = &#39;immediate&#39;</code></div><div class="grid-cell">备份一致后立即停</div><div class="grid-cell">只想要那份备份</div></div></div>
+
+<p>配合三个开关：<code>recovery_target_inclusive</code>（是否包含目标点，默认 <code>on</code>）、<code>recovery_target_timeline</code>（默认 <code>latest</code>）、<code>recovery_target_action</code>（<code>pause</code> &#x2F; <code>promote</code> &#x2F; <code>shutdown</code>）。</p>
+<h3 id="2-一条不能违反的边界"><a href="#2-一条不能违反的边界" class="headerlink" title="2. 一条不能违反的边界"></a>2. 一条不能违反的边界</h3><p>官方有一条 Note 写得很直白：<strong>停止点必须晚于基础备份的结束时刻</strong>（即 <code>pg_backup_stop</code> 结束的时间）。你无法用一次基础备份恢复到「这次备份正在做的时候」。要回到更早，只能用更早的那份备份。</p>
+<h3 id="3-时间线：为什么不能随便倒回去"><a href="#3-时间线：为什么不能随便倒回去" class="headerlink" title="3. 时间线：为什么不能随便倒回去"></a>3. 时间线：为什么不能随便倒回去</h3><p>每次归档恢复完成，PG 都会<strong>开一条新时间线</strong>，时间线号写在 WAL 文件名最前面 8 位十六进制里。例如 <code>0000000100001234000055CD</code> 的 <code>00000001</code> 就是时间线 1。</p>
+<p>这样新产生的 WAL 不会覆盖旧时间线的段文件，你可以在「原来那条历史」和「恢复出来的那条历史」之间来回切 —— 前提是旧段没被回收掉。官方 25.3.6 的原话是：如果实例运行期间已经把那些旧段覆盖了，你就<strong>回不去了</strong>。</p>
+<h3 id="4-归档失败会怎样"><a href="#4-归档失败会怎样" class="headerlink" title="4. 归档失败会怎样"></a>4. 归档失败会怎样</h3><p><code>archive_command</code> 返回非 0，PG 会<strong>不断重试</strong>，<code>pg_wal</code> 里的段文件会持续堆积，直到磁盘写满。这是生产上最常见的「归档卡住 → 库挂」链条。</p>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ol>
+<li><strong>误删表、误更新</strong>：恢复到误操作前 1 分钟，导出数据再补回生产；</li>
+<li><strong>逻辑损坏（应用 bug 写脏数据）</strong>：PITR 是唯一能回到「写脏之前」的手段，物理备份做不到；</li>
+<li><strong>上线前埋点</strong>：<code>SELECT pg_create_restore_point(&#39;before_release_20261206&#39;);</code>，出问题按名字恢复；</li>
+<li><strong>合规留存</strong>：归档保留 7 天 &#x2F; 30 天，配合基础备份周期。</li>
+</ol>
+<h2 id="六、示例代码-实操步骤"><a href="#六、示例代码-实操步骤" class="headerlink" title="六、示例代码&#x2F;实操步骤"></a>六、示例代码&#x2F;实操步骤</h2><h3 id="1-打开归档"><a href="#1-打开归档" class="headerlink" title="1. 打开归档"></a>1. 打开归档</h3><pre class="line-numbers language-ini" data-language="ini"><code class="language-ini"><span class="token comment"># postgresql.conf</span>
+<span class="token key attr-name">wal_level</span> <span class="token punctuation">=</span> <span class="token value attr-value">replica</span>
+<span class="token key attr-name">archive_mode</span> <span class="token punctuation">=</span> <span class="token value attr-value">on</span>
+<span class="token key attr-name">archive_command</span> <span class="token punctuation">=</span> <span class="token value attr-value">'<span class="token inner-value">test ! -f /mnt/server/archivedir/%f &amp;&amp; cp %p /mnt/server/archivedir/%f</span>'</span>
+<span class="token key attr-name">archive_timeout</span> <span class="token punctuation">=</span> <span class="token value attr-value">300</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p><code>test ! -f</code> 是必须的：官方要求归档命令<strong>不能覆盖已存在的文件</strong>，否则恢复时可能读到半截文件。<code>archive_timeout</code> 让低写入量的库也能定期产生 WAL，缩小「最多可能丢多少」。</p>
+<p><code>archive_mode</code> 是 <code>postmaster</code> 级参数，改了必须重启。</p>
+<h3 id="2-打基础备份"><a href="#2-打基础备份" class="headerlink" title="2. 打基础备份"></a>2. 打基础备份</h3><pre class="line-numbers language-bash" data-language="bash"><code class="language-bash">pg_basebackup <span class="token parameter variable">-h</span> <span class="token number">10.0</span>.0.11 <span class="token parameter variable">-U</span> repl <span class="token parameter variable">-D</span> /backup/base_20261206 <span class="token parameter variable">-Ft</span> <span class="token parameter variable">-z</span> <span class="token parameter variable">-Xs</span> <span class="token parameter variable">-P</span><span aria-hidden="true" class="line-numbers-rows"><span></span></span></code></pre>
+
+<p><code>-X stream</code> 让基础备份期间产生的 WAL 一起带上，恢复时不用去归档里找开头那段。</p>
+<h3 id="3-恢复到某个时刻"><a href="#3-恢复到某个时刻" class="headerlink" title="3. 恢复到某个时刻"></a>3. 恢复到某个时刻</h3><pre class="line-numbers language-bash" data-language="bash"><code class="language-bash"><span class="token comment"># 1) 停库，清空数据目录，铺回基础备份</span>
+<span class="token comment"># 2) 写恢复配置到 postgresql.auto.conf（或 recovery.conf 已废弃，别用）</span>
+<span class="token function">cat</span> <span class="token operator">>></span> <span class="token variable">$PGDATA</span>/postgresql.auto.conf <span class="token operator">&lt;&lt;</span><span class="token string">'EOF'
+restore_command = 'cp /mnt/server/archivedir/%f %p'
+recovery_target_time = '2026-12-06 10:05:00+08'
+recovery_target_inclusive = on
+recovery_target_action = 'promote'
+EOF</span>
+<span class="token function">touch</span> <span class="token variable">$PGDATA</span>/recovery.signal
+<span class="token comment"># 3) 启动</span>
+pg_ctl <span class="token parameter variable">-D</span> <span class="token variable">$PGDATA</span> start<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>启动后看日志里的 <code>redo done</code>、<code>recovery stopping before/after ...</code> 与最后的时间线号，三者对得上才算恢复到位。</p>
+<h3 id="4-恢复后先别放流量"><a href="#4-恢复后先别放流量" class="headerlink" title="4. 恢复后先别放流量"></a>4. 恢复后先别放流量</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 只读打开，核对数据</span>
+<span class="token keyword">SELECT</span> <span class="token function">count</span><span class="token punctuation">(</span><span class="token operator">*</span><span class="token punctuation">)</span> <span class="token keyword">FROM</span> orders <span class="token keyword">WHERE</span> created_at <span class="token operator">>=</span> <span class="token string">'2026-12-06 09:50'</span><span class="token punctuation">;</span>
+<span class="token comment">-- 确认无误再放业务</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="5-Java-侧怎么落地"><a href="#5-Java-侧怎么落地" class="headerlink" title="5. Java 侧怎么落地"></a>5. Java 侧怎么落地</h3><p>应用侧能做的是「配合」，不是「恢复」：把关键变更的时间戳打到日志与审计表里，出事后能立刻定位「恢复到几点」。没有这个锚点，只能靠猜。</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token comment">// 变更前后各打一条审计，带上服务器时间</span>
+audit<span class="token punctuation">.</span><span class="token function">log</span><span class="token punctuation">(</span><span class="token string">"before_release"</span><span class="token punctuation">,</span> <span class="token class-name">Instant</span><span class="token punctuation">.</span><span class="token function">now</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<h2 id="七、常见坑"><a href="#七、常见坑" class="headerlink" title="七、常见坑"></a>七、常见坑</h2><ol>
+<li><strong><code>archive_command</code> 用 <code>cp</code> 不带 <code>test ! -f</code></strong>：重试时覆盖文件，恢复读到损坏段；</li>
+<li><strong>归档目录放在同机同盘</strong>：库盘坏了，归档也没了，PITR 直接失效；</li>
+<li><strong>改了 <code>archive_mode</code> 没重启</strong>：参数没生效，WAL 根本没归档；</li>
+<li><strong>恢复目标早于备份结束时间</strong>：启动报错，恢复不了；</li>
+<li><strong>恢复成功就放开写入</strong>：时间线已切换，旧归档从此对不上，先验证再放量；</li>
+<li><strong>忘了 <code>restore_command</code> 找不到文件要返回非 0</strong>：脚本写成 <code>cp &amp;&amp; true</code>，恢复永远等不到「结束」；</li>
+<li><strong>用 <code>recovery.conf</code></strong>：PG12 起已移除，写在里面不生效。</li>
+</ol>
+<h2 id="八、版本差异"><a href="#八、版本差异" class="headerlink" title="八、版本差异"></a>八、版本差异</h2><ul>
+<li><strong>PG12 起</strong>：<code>recovery.conf</code> 取消，改用 <code>recovery.signal</code> + <code>postgresql.conf</code> &#x2F; <code>postgresql.auto.conf</code>；</li>
+<li><strong>PG15 起</strong>：<code>archive_command</code> 之外新增 <code>archive_library</code>，可用 C 扩展替代 shell 命令；</li>
+<li><strong>PG17 起</strong>：<code>pg_basebackup</code> 支持增量备份（配合 <code>pg_combinebackup</code>，见 PG41）；</li>
+<li><strong>PG18</strong>：<code>initdb</code> 默认开启数据校验和，<code>pg_upgrade</code> 要求新旧集群校验和设置一致 —— 做 PITR 演练时别忽略这一点。</li>
+</ul>
+<h2 id="九、课后小结"><a href="#九、课后小结" class="headerlink" title="九、课后小结"></a>九、课后小结</h2><ul>
+<li>PITR &#x3D; 基础备份 + 归档 WAL + <code>recovery_target</code>；</li>
+<li><code>restore_command</code> 是唯一必须项，找不到文件要返回非 0；</li>
+<li>目标点必须晚于备份结束时刻；</li>
+<li>每次恢复产生新时间线，旧历史能否回去取决于归档还在不在；</li>
+<li>归档卡住会把 <code>pg_wal</code> 撑爆，这是最常见的线上事故链。</li>
+</ul>
+<h2 id="十、思考题"><a href="#十、思考题" class="headerlink" title="十、思考题"></a>十、思考题</h2><ol>
+<li><p>为什么恢复完成后 PG 要删掉 <code>recovery.signal</code>？</p>
+<p><strong>参考回答</strong>：这个文件是「进入恢复模式」的开关。恢复完成、实例已一致，若不删除，下次启动会再次进入恢复流程，重复前滚甚至卡在目标点。删除后启动即为正常启动。</p>
+</li>
+<li><p>归档目录和数据库在同一台机器上，行不行？</p>
+<p><strong>参考回答</strong>：技术上可以，实践上不可接受。磁盘故障、误删目录、整机损坏都会同时带走库和归档，PITR 的前提就没了。归档必须在另一台机器或对象存储上（工程结论，非官方原文）。</p>
+</li>
+<li><p><code>recovery_target_time</code> 设成误删前一分钟，为什么还可能恢复不出来？</p>
+<p><strong>参考回答</strong>：要满足两个条件：目标时间晚于基础备份结束时刻；且该时间点到备份之间的 WAL 归档完整无断档。任一不满足，恢复会停在断档处或直接报错。</p>
+</li>
+<li><p>为什么说 PITR 能救「逻辑损坏」，而物理备份不能？</p>
+<p><strong>参考回答</strong>：物理备份是某一时刻的整库拷贝，只能回到备份那一刻；PITR 可以前滚到「错误语句执行之前」的任意点，把范围缩到秒级，代价更小、数据损失更少。</p>
+</li>
+</ol>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>25.3 Continuous Archiving and PITR：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/continuous-archiving.html">https://www.postgresql.org/docs/18/continuous-archiving.html</a></li>
+<li>25.3.4 Recovery Target：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/continuous-archiving.html#BACKUP-PITR-RECOVERY-TARGET">https://www.postgresql.org/docs/18/continuous-archiving.html#BACKUP-PITR-RECOVERY-TARGET</a></li>
+<li>25.3.6 Timelines：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/continuous-archiving.html#BACKUP-TIMELINES">https://www.postgresql.org/docs/18/continuous-archiving.html#BACKUP-TIMELINES</a></li>
+<li>pg_basebackup：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/app-pgbasebackup.html">https://www.postgresql.org/docs/18/app-pgbasebackup.html</a></li>
+<li>运行时参数（归档相关）：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/runtime-config-wal.html">https://www.postgresql.org/docs/18/runtime-config-wal.html</a></li>
+</ul>
+<p>上一篇：<a href="/2026/12/06/database/postgresql/pg-51-logical-backup/">PG51 逻辑备份</a> ｜ 下一篇：<a href="/2026/12/06/database/postgresql/pg-53-monitoring/">PG53 监控</a> ｜ <a href="/2026/11/14/database/postgresql/pg-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

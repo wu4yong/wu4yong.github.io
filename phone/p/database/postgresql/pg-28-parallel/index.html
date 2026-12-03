@@ -1,0 +1,335 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>pg-28-并行查询 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-12-03</span>
+  </div>
+
+  <h1 class="mb-title">pg-28-并行查询</h1>
+  <div class="mb-sub">
+    分类：database · postgresql
+     ｜ 标签：PostgreSQL
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-postgresql"></div>
+
+<h1 id="并行查询：Gather-之下谁在干活"><a href="#并行查询：Gather-之下谁在干活" class="headerlink" title="并行查询：Gather 之下谁在干活"></a>并行查询：Gather 之下谁在干活</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/postgresql/pg-28-parallel.svg" alt="并行计划"></p>
+<p><em>并行计划长什么样、三组参数怎么调｜依据 PostgreSQL 18 文档 15 Parallel Query 与 19.4.1 自绘</em></p>
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>看懂 <code>Gather</code> &#x2F; <code>Gather Merge</code> 与 <code>Partial</code> 前缀节点的含义；</li>
+<li>说清 <code>max_parallel_workers_per_gather</code>、<code>min_parallel_table_scan_size</code>、<code>parallel_setup_cost</code> 三组参数的作用；</li>
+<li>知道哪些算子&#x2F;函数不能并行，以及为什么小查询并行反而更慢。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><p>PG26（EXPLAIN）、PG27（成本参数）。</p>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>官方 <strong>Chapter 15 Parallel Query</strong> 定义并行查询的架构：leader 进程负责协调，worker 进程在 <code>Gather</code> 节点下执行并行部分，结果汇总给 leader。并行计划里会出现：</p>
+<ul>
+<li><code>Gather</code>：把各 worker 的输出合并，<strong>不保证顺序</strong>；</li>
+<li><code>Gather Merge</code>：保留排序顺序地合并；</li>
+<li><code>Parallel Seq Scan</code> &#x2F; <code>Parallel Index Scan</code>：并行扫描；</li>
+<li><code>Partial Aggregate</code>：每个 worker 先局部聚合，再由 <code>Finalize Aggregate</code> 合并；</li>
+<li><code>Parallel Hash</code>：并行构建哈希表（PG11 起）。</li>
+</ul>
+<p>官方明确指出并行受限于：查询代价必须足够高（<code>parallel_setup_cost</code>、<code>parallel_tuple_cost</code> 参与估算）、表必须足够大（<code>min_parallel_table_scan_size</code>）、所用函数必须是 <code>PARALLEL SAFE</code>。</p>
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-并行不是免费的"><a href="#1-并行不是免费的" class="headerlink" title="1. 并行不是免费的"></a>1. 并行不是免费的</h3><p>启动 worker 需要 fork 进程、建共享内存队列；每个 worker 的输出都要经 <code>Gather</code> 汇总。所以短查询并行的启动开销大于收益。</p>
+<h3 id="2-三组关键参数"><a href="#2-三组关键参数" class="headerlink" title="2. 三组关键参数"></a>2. 三组关键参数</h3><div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">参数</div><div class="grid-cell">默认</div><div class="grid-cell">作用</div></div><div class="grid-row"><div class="grid-cell"><code>max_parallel_workers_per_gather</code></div><div class="grid-cell">2</div><div class="grid-cell">单个 Gather 最多几个 worker，设 0 即禁用并行</div></div><div class="grid-row"><div class="grid-cell"><code>max_parallel_workers</code></div><div class="grid-cell">8</div><div class="grid-cell">实例级并行 worker 总数上限</div></div><div class="grid-row"><div class="grid-cell"><code>max_worker_processes</code></div><div class="grid-cell">8</div><div class="grid-cell">后台 worker 总上限（含并行、逻辑复制等）</div></div><div class="grid-row"><div class="grid-cell"><code>min_parallel_table_scan_size</code></div><div class="grid-cell">8MB</div><div class="grid-cell">小于这个大小的表不并行</div></div><div class="grid-row"><div class="grid-cell"><code>parallel_setup_cost</code></div><div class="grid-cell">1000</div><div class="grid-cell">启动并行的固定代价</div></div><div class="grid-row"><div class="grid-cell"><code>parallel_tuple_cost</code></div><div class="grid-cell">0.1</div><div class="grid-cell">每传一行到 leader 的代价</div></div></div>
+
+<h3 id="3-为什么有些东西不能并行"><a href="#3-为什么有些东西不能并行" class="headerlink" title="3. 为什么有些东西不能并行"></a>3. 为什么有些东西不能并行</h3><p>标记为 <code>PARALLEL UNSAFE</code> 的函数（会写数据、用临时表、依赖会话状态）会阻止整段并行；<code>PARALLEL RESTRICTED</code> 只能在 leader 里执行。</p>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ol>
+<li><strong>大表聚合&#x2F;报表</strong>：最典型的并行收益场景；</li>
+<li><strong>大表顺序扫描 + 过滤</strong>：<code>Parallel Seq Scan</code>；</li>
+<li><strong>大表建索引</strong>：<code>maintenance_work_mem</code> 与并行度共同决定速度；</li>
+<li><strong>OLTP 高峰</strong>：通常应限制 <code>max_parallel_workers_per_gather</code>，避免抢 CPU。</li>
+</ol>
+<h2 id="六、示例代码-实操步骤"><a href="#六、示例代码-实操步骤" class="headerlink" title="六、示例代码&#x2F;实操步骤"></a>六、示例代码&#x2F;实操步骤</h2><h3 id="1-触发并行计划"><a href="#1-触发并行计划" class="headerlink" title="1. 触发并行计划"></a>1. 触发并行计划</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">SET</span> max_parallel_workers_per_gather <span class="token operator">=</span> <span class="token number">4</span><span class="token punctuation">;</span>
+<span class="token keyword">EXPLAIN</span> <span class="token punctuation">(</span><span class="token keyword">ANALYZE</span><span class="token punctuation">,</span> BUFFERS<span class="token punctuation">)</span>
+<span class="token keyword">SELECT</span> <span class="token function">count</span><span class="token punctuation">(</span><span class="token operator">*</span><span class="token punctuation">)</span><span class="token punctuation">,</span> <span class="token function">avg</span><span class="token punctuation">(</span>amount<span class="token punctuation">)</span> <span class="token keyword">FROM</span> app<span class="token punctuation">.</span>orders <span class="token keyword">WHERE</span> amount <span class="token operator">></span> <span class="token number">10</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<p>输出里应能看到 <code>Finalize Aggregate → Gather → Partial Aggregate → Parallel Seq Scan</code>。</p>
+<h3 id="2-观察配置效果"><a href="#2-观察配置效果" class="headerlink" title="2. 观察配置效果"></a>2. 观察配置效果</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">SHOW</span> max_parallel_workers_per_gather<span class="token punctuation">;</span>
+<span class="token keyword">SHOW</span> min_parallel_table_scan_size<span class="token punctuation">;</span>
+<span class="token keyword">SHOW</span> parallel_setup_cost<span class="token punctuation">;</span>
+
+<span class="token comment">-- 强制串行做对比</span>
+<span class="token keyword">SET</span> max_parallel_workers_per_gather <span class="token operator">=</span> <span class="token number">0</span><span class="token punctuation">;</span>
+<span class="token keyword">EXPLAIN</span> <span class="token punctuation">(</span><span class="token keyword">ANALYZE</span><span class="token punctuation">)</span> <span class="token keyword">SELECT</span> <span class="token function">count</span><span class="token punctuation">(</span><span class="token operator">*</span><span class="token punctuation">)</span> <span class="token keyword">FROM</span> app<span class="token punctuation">.</span>orders<span class="token punctuation">;</span>
+RESET max_parallel_workers_per_gather<span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="3-查看-worker-使用情况"><a href="#3-查看-worker-使用情况" class="headerlink" title="3. 查看 worker 使用情况"></a>3. 查看 worker 使用情况</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">SELECT</span> pid<span class="token punctuation">,</span> backend_type<span class="token punctuation">,</span> query
+<span class="token keyword">FROM</span> pg_stat_activity
+<span class="token keyword">WHERE</span> backend_type <span class="token operator">LIKE</span> <span class="token string">'parallel%'</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="4-让函数可并行"><a href="#4-让函数可并行" class="headerlink" title="4. 让函数可并行"></a>4. 让函数可并行</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">CREATE</span> <span class="token operator">OR</span> <span class="token keyword">REPLACE</span> <span class="token keyword">FUNCTION</span> app<span class="token punctuation">.</span>norm<span class="token punctuation">(</span>t <span class="token keyword">text</span><span class="token punctuation">)</span> <span class="token keyword">RETURNS</span> <span class="token keyword">text</span>
+<span class="token keyword">LANGUAGE</span> <span class="token keyword">sql</span> IMMUTABLE PARALLEL SAFE <span class="token keyword">AS</span> $$ <span class="token keyword">SELECT</span> lower<span class="token punctuation">(</span>trim<span class="token punctuation">(</span>t<span class="token punctuation">)</span><span class="token punctuation">)</span> $$<span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<p><code>PARALLEL SAFE</code> 是声明「这个函数并行调用安全」，标错会导致数据错乱，必须确认无副作用。</p>
+<h3 id="Java-侧怎么落地"><a href="#Java-侧怎么落地" class="headerlink" title="Java 侧怎么落地"></a>Java 侧怎么落地</h3><ol>
+<li><strong>报表类查询单独数据源</strong>，允许更高并行度；</li>
+<li><strong>OLTP 连接池</strong>里把并行度限制在 2 以内，避免瞬时 CPU 打满；</li>
+<li><strong>注意 <code>Gather</code> 不保证顺序</strong>，需要有序结果必须显式 <code>ORDER BY</code>；</li>
+<li><strong>并行 worker 各自吃 <code>work_mem</code></strong>，并行度乘以 <code>work_mem</code> 才是内存峰值。</li>
+</ol>
+<h2 id="七、常见坑"><a href="#七、常见坑" class="headerlink" title="七、常见坑"></a>七、常见坑</h2><ol>
+<li><strong>小表也开高并行</strong>：启动开销让查询更慢；</li>
+<li><strong>写了 <code>ORDER BY</code> 却看到 <code>Gather</code> 而非 <code>Gather Merge</code></strong>：排序可能在 leader 上重做；</li>
+<li><strong>自定义函数默认 <code>PARALLEL UNSAFE</code></strong>：整条查询无法并行；</li>
+<li><strong><code>max_parallel_workers</code> 小于 <code>max_worker_processes</code> 差额</strong>：并行 worker 抢不到进程槽；</li>
+<li><strong>并行度调高后延迟抖动</strong>：CPU 争抢与内存压力；</li>
+<li><strong><code>Parallel Seq Scan</code> 扫到同一页两次</strong>：并行扫描的块分配方式导致（正常现象，不是 bug）。</li>
+</ol>
+<h2 id="八、版本差异"><a href="#八、版本差异" class="headerlink" title="八、版本差异"></a>八、版本差异</h2><ul>
+<li><strong>PG18</strong>：AIO 让并行扫描的 I&#x2F;O 效率提升，<code>effective_io_concurrency</code> 默认 16；</li>
+<li><strong>PG17</strong>：并行 <code>Gather</code> 的内存与错误处理改进；</li>
+<li><strong>PG16</strong>：并行哈希连接的内存控制更细；</li>
+<li><strong>PG14</strong>：<code>Gather</code> 支持 <code>PARALLEL RESTRICTED</code> 的更多场景。</li>
+</ul>
+<h2 id="九、课后小结"><a href="#九、课后小结" class="headerlink" title="九、课后小结"></a>九、课后小结</h2><ul>
+<li>并行计划 &#x3D; <code>Gather</code> + <code>Partial</code> 节点；</li>
+<li>三个门槛：表够大、代价够高、函数安全；</li>
+<li>并行度的内存成本要乘以 <code>work_mem</code>；</li>
+<li>小查询并行只会更慢。</li>
+</ul>
+<h2 id="十、思考题"><a href="#十、思考题" class="headerlink" title="十、思考题"></a>十、思考题</h2><ol>
+<li><p><code>Partial Aggregate</code> 与 <code>Finalize Aggregate</code> 为什么必须成对出现？</p>
+<p><strong>参考回答</strong>：每个 worker 只能看到自己那部分行，先做局部聚合（<code>Partial</code>）得到中间结果（如 <code>count</code>、<code>sum</code>），再由 leader 汇总（<code>Finalize</code>）得到全局结果。像 <code>avg</code> 这种不可分解的聚合，会用 <code>sum</code> 与 <code>count</code> 作为中间态再相除。</p>
+</li>
+<li><p>为什么 <code>Gather</code> 不保证顺序？</p>
+<p><strong>参考回答</strong>：多个 worker 并行产出，谁先完成谁先送，汇总顺序天然不确定。需要有序结果时，要么用 <code>Gather Merge</code>（保留各 worker 的排序），要么在 leader 上显式 <code>ORDER BY</code>。</p>
+</li>
+<li><p>表有 1000 万行但并行没生效，可能原因有哪些？</p>
+<p><strong>参考回答</strong>：可能 <code>max_parallel_workers_per_gather = 0</code>；或查询里有 <code>PARALLEL UNSAFE</code> 函数；或代价估算太低（表虽大但过滤后很小、<code>parallel_setup_cost</code> 占比过高）；或 worker 进程数已被其它查询占满。</p>
+</li>
+<li><p>并行度从 2 调到 8，查询反而变慢，为什么？</p>
+<p><strong>参考回答</strong>：worker 之间要争抢 CPU 与 I&#x2F;O，<code>Gather</code> 汇总的数据量也变大；若瓶颈在 I&#x2F;O 或锁，增加并行只会加剧竞争。并行收益在 CPU 密集且 I&#x2F;O 充足时才明显。</p>
+</li>
+</ol>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>Chapter 15 Parallel Query：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/parallel-query.html">https://www.postgresql.org/docs/18/parallel-query.html</a></li>
+<li>15.1 并行查询如何工作：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/how-parallel-query-works.html">https://www.postgresql.org/docs/18/how-parallel-query-works.html</a></li>
+<li>19.4.1 并行相关参数：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/runtime-config-resource.html#RUNTIME-CONFIG-RESOURCE-ASYNC">https://www.postgresql.org/docs/18/runtime-config-resource.html#RUNTIME-CONFIG-RESOURCE-ASYNC</a></li>
+</ul>
+<p>上一篇：<a href="/2026/12/03/database/postgresql/pg-27-cost-params/">PG27 规划器成本参数</a> ｜ 下一篇：<a href="/2026/12/03/database/postgresql/pg-29-jit/">PG29 JIT</a> ｜ <a href="/2026/11/14/database/postgresql/pg-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

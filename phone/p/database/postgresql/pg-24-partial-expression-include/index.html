@@ -1,0 +1,345 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>pg-24-部分索引与表达式索引 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-12-03</span>
+  </div>
+
+  <h1 class="mb-title">pg-24-部分索引与表达式索引</h1>
+  <div class="mb-sub">
+    分类：database · postgresql
+     ｜ 标签：PostgreSQL
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-postgresql"></div>
+
+<h1 id="部分索引、表达式索引与-INCLUDE-覆盖"><a href="#部分索引、表达式索引与-INCLUDE-覆盖" class="headerlink" title="部分索引、表达式索引与 INCLUDE 覆盖"></a>部分索引、表达式索引与 INCLUDE 覆盖</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/postgresql/pg-24-partial-expression-include.svg" alt="部分索引与表达式索引"></p>
+<p><em>让索引更小、更贴合真实查询｜依据 PostgreSQL 18 文档 11.8 与 11.9 自绘</em></p>
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>会用部分索引只为「热子集」建索引，理解规划器必须在<strong>逻辑上</strong>证明查询条件蕴含索引谓词；</li>
+<li>会用表达式索引解决「列上套函数」导致的索引失效，同时知道表达式必须是 immutable；</li>
+<li>会用 <code>INCLUDE</code> 做覆盖索引，理解它与键列的区别。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><p>PG22（B-tree）、PG23（索引类型）。会看 <code>EXPLAIN</code> 是否出现 <code>Index Scan</code>。</p>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>官方 <strong>11.8 Partial Indexes</strong> 定义：带 <code>WHERE</code> 子句的索引只收录满足谓词的行。官方特别强调，只有当查询的 <code>WHERE</code> 条件在<strong>逻辑上蕴含</strong>索引谓词时，规划器才会使用它——它不做复杂的定理证明，所以写法要尽量一致。</p>
+<p>官方 <strong>11.9 Expression Indexes</strong> 定义：索引可以建在表达式上，例如 <code>lower(col)</code>。要求是表达式必须是 <strong>immutable</strong>（对相同输入永远返回相同结果），<code>now()</code>、<code>current_user</code>、<code>random()</code> 都不能用。</p>
+<p><code>INCLUDE</code>（PG11 起）允许在键列之外附加只存于叶页的非键列，用于 Index Only Scan 覆盖查询。</p>
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-部分索引的「蕴含」判定"><a href="#1-部分索引的「蕴含」判定" class="headerlink" title="1. 部分索引的「蕴含」判定"></a>1. 部分索引的「蕴含」判定</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">CREATE</span> <span class="token keyword">INDEX</span> idx_open_orders <span class="token keyword">ON</span> app<span class="token punctuation">.</span>orders <span class="token punctuation">(</span>customer_id<span class="token punctuation">)</span> <span class="token keyword">WHERE</span> <span class="token keyword">status</span> <span class="token operator">=</span> <span class="token string">'open'</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span></span></code></pre>
+
+<p>能命中：</p>
+<pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">SELECT</span> <span class="token operator">*</span> <span class="token keyword">FROM</span> app<span class="token punctuation">.</span>orders <span class="token keyword">WHERE</span> <span class="token keyword">status</span> <span class="token operator">=</span> <span class="token string">'open'</span> <span class="token operator">AND</span> customer_id <span class="token operator">=</span> <span class="token number">42</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span></span></code></pre>
+
+<p>不能命中：</p>
+<pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">SELECT</span> <span class="token operator">*</span> <span class="token keyword">FROM</span> app<span class="token punctuation">.</span>orders <span class="token keyword">WHERE</span> <span class="token keyword">status</span> <span class="token operator">IN</span> <span class="token punctuation">(</span><span class="token string">'open'</span><span class="token punctuation">,</span><span class="token string">'paid'</span><span class="token punctuation">)</span> <span class="token operator">AND</span> customer_id <span class="token operator">=</span> <span class="token number">42</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span></span></code></pre>
+
+<p>第二种规划器无法证明「<code>status IN (&#39;open&#39;,&#39;paid&#39;)</code> 的行一定满足 <code>status = &#39;open&#39;</code>」，于是放弃这个索引。</p>
+<h3 id="2-表达式索引必须逐字一致"><a href="#2-表达式索引必须逐字一致" class="headerlink" title="2. 表达式索引必须逐字一致"></a>2. 表达式索引必须逐字一致</h3><p><code>lower(email)</code> 的索引只能匹配 <code>WHERE lower(email) = &#39;a@b.com&#39;</code>；写成 <code>WHERE email ILIKE &#39;a@b.com&#39;</code> 就用不上。</p>
+<h3 id="3-INCLUDE-的代价"><a href="#3-INCLUDE-的代价" class="headerlink" title="3. INCLUDE 的代价"></a>3. INCLUDE 的代价</h3><p>非键列存在叶页，索引变大；更新非键列会触发索引更新（HOT 更新受限）。收益是 <code>Index Only Scan</code> 免回表，但要配合 <code>VACUUM</code> 维护 visibility map，否则仍要读堆。</p>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ol>
+<li><strong>软删除表</strong>：<code>WHERE deleted_at IS NULL</code> 的部分索引；</li>
+<li><strong>任务队列</strong>：<code>WHERE status = &#39;pending&#39;</code>，索引只存待处理任务；</li>
+<li><strong>大小写不敏感登录</strong>：<code>lower(email)</code> 唯一索引；</li>
+<li><strong>列表页覆盖查询</strong>：<code>INCLUDE (title, created_at)</code> 避免回表。</li>
+</ol>
+<h2 id="六、示例代码-实操步骤"><a href="#六、示例代码-实操步骤" class="headerlink" title="六、示例代码&#x2F;实操步骤"></a>六、示例代码&#x2F;实操步骤</h2><h3 id="1-部分索引"><a href="#1-部分索引" class="headerlink" title="1. 部分索引"></a>1. 部分索引</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">CREATE</span> <span class="token keyword">TABLE</span> app<span class="token punctuation">.</span>jobs <span class="token punctuation">(</span>
+  id <span class="token keyword">bigint</span> GENERATED ALWAYS <span class="token keyword">AS</span> <span class="token keyword">IDENTITY</span> <span class="token keyword">PRIMARY</span> <span class="token keyword">KEY</span><span class="token punctuation">,</span>
+  <span class="token keyword">status</span> <span class="token keyword">text</span> <span class="token operator">NOT</span> <span class="token boolean">NULL</span><span class="token punctuation">,</span>
+  payload jsonb <span class="token operator">NOT</span> <span class="token boolean">NULL</span><span class="token punctuation">,</span>
+  created_at timestamptz <span class="token operator">NOT</span> <span class="token boolean">NULL</span> <span class="token keyword">DEFAULT</span> <span class="token function">now</span><span class="token punctuation">(</span><span class="token punctuation">)</span>
+<span class="token punctuation">)</span><span class="token punctuation">;</span>
+
+<span class="token keyword">CREATE</span> <span class="token keyword">INDEX</span> idx_jobs_pending <span class="token keyword">ON</span> app<span class="token punctuation">.</span>jobs <span class="token punctuation">(</span>created_at<span class="token punctuation">)</span> <span class="token keyword">WHERE</span> <span class="token keyword">status</span> <span class="token operator">=</span> <span class="token string">'pending'</span><span class="token punctuation">;</span>
+
+<span class="token keyword">EXPLAIN</span> <span class="token punctuation">(</span><span class="token keyword">ANALYZE</span><span class="token punctuation">)</span>
+<span class="token keyword">SELECT</span> id <span class="token keyword">FROM</span> app<span class="token punctuation">.</span>jobs <span class="token keyword">WHERE</span> <span class="token keyword">status</span> <span class="token operator">=</span> <span class="token string">'pending'</span> <span class="token keyword">ORDER</span> <span class="token keyword">BY</span> created_at <span class="token keyword">LIMIT</span> <span class="token number">50</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="2-表达式索引"><a href="#2-表达式索引" class="headerlink" title="2. 表达式索引"></a>2. 表达式索引</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">CREATE</span> <span class="token keyword">TABLE</span> app<span class="token punctuation">.</span>users <span class="token punctuation">(</span>
+  id <span class="token keyword">bigint</span> GENERATED ALWAYS <span class="token keyword">AS</span> <span class="token keyword">IDENTITY</span> <span class="token keyword">PRIMARY</span> <span class="token keyword">KEY</span><span class="token punctuation">,</span>
+  email <span class="token keyword">text</span> <span class="token operator">NOT</span> <span class="token boolean">NULL</span>
+<span class="token punctuation">)</span><span class="token punctuation">;</span>
+
+<span class="token keyword">CREATE</span> <span class="token keyword">UNIQUE</span> <span class="token keyword">INDEX</span> uq_users_email_lower <span class="token keyword">ON</span> app<span class="token punctuation">.</span>users <span class="token punctuation">(</span>lower<span class="token punctuation">(</span>email<span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+
+<span class="token keyword">SELECT</span> id <span class="token keyword">FROM</span> app<span class="token punctuation">.</span>users <span class="token keyword">WHERE</span> lower<span class="token punctuation">(</span>email<span class="token punctuation">)</span> <span class="token operator">=</span> lower<span class="token punctuation">(</span><span class="token string">'Foo@Example.com'</span><span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="3-INCLUDE-覆盖"><a href="#3-INCLUDE-覆盖" class="headerlink" title="3. INCLUDE 覆盖"></a>3. INCLUDE 覆盖</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">CREATE</span> <span class="token keyword">INDEX</span> idx_orders_cust_cover <span class="token keyword">ON</span> app<span class="token punctuation">.</span>orders <span class="token punctuation">(</span>customer_id<span class="token punctuation">)</span> INCLUDE <span class="token punctuation">(</span>amount<span class="token punctuation">,</span> created_at<span class="token punctuation">)</span><span class="token punctuation">;</span>
+
+<span class="token keyword">EXPLAIN</span> <span class="token punctuation">(</span><span class="token keyword">ANALYZE</span><span class="token punctuation">,</span> BUFFERS<span class="token punctuation">)</span>
+<span class="token keyword">SELECT</span> amount<span class="token punctuation">,</span> created_at <span class="token keyword">FROM</span> app<span class="token punctuation">.</span>orders <span class="token keyword">WHERE</span> customer_id <span class="token operator">=</span> <span class="token number">42</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>出现 <code>Index Only Scan</code> 且 <code>Heap Fetches</code> 接近 0，说明覆盖成功。</p>
+<h3 id="4-验证索引是否真的被使用"><a href="#4-验证索引是否真的被使用" class="headerlink" title="4. 验证索引是否真的被使用"></a>4. 验证索引是否真的被使用</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">SELECT</span> indexrelname<span class="token punctuation">,</span> idx_scan<span class="token punctuation">,</span> idx_tup_read
+<span class="token keyword">FROM</span> pg_stat_user_indexes
+<span class="token keyword">WHERE</span> relname <span class="token operator">=</span> <span class="token string">'jobs'</span>
+<span class="token keyword">ORDER</span> <span class="token keyword">BY</span> idx_scan<span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p><code>idx_scan = 0</code> 说明从没被用过，该考虑删。</p>
+<h3 id="Java-侧怎么落地"><a href="#Java-侧怎么落地" class="headerlink" title="Java 侧怎么落地"></a>Java 侧怎么落地</h3><ol>
+<li><strong>软删除一律配部分索引</strong>，别让已删除的行占索引体积；</li>
+<li><strong>登录&#x2F;查询统一走 <code>lower()</code></strong>，代码里也要统一，否则索引白建；</li>
+<li><strong><code>INCLUDE</code> 只放只读列</strong>，频繁更新的列放进去会放大写成本；</li>
+<li><strong>上线后复查 <code>pg_stat_user_indexes</code></strong>，无用索引要清理。</li>
+</ol>
+<h2 id="七、常见坑"><a href="#七、常见坑" class="headerlink" title="七、常见坑"></a>七、常见坑</h2><ol>
+<li><strong>部分索引谓词写成 <code>status &lt;&gt; &#39;deleted&#39;</code></strong>，查询写 <code>status = &#39;pending&#39;</code>——规划器无法推导，索引不生效；</li>
+<li><strong>表达式索引用了 <code>now()</code></strong>：直接报 <code>functions in index expression must be marked IMMUTABLE</code>；</li>
+<li><strong>以为 <code>INCLUDE</code> 能做过滤</strong>：它不能用于 <code>WHERE</code> 的索引条件下推，只是避免回表；</li>
+<li><strong>索引建在 <code>coalesce(col, 0)</code> 上却查 <code>col = 0</code></strong>：表达式不一致；</li>
+<li><strong>部分索引 + 参数化查询</strong>：<code>WHERE status = $1</code> 时规划器不知道具体值，可能不走部分索引；</li>
+<li><strong>唯一索引建在表达式上却用普通查询</strong>：约束生效但查询用不上。</li>
+</ol>
+<h2 id="八、版本差异"><a href="#八、版本差异" class="headerlink" title="八、版本差异"></a>八、版本差异</h2><ul>
+<li><strong>PG18</strong>：虚拟生成列成为默认，生成列与表达式索引的配合更常见；</li>
+<li><strong>PG11</strong>：引入 <code>INCLUDE</code>；</li>
+<li><strong>PG9.2</strong>：引入部分索引的规划器支持改进。</li>
+</ul>
+<h2 id="九、课后小结"><a href="#九、课后小结" class="headerlink" title="九、课后小结"></a>九、课后小结</h2><ul>
+<li>部分索引 &#x3D; 小体积 + 少写放大，前提是查询条件能被证明蕴含谓词；</li>
+<li>表达式索引解决「列上套函数」，前提是 immutable 且写法一致；</li>
+<li><code>INCLUDE</code> 只优化「少回表」，不参与过滤与排序。</li>
+</ul>
+<h2 id="十、思考题"><a href="#十、思考题" class="headerlink" title="十、思考题"></a>十、思考题</h2><ol>
+<li><p>为什么 <code>WHERE status = $1</code> 用不上 <code>WHERE status = &#39;pending&#39;</code> 的部分索引？</p>
+<p><strong>参考回答</strong>：通用计划下规划器不知道 <code>$1</code> 的具体值，无法证明它一定等于 <code>&#39;pending&#39;</code>，因此不能保证索引里含有全部需要的行。可以用 <code>PREPARE</code> 后强制自定义计划，或让应用拼接常量（注意注入风险，需白名单）。</p>
+</li>
+<li><p>表达式索引为什么要求 immutable？</p>
+<p><strong>参考回答</strong>：索引里存的是表达式的计算结果，查询时用同样的表达式去比对。如果函数是 stable&#x2F;volatile（例如依赖当前时间或会话设置），同一行在不同时刻会算出不同值，索引内容就与真实结果不一致，导致漏查或错查。</p>
+</li>
+<li><p><code>INCLUDE</code> 列能参与唯一性判断吗？</p>
+<p><strong>参考回答</strong>：不能。唯一性只由键列决定，<code>INCLUDE</code> 列只是附带存储。如果需要 <code>(a, b)</code> 联合唯一，就必须把两列都放进键列。</p>
+</li>
+<li><p>部分索引对写入性能有什么影响？</p>
+<p><strong>参考回答</strong>：只对满足谓词的行维护索引项，所以写入放大比全量索引小；但每行插入都要先判断谓词，谓词复杂时这点开销也不能忽略。</p>
+</li>
+</ol>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>11.8 Partial Indexes：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/indexes-partial.html">https://www.postgresql.org/docs/18/indexes-partial.html</a></li>
+<li>11.9 Expression Indexes：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/indexes-expressional.html">https://www.postgresql.org/docs/18/indexes-expressional.html</a></li>
+<li>11.11 Index-Only Scans 与 INCLUDE：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/indexes-index-only-scans.html">https://www.postgresql.org/docs/18/indexes-index-only-scans.html</a></li>
+</ul>
+<p>上一篇：<a href="/2026/12/03/database/postgresql/pg-23-index-types/">PG23 四种索引类型</a> ｜ 下一篇：<a href="/2026/12/03/database/postgresql/pg-25-statistics/">PG25 统计信息与 ANALYZE</a> ｜ <a href="/2026/11/14/database/postgresql/pg-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

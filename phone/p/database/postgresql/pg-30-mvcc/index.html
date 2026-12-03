@@ -1,0 +1,330 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>pg-30-MVCC 与隔离级别 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-12-03</span>
+  </div>
+
+  <h1 class="mb-title">pg-30-MVCC 与隔离级别</h1>
+  <div class="mb-sub">
+    分类：database · postgresql
+     ｜ 标签：PostgreSQL
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-postgresql"></div>
+
+<h1 id="MVCC-与隔离级别：读为什么不挡写"><a href="#MVCC-与隔离级别：读为什么不挡写" class="headerlink" title="MVCC 与隔离级别：读为什么不挡写"></a>MVCC 与隔离级别：读为什么不挡写</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/postgresql/pg-30-mvcc.svg" alt="MVCC 可见性"></p>
+<p><em>快照 + 行版本标记，是 PG 并发的底座｜依据 PostgreSQL 18 文档 Chapter 13 Concurrency Control 自绘</em></p>
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>说清 <code>xmin</code>、<code>xmax</code> 与快照的关系，理解「读不阻塞写」的实现原理；</li>
+<li>分清 Read Committed 与 Repeatable Read 的快照边界，知道 RC 下「同一条 SQL 两次子查询结果不同」的原因；</li>
+<li>知道每种隔离级别会遇到的异常（脏读、不可重复读、幻读、序列化异常）。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><p>PG01（查询生命周期）、PG20（写入）。了解事务的基本概念。</p>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>官方 <strong>13.2 Transaction Isolation</strong> 给出 PG 支持的隔离级别与标准对照：</p>
+<div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">级别</div><div class="grid-cell">脏读</div><div class="grid-cell">不可重复读</div><div class="grid-cell">幻读</div><div class="grid-cell">序列化异常</div></div><div class="grid-row"><div class="grid-cell">Read Uncommitted</div><div class="grid-cell">允许（实现上等同 RC）</div><div class="grid-cell">可能</div><div class="grid-cell">可能</div><div class="grid-cell">可能</div></div><div class="grid-row"><div class="grid-cell">Read Committed（默认）</div><div class="grid-cell">不会</div><div class="grid-cell">可能</div><div class="grid-cell">可能</div><div class="grid-cell">可能</div></div><div class="grid-row"><div class="grid-cell">Repeatable Read</div><div class="grid-cell">不会</div><div class="grid-cell">不会</div><div class="grid-cell">不会（PG 强于标准）</div><div class="grid-cell">可能</div></div><div class="grid-row"><div class="grid-cell">Serializable</div><div class="grid-cell">不会</div><div class="grid-cell">不会</div><div class="grid-cell">不会</div><div class="grid-cell">不会</div></div></div>
+
+<p>官方说明：PG 的 MVCC 通过给每个行版本记录 <code>xmin</code>（创建它的事务）与 <code>xmax</code>（删除它的事务）实现。<code>UPDATE</code> <strong>不覆盖原行</strong>，而是写入新版本并把旧版本标记为已删除。</p>
+<p>Read Committed 下，<strong>每条语句</strong>开始时取一次新快照；Repeatable Read 下，<strong>整个事务</strong>共用事务开始时的快照。</p>
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-可见性判断"><a href="#1-可见性判断" class="headerlink" title="1. 可见性判断"></a>1. 可见性判断</h3><p>一行对当前事务可见，需要：<code>xmin</code> 已提交且早于快照，<code>xmax</code> 为空或未提交&#x2F;晚于快照。这个判断走的是 <code>SnapshotData</code> 里的 <code>xmin</code>、<code>xmax</code>、<code>xip</code>（进行中的事务列表）。</p>
+<h3 id="2-为什么读不挡写"><a href="#2-为什么读不挡写" class="headerlink" title="2. 为什么读不挡写"></a>2. 为什么读不挡写</h3><p>读者只读自己能看见的版本，写者写新版本，两者操作不同的物理行，不需要互相等待。代价是旧版本要保留到没有事务需要它为止——这就是死元组的来源（PG33）。</p>
+<h3 id="3-RC-下的「同一语句」边界"><a href="#3-RC-下的「同一语句」边界" class="headerlink" title="3. RC 下的「同一语句」边界"></a>3. RC 下的「同一语句」边界</h3><p>一条 SQL 里有两个子查询，各自在同一语句的快照下执行，所以看到的是同一时刻的数据。但<strong>两条语句</strong>之间会取新快照，因此同一事务内两次执行同一条 SQL 可能得到不同结果。</p>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ol>
+<li><strong>普通业务读写</strong>：RC 足够，绝大多数系统都用它；</li>
+<li><strong>对账&#x2F;报表</strong>：需要事务内一致视图，用 RR；</li>
+<li><strong>资金&#x2F;库存</strong>：需要可串行化保证，用 Serializable（PG36）；</li>
+<li><strong>只读长事务</strong>：RR 快照可稳定读，但会拖住 VACUUM（PG34）。</li>
+</ol>
+<h2 id="六、示例代码-实操步骤"><a href="#六、示例代码-实操步骤" class="headerlink" title="六、示例代码&#x2F;实操步骤"></a>六、示例代码&#x2F;实操步骤</h2><h3 id="1-观察隔离级别"><a href="#1-观察隔离级别" class="headerlink" title="1. 观察隔离级别"></a>1. 观察隔离级别</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">SHOW</span> transaction_isolation<span class="token punctuation">;</span>
+<span class="token keyword">BEGIN</span> <span class="token keyword">ISOLATION</span> <span class="token keyword">LEVEL</span> <span class="token keyword">REPEATABLE</span> <span class="token keyword">READ</span><span class="token punctuation">;</span>
+<span class="token keyword">SHOW</span> transaction_isolation<span class="token punctuation">;</span>
+<span class="token keyword">COMMIT</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="2-复现不可重复读"><a href="#2-复现不可重复读" class="headerlink" title="2. 复现不可重复读"></a>2. 复现不可重复读</h3><p>会话 A：</p>
+<pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">BEGIN</span><span class="token punctuation">;</span>
+<span class="token keyword">SELECT</span> amount <span class="token keyword">FROM</span> app<span class="token punctuation">.</span>orders <span class="token keyword">WHERE</span> id <span class="token operator">=</span> <span class="token number">1</span><span class="token punctuation">;</span>   <span class="token comment">-- 100</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<p>会话 B：</p>
+<pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">UPDATE</span> app<span class="token punctuation">.</span>orders <span class="token keyword">SET</span> amount <span class="token operator">=</span> <span class="token number">200</span> <span class="token keyword">WHERE</span> id <span class="token operator">=</span> <span class="token number">1</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span></span></code></pre>
+
+<p>会话 A 再查（RC 下）：</p>
+<pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">SELECT</span> amount <span class="token keyword">FROM</span> app<span class="token punctuation">.</span>orders <span class="token keyword">WHERE</span> id <span class="token operator">=</span> <span class="token number">1</span><span class="token punctuation">;</span>   <span class="token comment">-- 200，值变了</span>
+<span class="token keyword">COMMIT</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<p>把 A 的事务改成 <code>REPEATABLE READ</code> 再试，第二次仍是 100。</p>
+<h3 id="3-看行版本"><a href="#3-看行版本" class="headerlink" title="3. 看行版本"></a>3. 看行版本</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">SELECT</span> xmin<span class="token punctuation">,</span> xmax<span class="token punctuation">,</span> id<span class="token punctuation">,</span> amount <span class="token keyword">FROM</span> app<span class="token punctuation">.</span>orders <span class="token keyword">WHERE</span> id <span class="token operator">=</span> <span class="token number">1</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span></span></code></pre>
+
+<p><code>xmin</code> 是创建该版本的事务号，<code>xmax</code> 非 0 表示该版本已被删除&#x2F;更新。</p>
+<h3 id="4-看当前快照"><a href="#4-看当前快照" class="headerlink" title="4. 看当前快照"></a>4. 看当前快照</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">SELECT</span> txid_current_snapshot<span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token keyword">SELECT</span> pg_current_xact_id<span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<h3 id="Java-侧怎么落地"><a href="#Java-侧怎么落地" class="headerlink" title="Java 侧怎么落地"></a>Java 侧怎么落地</h3><ol>
+<li><strong>默认 RC</strong>，不要为了「保险」全局开 RR：RR 下 <code>UPDATE</code> 冲突会直接报 <code>could not serialize access</code>；</li>
+<li><strong>一个业务用例一个事务</strong>，别把一个 HTTP 请求拆成多个事务却指望一致性；</li>
+<li><strong>长事务是万恶之源</strong>：拖住 VACUUM、放大膨胀；</li>
+<li><strong>需要「读一致快照」的报表</strong>考虑 <code>REPEATABLE READ</code> + 只读事务。</li>
+</ol>
+<h2 id="七、常见坑"><a href="#七、常见坑" class="headerlink" title="七、常见坑"></a>七、常见坑</h2><ol>
+<li><strong>以为 RC 下同一事务内两次查询结果一样</strong>：不一样；</li>
+<li><strong>RR 下 <code>UPDATE</code> 报 40001</strong>：并发修改同一行，需要重试；</li>
+<li><strong>长事务长期持有快照</strong>：死元组无法回收（PG34）；</li>
+<li><strong>用 <code>SELECT ... FOR UPDATE</code> 代替隔离级别</strong>：能防丢更新，但防不了幻读；</li>
+<li><strong>把 <code>Read Uncommitted</code> 当真的脏读</strong>：PG 实现上等同 RC；</li>
+<li><strong>在事务里做 RPC&#x2F;HTTP 调用</strong>：事务时长不可控，锁与快照都拖长。</li>
+</ol>
+<h2 id="八、版本差异"><a href="#八、版本差异" class="headerlink" title="八、版本差异"></a>八、版本差异</h2><ul>
+<li><strong>PG18</strong>：<code>pg_stat_io</code> 增强，MVCC 相关 I&#x2F;O 更易观测；</li>
+<li><strong>PG14</strong>：<code>pg_stat_activity</code> 增加 <code>backend_xmin</code> 观测能力；</li>
+<li><strong>PG9.1</strong>：引入 SSI（Serializable Snapshot Isolation）。</li>
+</ul>
+<h2 id="九、课后小结"><a href="#九、课后小结" class="headerlink" title="九、课后小结"></a>九、课后小结</h2><ul>
+<li>MVCC &#x3D; 多版本 + 快照可见性判断；</li>
+<li><code>xmin</code>&#x2F;<code>xmax</code> 标记行版本的生命周期；</li>
+<li>RC 每语句取快照，RR 每事务取快照；</li>
+<li>读不挡写的代价是死元组，需要 VACUUM 回收。</li>
+</ul>
+<h2 id="十、思考题"><a href="#十、思考题" class="headerlink" title="十、思考题"></a>十、思考题</h2><ol>
+<li><p>为什么 PG 的 <code>UPDATE</code> 不原地修改？</p>
+<p><strong>参考回答</strong>：原地修改会让正在读旧版本的事务看到被改到一半的数据，破坏一致性。写新版本、保留旧版本，读者按快照各取所需，读写互不阻塞。代价是空间要等 VACUUM 回收。</p>
+</li>
+<li><p>Repeatable Read 下为什么不会出现幻读？</p>
+<p><strong>参考回答</strong>：整个事务共用一个快照，快照之后提交的新行对该事务不可见，所以同一范围查询每次返回相同的行集，自然不会「多出」行。这是 PG 的 RR 强于 SQL 标准的地方（标准允许幻读）。</p>
+</li>
+<li><p>RC 下，一条 SQL 里的两个子查询会看到不同数据吗？</p>
+<p><strong>参考回答</strong>：不会。RC 的快照是按<strong>语句</strong>取的，同一条 SQL 内的所有子查询共享同一快照。会变的是「同一事务内不同语句之间」。</p>
+</li>
+<li><p>长事务为什么会拖累整个库？</p>
+<p><strong>参考回答</strong>：长事务持有旧快照，VACUUM 不能回收任何可能被该快照看到的死元组，导致表与索引持续膨胀；同时它可能持有锁，阻塞 DDL 与其它写入。所以监控上必须盯 <code>xact_start</code> 过长的会话。</p>
+</li>
+</ol>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>Chapter 13 Concurrency Control：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/mvcc.html">https://www.postgresql.org/docs/18/mvcc.html</a></li>
+<li>13.2 Transaction Isolation：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/transaction-iso.html">https://www.postgresql.org/docs/18/transaction-iso.html</a></li>
+<li>13.1 数据一致性与 MVCC：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/mvcc-intro.html">https://www.postgresql.org/docs/18/mvcc-intro.html</a></li>
+</ul>
+<p>上一篇：<a href="/2026/12/03/database/postgresql/pg-29-jit/">PG29 JIT</a> ｜ 下一篇：<a href="/2026/12/03/database/postgresql/pg-31-locks/">PG31 显式锁</a> ｜ <a href="/2026/11/14/database/postgresql/pg-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

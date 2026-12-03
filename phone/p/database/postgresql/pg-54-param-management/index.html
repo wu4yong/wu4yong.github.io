@@ -1,0 +1,345 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>pg-54-参数管理与生效方式 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-12-06</span>
+  </div>
+
+  <h1 class="mb-title">pg-54-参数管理与生效方式</h1>
+  <div class="mb-sub">
+    分类：database · postgresql
+     ｜ 标签：PostgreSQL
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-postgresql"></div>
+
+<h1 id="参数管理：postgresql-conf、ALTER-SYSTEM-与生效方式"><a href="#参数管理：postgresql-conf、ALTER-SYSTEM-与生效方式" class="headerlink" title="参数管理：postgresql.conf、ALTER SYSTEM 与生效方式"></a>参数管理：postgresql.conf、ALTER SYSTEM 与生效方式</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/postgresql/pg-54-param-management.svg" alt="参数管理"></p>
+<p><em>同一个参数，谁的设置算数｜依据 PostgreSQL 18 文档 19.1 Setting Parameters 与 pg_settings 视图自绘</em></p>
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>记住参数的五层覆盖顺序，知道冲突时谁赢；</li>
+<li>会用 <code>ALTER SYSTEM</code> 并说清它与 <code>postgresql.conf</code> 的关系；</li>
+<li>会按 <code>context</code> 判断「改完要不要重启」；</li>
+<li>会用 <code>pg_settings</code>、<code>pg_file_settings</code> 两个视图验证改动是否真的生效。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><p>PG03（initdb 与数据目录）、PG05（进程模型）。至少要清楚 <code>postmaster</code> 与后端进程的分工，否则理解不了为什么有的参数要重启。</p>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>官方 <strong>19.1 Setting Parameters</strong> 把「怎么设参数」分成几类：</p>
+<ol>
+<li><strong>改 <code>postgresql.conf</code></strong>：最基础的方式，文件在数据目录下，一行一个参数，<code>=</code> 可省略，<code>#</code> 开始注释。同一参数出现多次，<strong>只有最后一个生效</strong>。</li>
+<li><strong><code>ALTER SYSTEM</code></strong>：写进 <code>postgresql.auto.conf</code>。官方原话是「功能上等价于编辑 <code>postgresql.conf</code>」，但 <strong><code>postgresql.auto.conf</code> 里的设置优先级高于 <code>postgresql.conf</code></strong>，而且这个文件<strong>不该手工编辑</strong>。</li>
+<li><strong><code>ALTER DATABASE</code> &#x2F; <code>ALTER ROLE</code></strong>：按库或按角色覆盖，<strong>只在新会话启动时生效</strong>。</li>
+<li><strong><code>SET</code> &#x2F; <code>set_config()</code></strong>：会话级，只影响当前会话；<code>SET LOCAL</code> 只在当前事务内有效。</li>
+</ol>
+<p>读取用 <code>SHOW</code> 或 <code>current_setting()</code>。<code>pg_settings</code> 视图除了当前值，还告诉你 <code>source</code>（这个值来自哪一层）、<code>context</code>（什么时候能改）、<code>pending_restart</code>（是否需要重启）。</p>
+<div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">层级</div><div class="grid-cell">写法</div><div class="grid-cell">生效时机</div><div class="grid-cell">影响范围</div></div><div class="grid-row"><div class="grid-cell">① 命令行 &#x2F; 环境变量</div><div class="grid-cell"><code>-c name=value</code>、<code>PGOPTIONS</code></div><div class="grid-cell">启动 &#x2F; 连接</div><div class="grid-cell">进程或会话</div></div><div class="grid-row"><div class="grid-cell">② <code>postgresql.conf</code></div><div class="grid-cell">直接编辑</div><div class="grid-cell">SIGHUP 或重启</div><div class="grid-cell">实例</div></div><div class="grid-row"><div class="grid-cell">③ <code>postgresql.auto.conf</code></div><div class="grid-cell"><code>ALTER SYSTEM SET</code></div><div class="grid-cell">SIGHUP 或重启</div><div class="grid-cell">实例</div></div><div class="grid-row"><div class="grid-cell">④ <code>ALTER DATABASE</code> &#x2F; <code>ALTER ROLE</code></div><div class="grid-cell">SQL</div><div class="grid-cell">新会话</div><div class="grid-cell">库 &#x2F; 角色</div></div><div class="grid-row"><div class="grid-cell">⑤ <code>SET</code> &#x2F; <code>SET LOCAL</code></div><div class="grid-cell">SQL</div><div class="grid-cell">立即</div><div class="grid-cell">当前会话 &#x2F; 事务</div></div></div>
+
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-「五层」不是随便排的"><a href="#1-「五层」不是随便排的" class="headerlink" title="1. 「五层」不是随便排的"></a>1. 「五层」不是随便排的</h3><p>优先级从低到高：命令行 → <code>postgresql.conf</code> → <code>postgresql.auto.conf</code> → <code>ALTER DATABASE/ROLE</code> → 会话 <code>SET</code>。</p>
+<p>这也是为什么很多人遇到「改了 <code>postgresql.conf</code> 没反应」：<code>ALTER SYSTEM</code> 早就把同一个参数写进了 <code>postgresql.auto.conf</code>，它优先级更高，把手工改的值盖掉了。<code>pg_settings.source</code> 会直接告诉你来源是 <code>configuration file</code> 还是 <code>override</code>。</p>
+<h3 id="2-三种生效方式，取决于-context"><a href="#2-三种生效方式，取决于-context" class="headerlink" title="2. 三种生效方式，取决于 context"></a>2. 三种生效方式，取决于 <code>context</code></h3><p>官方定义的 <code>context</code> 取值：</p>
+<ul>
+<li><code>internal</code>：编译期固定，改不了；</li>
+<li><code>postmaster</code>：必须<strong>重启</strong>整个实例；</li>
+<li><code>sighup</code>：<code>pg_ctl reload</code> 或 <code>SELECT pg_reload_conf()</code> 即可；</li>
+<li><code>backend</code>：只影响新连接，老连接不变；</li>
+<li><code>superuser</code> &#x2F; <code>user</code>：<code>SET</code> 立即生效。</li>
+</ul>
+<p>改完先查：</p>
+<pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">SELECT</span> name<span class="token punctuation">,</span> setting<span class="token punctuation">,</span> unit<span class="token punctuation">,</span> context<span class="token punctuation">,</span> source<span class="token punctuation">,</span> pending_restart
+<span class="token keyword">FROM</span> pg_settings <span class="token keyword">WHERE</span> pending_restart<span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<p><code>pending_restart = true</code> 就是「你改了，但还没重启，没生效」。</p>
+<h3 id="3-postgresql-auto-conf-为什么不让手改"><a href="#3-postgresql-auto-conf-为什么不让手改" class="headerlink" title="3. postgresql.auto.conf 为什么不让手改"></a>3. <code>postgresql.auto.conf</code> 为什么不让手改</h3><p>官方明确说：并发执行 <code>ALTER SYSTEM</code> 时，手工编辑会被覆盖。PG18 新增 <code>allow_alter_system</code>，可以整体禁掉 <code>ALTER SYSTEM</code>（托管的云数据库常用它锁死参数写入）。</p>
+<h3 id="4-reload-到底做了什么"><a href="#4-reload-到底做了什么" class="headerlink" title="4. reload 到底做了什么"></a>4. reload 到底做了什么</h3><p><code>SIGHUP</code> 让主进程重读配置文件，并把它转发给所有后端进程，各进程在下一条命令开始前采用新值。所以 <code>sighup</code> 级参数的改动<strong>不需要断开连接</strong>，但也不是「立刻」——正在执行的语句会用旧值跑完。</p>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ol>
+<li><strong>调优期</strong>：<code>ALTER SYSTEM SET</code> + reload，改坏了 <code>ALTER SYSTEM RESET</code> 回滚；</li>
+<li><strong>按库差异化</strong>：报表库单独放大 <code>work_mem</code>，用 <code>ALTER DATABASE report SET work_mem = &#39;256MB&#39;</code>；</li>
+<li><strong>按角色限制</strong>：给只读账号设更小的 <code>statement_timeout</code>；</li>
+<li><strong>容器化部署</strong>：用命令行 <code>-c</code> 覆盖镜像里的配置，避免改镜像内文件；</li>
+<li><strong>托管环境</strong>：<code>allow_alter_system = off</code>，只允许通过控制台改参数。</li>
+</ol>
+<h2 id="六、示例代码-实操步骤"><a href="#六、示例代码-实操步骤" class="headerlink" title="六、示例代码&#x2F;实操步骤"></a>六、示例代码&#x2F;实操步骤</h2><h3 id="1-改一个能热加载的参数"><a href="#1-改一个能热加载的参数" class="headerlink" title="1. 改一个能热加载的参数"></a>1. 改一个能热加载的参数</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">ALTER</span> SYSTEM <span class="token keyword">SET</span> log_min_duration_statement <span class="token operator">=</span> <span class="token string">'500ms'</span><span class="token punctuation">;</span>
+<span class="token keyword">SELECT</span> pg_reload_conf<span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token keyword">SHOW</span> log_min_duration_statement<span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="2-改一个必须重启的参数"><a href="#2-改一个必须重启的参数" class="headerlink" title="2. 改一个必须重启的参数"></a>2. 改一个必须重启的参数</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">ALTER</span> SYSTEM <span class="token keyword">SET</span> shared_buffers <span class="token operator">=</span> <span class="token string">'4GB'</span><span class="token punctuation">;</span>
+<span class="token keyword">SELECT</span> name<span class="token punctuation">,</span> pending_restart <span class="token keyword">FROM</span> pg_settings <span class="token keyword">WHERE</span> name <span class="token operator">=</span> <span class="token string">'shared_buffers'</span><span class="token punctuation">;</span>
+<span class="token comment">-- pending_restart = t，安排重启窗口</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="3-看「这个值到底来自哪」"><a href="#3-看「这个值到底来自哪」" class="headerlink" title="3. 看「这个值到底来自哪」"></a>3. 看「这个值到底来自哪」</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">SELECT</span> name<span class="token punctuation">,</span> setting<span class="token punctuation">,</span> unit<span class="token punctuation">,</span> source<span class="token punctuation">,</span> sourcefile<span class="token punctuation">,</span> sourceline
+<span class="token keyword">FROM</span> pg_settings <span class="token keyword">WHERE</span> name <span class="token operator">IN</span> <span class="token punctuation">(</span><span class="token string">'shared_buffers'</span><span class="token punctuation">,</span><span class="token string">'work_mem'</span><span class="token punctuation">,</span><span class="token string">'max_connections'</span><span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<h3 id="4-配置文件预检"><a href="#4-配置文件预检" class="headerlink" title="4. 配置文件预检"></a>4. 配置文件预检</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">SELECT</span> sourcefile<span class="token punctuation">,</span> sourceline<span class="token punctuation">,</span> name<span class="token punctuation">,</span> setting<span class="token punctuation">,</span> applied<span class="token punctuation">,</span> error
+<span class="token keyword">FROM</span> pg_file_settings <span class="token keyword">WHERE</span> error <span class="token operator">IS</span> <span class="token operator">NOT</span> <span class="token boolean">NULL</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<p><code>pg_file_settings</code> 能提前告诉你「这一行写错了」或「这个值改了但没 reload」，比事后猜强得多。</p>
+<h3 id="5-回滚与清理"><a href="#5-回滚与清理" class="headerlink" title="5. 回滚与清理"></a>5. 回滚与清理</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">ALTER</span> SYSTEM RESET log_min_duration_statement<span class="token punctuation">;</span>
+<span class="token keyword">SELECT</span> pg_reload_conf<span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<h3 id="6-Java-侧怎么落地"><a href="#6-Java-侧怎么落地" class="headerlink" title="6. Java 侧怎么落地"></a>6. Java 侧怎么落地</h3><p>应用不要用 <code>SET</code> 去改影响语义的参数（例如 <code>search_path</code>、<code>TimeZone</code>），这类会话级设置会污染连接池里的连接（PG50）。真要设，用连接串里的 <code>options=-c ...</code> 或 HikariCP 的 <code>connectionInitSql</code>，并且只设幂等、无副作用的项。</p>
+<h2 id="七、常见坑"><a href="#七、常见坑" class="headerlink" title="七、常见坑"></a>七、常见坑</h2><ol>
+<li><strong>改了 <code>postgresql.conf</code> 却生效的是 <code>postgresql.auto.conf</code></strong>：看 <code>pg_settings.source</code>；</li>
+<li><strong><code>postmaster</code> 级参数只 reload</strong>：<code>shared_buffers</code>、<code>max_connections</code> 这类必须重启；</li>
+<li><strong>手改 <code>postgresql.auto.conf</code></strong>：下次 <code>ALTER SYSTEM</code> 直接覆盖；</li>
+<li><strong><code>ALTER DATABASE ... SET</code> 后老连接没变</strong>：它只对新会话生效；</li>
+<li><strong><code>ALTER ROLE ... IN DATABASE ... SET</code> 写错库名</strong>：静默不生效，查 <code>pg_db_role_setting</code>；</li>
+<li><strong>改完不看 <code>pending_restart</code></strong>：以为已生效，压测数据全废。</li>
+</ol>
+<h2 id="八、版本差异"><a href="#八、版本差异" class="headerlink" title="八、版本差异"></a>八、版本差异</h2><ul>
+<li><strong>PG18</strong>：新增 <code>allow_alter_system</code>，可禁用 <code>ALTER SYSTEM</code>；</li>
+<li><strong>PG15 起</strong>：<code>ALTER SYSTEM</code> 支持 <code>SET ... FROM CURRENT</code>，把当前会话值固化成全局默认；</li>
+<li><strong>PG12 起</strong>：<code>postgresql.auto.conf</code> 的优先级行为与现在一致，老版本（9.x）里 <code>recovery.conf</code> 还存在，别混着读文档；</li>
+<li><code>pg_settings.pending_restart</code> 自 9.5 起就有，一直是最实用的字段之一。</li>
+</ul>
+<h2 id="九、课后小结"><a href="#九、课后小结" class="headerlink" title="九、课后小结"></a>九、课后小结</h2><ul>
+<li>五层覆盖，越靠会话越优先；</li>
+<li><code>postgresql.auto.conf</code> 高于 <code>postgresql.conf</code>，且不该手改；</li>
+<li>生效方式看 <code>context</code>：internal &#x2F; postmaster &#x2F; sighup &#x2F; backend &#x2F; superuser &#x2F; user；</li>
+<li><code>pending_restart</code> 是判断「到底生效没有」的唯一可靠依据；</li>
+<li><code>pg_file_settings</code> 用来预检写错的配置行。</li>
+</ul>
+<h2 id="十、思考题"><a href="#十、思考题" class="headerlink" title="十、思考题"></a>十、思考题</h2><ol>
+<li><p>为什么 <code>ALTER SYSTEM</code> 的值会盖过手工编辑的 <code>postgresql.conf</code>？</p>
+<p><strong>参考回答</strong>：官方规定 <code>postgresql.auto.conf</code> 中的设置覆盖 <code>postgresql.conf</code>。<code>ALTER SYSTEM</code> 写入的正是前者，所以同一个参数两处都有值时，以 <code>postgresql.auto.conf</code> 为准。</p>
+</li>
+<li><p><code>ALTER DATABASE app SET work_mem = &#39;256MB&#39;</code> 之后，已在跑的连接为什么不生效？</p>
+<p><strong>参考回答</strong>：这类设置只在<strong>新会话启动</strong>时应用，作为该会话的默认值。已存在的会话不会被追溯修改，需要重连或在该会话内显式 <code>SET</code>。</p>
+</li>
+<li><p>怎么判断一个参数改了要不要重启？</p>
+<p><strong>参考回答</strong>：查 <code>pg_settings.context</code>：<code>postmaster</code> 必须重启；<code>sighup</code> 只需 reload；<code>backend</code> 影响新连接；<code>superuser</code>&#x2F;<code>user</code> 可 <code>SET</code> 即时生效。改完之后再看 <code>pending_restart</code> 确认。</p>
+</li>
+<li><p><code>SET LOCAL</code> 和 <code>SET</code> 在连接池里有什么区别？</p>
+<p><strong>参考回答</strong>：<code>SET</code> 是会话级，事务结束后依然留在连接上，可能污染下一个借用该连接的客户端；<code>SET LOCAL</code> 只在本事务内有效，事务结束自动失效，是连接池环境下的安全写法（呼应 PG50）。</p>
+</li>
+</ol>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>19.1 Setting Parameters：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/config-setting.html">https://www.postgresql.org/docs/18/config-setting.html</a></li>
+<li>19.1.1 Parameter Names and Values：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/config-setting.html#CONFIG-SETTING-NAMES-VALUES">https://www.postgresql.org/docs/18/config-setting.html#CONFIG-SETTING-NAMES-VALUES</a></li>
+<li>19.1.2 Parameter Interaction via the Configuration File：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/config-setting.html#CONFIG-SETTING-CONFIGURATION-FILE">https://www.postgresql.org/docs/18/config-setting.html#CONFIG-SETTING-CONFIGURATION-FILE</a></li>
+<li>pg_settings 视图：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/view-pg-settings.html">https://www.postgresql.org/docs/18/view-pg-settings.html</a></li>
+<li>ALTER SYSTEM：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/sql-altersystem.html">https://www.postgresql.org/docs/18/sql-altersystem.html</a></li>
+</ul>
+<p>上一篇：<a href="/2026/12/06/database/postgresql/pg-53-monitoring/">PG53 监控</a> ｜ 下一篇：<a href="/2026/12/06/database/postgresql/pg-55-authentication/">PG55 认证</a> ｜ <a href="/2026/11/14/database/postgresql/pg-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

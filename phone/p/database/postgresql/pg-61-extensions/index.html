@@ -1,0 +1,361 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>pg-61-扩展机制 CREATE EXTENSION - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-12-07</span>
+  </div>
+
+  <h1 class="mb-title">pg-61-扩展机制 CREATE EXTENSION</h1>
+  <div class="mb-sub">
+    分类：database · postgresql
+     ｜ 标签：PostgreSQL
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-postgresql"></div>
+
+<h1 id="扩展机制：CREATE-EXTENSION-与-shared-preload-libraries"><a href="#扩展机制：CREATE-EXTENSION-与-shared-preload-libraries" class="headerlink" title="扩展机制：CREATE EXTENSION 与 shared_preload_libraries"></a>扩展机制：CREATE EXTENSION 与 shared_preload_libraries</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/postgresql/pg-61-extensions.svg" alt="扩展机制"></p>
+<p><em>控制文件 + SQL 脚本 + 共享库，三件套装进一个 schema｜依据 PostgreSQL 18 文档 36.17 与 CREATE EXTENSION 参考页自绘</em></p>
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>说清一个扩展由哪几个文件组成，分别放在哪；</li>
+<li>会区分「装扩展」与「预加载共享库」，知道后者必须重启；</li>
+<li>会写一个最小 control 文件，把自己的 SQL 打包成扩展；</li>
+<li>知道 <code>trusted</code> 与 <code>extension_control_path</code> 解决了什么问题。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><p>PG03（安装与目录结构）、PG54（参数与重启）。扩展是在这两件事之上「加能力」。</p>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>官方 <strong>36.17 Packaging Related Objects into an Extension</strong> 规定，一个扩展至少包含：</p>
+<ol>
+<li><strong>控制文件</strong> <code>名字.control</code>，放在安装目录的 <code>SHAREDIR/extension</code> 下；</li>
+<li><strong>至少一个 SQL 脚本</strong>，命名规则 <code>扩展名--版本.sql</code>，例如 <code>foo--1.0.sql</code>；</li>
+<li>可选的<strong>共享库</strong>（C 实现），由控制文件的 <code>module_pathname</code> 指向。</li>
+</ol>
+<p><code>CREATE EXTENSION</code> 做的事，就是读控制文件、按 <code>default_version</code> 找到对应脚本、把脚本里的对象创建出来，并登记到 <code>pg_extension</code>。</p>
+<p>控制文件的关键参数（36.17.1）：</p>
+<div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">参数</div><div class="grid-cell">作用</div></div><div class="grid-row"><div class="grid-cell"><code>directory</code></div><div class="grid-cell">SQL 脚本所在目录（相对控制文件位置）</div></div><div class="grid-row"><div class="grid-cell"><code>default_version</code></div><div class="grid-cell">不写 <code>VERSION</code> 时安装的版本</div></div><div class="grid-row"><div class="grid-cell"><code>comment</code></div><div class="grid-cell">扩展说明，写进 <code>pg_extension</code> 注释</div></div><div class="grid-row"><div class="grid-cell"><code>requires</code></div><div class="grid-cell">依赖的其它扩展（如 <code>requires = &#39;foo&#39;</code>）</div></div><div class="grid-row"><div class="grid-cell"><code>superuser</code></div><div class="grid-cell">是否只有超级用户能装（默认 <code>true</code>）</div></div><div class="grid-row"><div class="grid-cell"><code>trusted</code></div><div class="grid-cell">允许有库 <code>CREATE</code> 权限的非超级用户安装</div></div><div class="grid-row"><div class="grid-cell"><code>relocatable</code></div><div class="grid-cell">能否 <code>ALTER EXTENSION ... SET SCHEMA</code></div></div><div class="grid-row"><div class="grid-cell"><code>schema</code></div><div class="grid-cell">强制装入指定 schema（非 relocatable 时）</div></div><div class="grid-row"><div class="grid-cell"><code>module_pathname</code></div><div class="grid-cell">替换脚本里的 <code>MODULE_PATHNAME</code></div></div></div>
+
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-「装扩展」和「加载共享库」是两件事"><a href="#1-「装扩展」和「加载共享库」是两件事" class="headerlink" title="1. 「装扩展」和「加载共享库」是两件事"></a>1. 「装扩展」和「加载共享库」是两件事</h3><ul>
+<li><code>CREATE EXTENSION pg_stat_statements;</code> 只是把 SQL 对象（视图、函数声明）建出来；</li>
+<li>真正拦 SQL 需要 <code>shared_preload_libraries = &#39;pg_stat_statements&#39;</code>，这是 <strong><code>postmaster</code> 级参数，必须重启</strong>。</li>
+</ul>
+<p>所以「建了扩展却采不到数据」，99% 是漏了预加载。同理 <code>pg_stat_kcache</code>、<code>pg_prewarm</code>（可选预加载）、<code>pg_cron</code>、<code>pg_partman</code> 的 BGW 都需要预加载。</p>
+<h3 id="2-脚本是按版本升级的"><a href="#2-脚本是按版本升级的" class="headerlink" title="2. 脚本是按版本升级的"></a>2. 脚本是按版本升级的</h3><p><code>ALTER EXTENSION foo UPDATE TO &#39;1.2&#39;;</code> 会去找 <code>foo--1.1--1.2.sql</code> 这样的升级脚本，按链逐级执行。所以扩展作者必须提供<strong>逐版本升级脚本</strong>，不能只给全量脚本。</p>
+<p><code>ALTER EXTENSION</code> 不会自动升级，<code>pg_upgrade</code> 之后也要手动 <code>UPDATE</code>（PG57 提过）。</p>
+<h3 id="3-trusted-解决的是权限矛盾"><a href="#3-trusted-解决的是权限矛盾" class="headerlink" title="3. trusted 解决的是权限矛盾"></a>3. <code>trusted</code> 解决的是权限矛盾</h3><p>很多扩展的脚本需要超级用户权限（比如创建 C 函数），但云上不给超级用户。<code>trusted = true</code> 时，<strong>有当前库 <code>CREATE</code> 权限的普通用户可以安装</strong>，安装脚本以 bootstrap superuser 身份执行。代价是这类扩展的脚本必须写成安全风格，否则就是提权通道。</p>
+<h3 id="4-extension-control-path（PG18）"><a href="#4-extension-control-path（PG18）" class="headerlink" title="4. extension_control_path（PG18）"></a>4. <code>extension_control_path</code>（PG18）</h3><p>默认只在 <code>SHAREDIR/extension</code> 找控制文件。PG18 新增 <code>extension_control_path</code>，可以追加多个目录 —— 容器镜像里挂载扩展、或把扩展装在非标准路径时用得上。</p>
+<h3 id="5-扩展与本系列的关系"><a href="#5-扩展与本系列的关系" class="headerlink" title="5. 扩展与本系列的关系"></a>5. 扩展与本系列的关系</h3><p><code>pg_stat_statements</code>（PG53）、<code>postgres_fdw</code>（PG62）、<code>pgcrypto</code>、<code>pg_trgm</code>（配合 GIN 做模糊搜索）都是以扩展形式提供的。理解这套机制，才知道「为什么有的功能要先装再配再重启」。</p>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ol>
+<li><strong>慢 SQL 归因</strong>：<code>pg_stat_statements</code>，装 + 预加载 + 重启；</li>
+<li><strong>模糊搜索</strong>：<code>pg_trgm</code> + GIN 索引，替代 <code>LIKE &#39;%x%&#39;</code> 全表扫；</li>
+<li><strong>UUID 生成</strong>：<code>pgcrypto</code> 的 <code>gen_random_uuid()</code>（PG13 起核心内置，无需扩展）；</li>
+<li><strong>定时任务</strong>：<code>pg_cron</code>，必须预加载；</li>
+<li><strong>地理数据</strong>：<code>postgis</code>，体积大、依赖多，升级要专门测；</li>
+<li><strong>向量检索</strong>：<code>pgvector</code>，装完记得建 HNSW&#x2F;IVFFlat 索引。</li>
+</ol>
+<h2 id="六、示例代码-实操步骤"><a href="#六、示例代码-实操步骤" class="headerlink" title="六、示例代码&#x2F;实操步骤"></a>六、示例代码&#x2F;实操步骤</h2><h3 id="1-查看可用与已装"><a href="#1-查看可用与已装" class="headerlink" title="1. 查看可用与已装"></a>1. 查看可用与已装</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 服务器上有哪些扩展可装</span>
+<span class="token keyword">SELECT</span> name<span class="token punctuation">,</span> default_version<span class="token punctuation">,</span> installed_version<span class="token punctuation">,</span> <span class="token keyword">comment</span>
+<span class="token keyword">FROM</span> pg_available_extensions <span class="token keyword">ORDER</span> <span class="token keyword">BY</span> name<span class="token punctuation">;</span>
+
+<span class="token comment">-- 当前库装了哪些</span>
+<span class="token keyword">SELECT</span> extname<span class="token punctuation">,</span> extversion<span class="token punctuation">,</span> extrelocatable <span class="token keyword">FROM</span> pg_extension<span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="2-安装与升级"><a href="#2-安装与升级" class="headerlink" title="2. 安装与升级"></a>2. 安装与升级</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">CREATE</span> EXTENSION <span class="token keyword">IF</span> <span class="token operator">NOT</span> <span class="token keyword">EXISTS</span> pg_trgm<span class="token punctuation">;</span>
+<span class="token keyword">ALTER</span> EXTENSION pg_trgm <span class="token keyword">UPDATE</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<p><code>UPDATE</code> 不带 <code>TO</code> 时升到 <code>default_version</code>。</p>
+<h3 id="3-让一个扩展必须预加载"><a href="#3-让一个扩展必须预加载" class="headerlink" title="3. 让一个扩展必须预加载"></a>3. 让一个扩展必须预加载</h3><pre class="line-numbers language-ini" data-language="ini"><code class="language-ini"><span class="token comment"># postgresql.conf</span>
+<span class="token key attr-name">shared_preload_libraries</span> <span class="token punctuation">=</span> <span class="token value attr-value">'<span class="token inner-value">pg_stat_statements,pg_cron</span>'</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-bash" data-language="bash"><code class="language-bash"><span class="token comment"># postmaster 级参数，只能重启</span>
+pg_ctl <span class="token parameter variable">-D</span> <span class="token variable">$PGDATA</span> restart<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<p>重启后确认：</p>
+<pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">SHOW</span> shared_preload_libraries<span class="token punctuation">;</span>
+<span class="token keyword">SELECT</span> <span class="token operator">*</span> <span class="token keyword">FROM</span> pg_stat_statements <span class="token keyword">LIMIT</span> <span class="token number">1</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<h3 id="4-自己写一个最小扩展"><a href="#4-自己写一个最小扩展" class="headerlink" title="4. 自己写一个最小扩展"></a>4. 自己写一个最小扩展</h3><pre class="line-numbers language-bash" data-language="bash"><code class="language-bash"><span class="token comment"># SHAREDIR/extension/mytools.control</span>
+comment <span class="token operator">=</span> <span class="token string">'my helper functions'</span>
+default_version <span class="token operator">=</span> <span class="token string">'1.0'</span>
+relocatable <span class="token operator">=</span> <span class="token boolean">true</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- SHAREDIR/extension/mytools--1.0.sql</span>
+<span class="token keyword">CREATE</span> <span class="token keyword">FUNCTION</span> my_norm<span class="token punctuation">(</span><span class="token keyword">text</span><span class="token punctuation">)</span> <span class="token keyword">RETURNS</span> <span class="token keyword">text</span>
+<span class="token keyword">LANGUAGE</span> <span class="token keyword">sql</span> IMMUTABLE <span class="token keyword">AS</span> $$ <span class="token keyword">SELECT</span> lower<span class="token punctuation">(</span>btrim<span class="token punctuation">(</span>$<span class="token number">1</span><span class="token punctuation">)</span><span class="token punctuation">)</span> $$<span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">CREATE</span> EXTENSION mytools<span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span></span></code></pre>
+
+<p><code>SHAREDIR</code> 的确切位置用 <code>pg_config --sharedir</code> 查，别猜。</p>
+<h3 id="5-Java-侧怎么落地"><a href="#5-Java-侧怎么落地" class="headerlink" title="5. Java 侧怎么落地"></a>5. Java 侧怎么落地</h3><p>应用侧只关心两件事：一是启动时校验必需扩展存在（否则功能降级要在启动期暴露），二是版本要与迁移脚本一致。</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token comment">// 启动自检</span>
+<span class="token class-name">Integer</span> n <span class="token operator">=</span> jdbc<span class="token punctuation">.</span><span class="token function">queryForObject</span><span class="token punctuation">(</span>
+    <span class="token string">"select count(*) from pg_extension where extname in ('pg_trgm','pgcrypto')"</span><span class="token punctuation">,</span>
+    <span class="token class-name">Integer</span><span class="token punctuation">.</span><span class="token keyword">class</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token keyword">if</span> <span class="token punctuation">(</span>n <span class="token operator">==</span> <span class="token keyword">null</span> <span class="token operator">||</span> n <span class="token operator">&lt;</span> <span class="token number">2</span><span class="token punctuation">)</span> <span class="token keyword">throw</span> <span class="token keyword">new</span> <span class="token class-name">IllegalStateException</span><span class="token punctuation">(</span><span class="token string">"required extensions missing"</span><span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h2 id="七、常见坑"><a href="#七、常见坑" class="headerlink" title="七、常见坑"></a>七、常见坑</h2><ol>
+<li><strong>只 <code>CREATE EXTENSION</code> 没预加载</strong>：功能不生效，还不报错；</li>
+<li><strong>以为 <code>shared_preload_libraries</code> 能 reload</strong>：必须重启；</li>
+<li><strong><code>pg_upgrade</code> 后忘了 <code>ALTER EXTENSION UPDATE</code></strong>：新旧代码与库版本不匹配；</li>
+<li><strong>把扩展装进 <code>public</code></strong>：与非 relocatable 扩展冲突，建议独立 schema；</li>
+<li><strong>非超级用户装 <code>superuser = true</code> 的扩展</strong>：直接报权限错，除非标了 <code>trusted</code>；</li>
+<li><strong>升级跳过中间版本</strong>：缺少 <code>--1.1--1.2.sql</code> 时链路断了，只能先升到中间版本；</li>
+<li><strong>扩展共享库版本与二进制不匹配</strong>：启动时报 <code>could not load library</code>。</li>
+</ol>
+<h2 id="八、版本差异"><a href="#八、版本差异" class="headerlink" title="八、版本差异"></a>八、版本差异</h2><ul>
+<li><strong>PG18</strong>：新增 <code>extension_control_path</code>，支持从额外目录加载控制文件；</li>
+<li><strong>PG13 起</strong>：<code>gen_random_uuid()</code> 进入核心，不再依赖 <code>uuid-ossp</code>；</li>
+<li><strong>PG13 起</strong>：<code>trusted</code> 扩展机制完善，云上普通用户可安装受信扩展；</li>
+<li><strong>PG14 起</strong>：<code>pg_stat_statements</code> 增加 <code>to_plevel</code>、<code>query_id</code> 等字段（PG53 用过）。</li>
+</ul>
+<h2 id="九、课后小结"><a href="#九、课后小结" class="headerlink" title="九、课后小结"></a>九、课后小结</h2><ul>
+<li>扩展 &#x3D; 控制文件 + 版本化 SQL 脚本（+ 可选共享库）；</li>
+<li><code>CREATE EXTENSION</code> 只建对象，内核级功能要 <code>shared_preload_libraries</code> 且重启；</li>
+<li>升级按 <code>--旧版本--新版本.sql</code> 逐级执行，不能跳；</li>
+<li><code>trusted</code> 让非超级用户也能装，但脚本必须安全；</li>
+<li>PG18 的 <code>extension_control_path</code> 让扩展位置可配置。</li>
+</ul>
+<h2 id="十、思考题"><a href="#十、思考题" class="headerlink" title="十、思考题"></a>十、思考题</h2><ol>
+<li><p><code>CREATE EXTENSION pg_stat_statements</code> 之后还是查不到数据，为什么？</p>
+<p><strong>参考回答</strong>：<code>pg_stat_statements</code> 需要在 <code>shared_preload_libraries</code> 中预加载才会启用 SQL 采集。只建扩展只是创建了视图与函数声明，共享库没被加载，视图里自然是空的。改参数后必须重启实例。</p>
+</li>
+<li><p>为什么扩展升级要用 <code>--1.1--1.2.sql</code> 这种增量脚本？</p>
+<p><strong>参考回答</strong>：因为生产环境中的对象已经存在，不能重跑全量脚本（会报「已存在」或重复建对象）。增量脚本只描述从旧版本到新版本要做的变更，<code>ALTER EXTENSION UPDATE</code> 按版本链依次执行，才能安全升级。</p>
+</li>
+<li><p><code>trusted = true</code> 的扩展有什么安全风险？</p>
+<p><strong>参考回答</strong>：安装脚本以 bootstrap superuser 身份执行。如果脚本对 <code>search_path</code> 或对象解析不严谨，普通用户可以通过预先放置同名对象来劫持执行、获取超级用户权限。因此 trusted 扩展的脚本必须按 36.17.6 的安全建议写。</p>
+</li>
+<li><p>为什么建议把扩展装在独立 schema 里？</p>
+<p><strong>参考回答</strong>：避免与业务对象同名冲突，也避免 <code>public</code> schema 的权限被放宽后带来风险；非 relocatable 扩展会锁定 schema，装在专用 schema（如 <code>ext</code>）里更清晰，也便于统一授权。</p>
+</li>
+</ol>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>36.17 Packaging Related Objects into an Extension：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/extend-extensions.html">https://www.postgresql.org/docs/18/extend-extensions.html</a></li>
+<li>36.17.1 Extension Files：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/extend-extensions.html#EXTEND-EXTENSIONS-FILES">https://www.postgresql.org/docs/18/extend-extensions.html#EXTEND-EXTENSIONS-FILES</a></li>
+<li>CREATE EXTENSION：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/sql-createextension.html">https://www.postgresql.org/docs/18/sql-createextension.html</a></li>
+<li>ALTER EXTENSION：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/sql-alterextension.html">https://www.postgresql.org/docs/18/sql-alterextension.html</a></li>
+<li>预加载库参数：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/runtime-config-client.html#GUC-SHARED-PRELOAD-LIBRARIES">https://www.postgresql.org/docs/18/runtime-config-client.html#GUC-SHARED-PRELOAD-LIBRARIES</a></li>
+</ul>
+<p>上一篇：<a href="/2026/12/07/database/postgresql/pg-60-procedures-transactions/">PG60 存储过程与事务控制</a> ｜ 下一篇：<a href="/2026/12/07/database/postgresql/pg-62-postgres-fdw/">PG62 postgres_fdw</a> ｜ <a href="/2026/11/14/database/postgresql/pg-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

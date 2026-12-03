@@ -1,0 +1,361 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>pg-62-postgres_fdw 跨库查询 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-12-07</span>
+  </div>
+
+  <h1 class="mb-title">pg-62-postgres_fdw 跨库查询</h1>
+  <div class="mb-sub">
+    分类：database · postgresql
+     ｜ 标签：PostgreSQL
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-postgresql"></div>
+
+<h1 id="postgres-fdw：跨库查询的代价"><a href="#postgres-fdw：跨库查询的代价" class="headerlink" title="postgres_fdw：跨库查询的代价"></a>postgres_fdw：跨库查询的代价</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/postgresql/pg-62-postgres-fdw.svg" alt="postgres_fdw"></p>
+<p><em>外表不是本地表，下推多少决定快慢｜依据 PostgreSQL 18 文档 F.38 postgres_fdw 自绘</em></p>
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>会从零配好一条 <code>postgres_fdw</code> 链路：扩展 → server → user mapping → 外表；</li>
+<li>说清「下推（pushdown）」决定了什么，以及怎么用 <code>EXPLAIN</code> 看远程 SQL；</li>
+<li>知道 <code>use_remote_estimate</code>、<code>fetch_size</code>、<code>batch_size</code> 三个参数各自解决什么问题；</li>
+<li>明白 fdw 不能替代分库分表，也不能假装低延迟。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><p>PG06（schema）、PG22（索引与选择率）、PG26（读 EXPLAIN）。看 <code>postgres_fdw</code> 的执行计划必须会读 <code>Remote SQL</code>。</p>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>官方 <strong>F.38 postgres_fdw</strong> 的定位：通过 libpq 连接远程 PG，把远程表映射成本地「外部表（foreign table）」，查询时由本地规划器决定<strong>哪些工作发到远程执行</strong>。</p>
+<p>四步配置（官方 F.38.1）：</p>
+<pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">CREATE</span> EXTENSION postgres_fdw<span class="token punctuation">;</span>
+<span class="token keyword">CREATE</span> SERVER remote_srv <span class="token keyword">FOREIGN</span> <span class="token keyword">DATA</span> WRAPPER postgres_fdw
+  OPTIONS <span class="token punctuation">(</span>host <span class="token string">'10.0.0.11'</span><span class="token punctuation">,</span> port <span class="token string">'5432'</span><span class="token punctuation">,</span> dbname <span class="token string">'appdb'</span><span class="token punctuation">,</span> fetch_size <span class="token string">'1000'</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token keyword">CREATE</span> <span class="token keyword">USER</span> MAPPING <span class="token keyword">FOR</span> app SERVER remote_srv
+  OPTIONS <span class="token punctuation">(</span><span class="token keyword">user</span> <span class="token string">'app'</span><span class="token punctuation">,</span> password <span class="token string">'***'</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token keyword">CREATE</span> <span class="token keyword">FOREIGN</span> <span class="token keyword">TABLE</span> ft_orders <span class="token punctuation">(</span>
+  id <span class="token keyword">bigint</span><span class="token punctuation">,</span> <span class="token keyword">status</span> <span class="token keyword">text</span><span class="token punctuation">,</span> amount <span class="token keyword">numeric</span>
+<span class="token punctuation">)</span> SERVER remote_srv OPTIONS <span class="token punctuation">(</span>schema_name <span class="token string">'app'</span><span class="token punctuation">,</span> table_name <span class="token string">'orders'</span><span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p><code>IMPORT FOREIGN SCHEMA</code> 可以批量建外表，省掉逐张写 DDL。</p>
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-什么能下推"><a href="#1-什么能下推" class="headerlink" title="1. 什么能下推"></a>1. 什么能下推</h3><p>官方 F.38.2 列出的下推范围（版本越高越宽）：</p>
+<ul>
+<li><code>WHERE</code> 条件中「安全」的表达式；</li>
+<li>表连接（同一远程服务器上的多张外表可以整段下推）；</li>
+<li>聚合、<code>GROUP BY</code>、<code>ORDER BY</code>、<code>LIMIT</code>；</li>
+<li><code>UPDATE</code> &#x2F; <code>DELETE</code> 的整条语句；</li>
+<li><code>INSERT</code> 的批量插入（受 <code>batch_size</code> 控制）。</li>
+</ul>
+<p>不能下推的部分（例如本地表与远程表的混合连接、本地函数）只能「取回数据在本地算」—— 这时候慢的往往不是远程，而是<strong>网络传输</strong>。</p>
+<h3 id="2-用-EXPLAIN-看远程-SQL"><a href="#2-用-EXPLAIN-看远程-SQL" class="headerlink" title="2. 用 EXPLAIN 看远程 SQL"></a>2. 用 <code>EXPLAIN</code> 看远程 SQL</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">EXPLAIN</span> <span class="token punctuation">(</span>VERBOSE<span class="token punctuation">,</span> COSTS <span class="token keyword">OFF</span><span class="token punctuation">)</span>
+<span class="token keyword">SELECT</span> <span class="token keyword">status</span><span class="token punctuation">,</span> <span class="token function">count</span><span class="token punctuation">(</span><span class="token operator">*</span><span class="token punctuation">)</span> <span class="token keyword">FROM</span> ft_orders <span class="token keyword">WHERE</span> <span class="token keyword">status</span> <span class="token operator">=</span> <span class="token string">'PAID'</span> <span class="token keyword">GROUP</span> <span class="token keyword">BY</span> <span class="token keyword">status</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<p>计划里会出现 <code>Foreign Scan on ft_orders</code> 以及 <code>Remote SQL: SELECT status, count(*) FROM app.orders WHERE ...</code>。<strong><code>Remote SQL</code> 就是你实际发过去的语句</strong>，优化从这里开始看。</p>
+<h3 id="3-成本估算：两个默认值会骗你"><a href="#3-成本估算：两个默认值会骗你" class="headerlink" title="3. 成本估算：两个默认值会骗你"></a>3. 成本估算：两个默认值会骗你</h3><p><code>use_remote_estimate</code> 默认 <code>false</code>，此时本地估算靠「本地统计信息」，通常不准；<code>fdw_startup_cost</code> 默认 100、<code>fdw_tuple_cost</code> 默认 0.2，是人工加的通信开销。</p>
+<p>要做正经优化，二选一：</p>
+<ul>
+<li>打开 <code>use_remote_estimate</code>，让远程跑 <code>EXPLAIN</code> 拿真实成本（代价：每次规划多一次远程往返）；</li>
+<li>或在本地对表跑 <code>ANALYZE</code>，把统计信息落到本地。</li>
+</ul>
+<h3 id="4-fetch-size-与-batch-size"><a href="#4-fetch-size-与-batch-size" class="headerlink" title="4. fetch_size 与 batch_size"></a>4. <code>fetch_size</code> 与 <code>batch_size</code></h3><ul>
+<li><code>fetch_size</code> 默认 100：每次从远程取多少行，决定网络往返次数。大结果集应调大；</li>
+<li><code>batch_size</code> 默认 1：每次 <code>INSERT</code> 多少行合成一条。libpq 单条语句参数上限 65535，<code>列数 × batch_size</code> 不能超。</li>
+</ul>
+<h3 id="5-事务语义：分布式事务的一半"><a href="#5-事务语义：分布式事务的一半" class="headerlink" title="5. 事务语义：分布式事务的一半"></a>5. 事务语义：分布式事务的一半</h3><p>本地事务提交时，<code>postgres_fdw</code> 会提交对应的远程事务。<strong>这不是两阶段提交</strong>：如果本地提交成功、远程提交失败，数据就不一致了。要强一致，得用 PG35 的 <code>PREPARE TRANSACTION</code>（需要 <code>max_prepared_transactions &gt; 0</code>），代价是复杂度陡增。</p>
+<p>多个远程服务器参与时，默认串行提交；<code>parallel_commit</code> &#x2F; <code>parallel_abort</code>（server 级选项，默认 <code>false</code>）可改成并行，减少提交耗时，但会加重远程压力。</p>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ol>
+<li><strong>报表库只读汇总</strong>：把明细库的表映射过来，大查询下推聚合；</li>
+<li><strong>冷热分离</strong>：历史表放另一个实例，通过外表按时间过滤取数；</li>
+<li><strong>多租户汇总</strong>：每个租户一个库，汇总库用多张外表 UNION；</li>
+<li><strong>迁移过渡期</strong>：新旧库并存，用外表做双读比对；</li>
+<li><strong>不适合</strong>：高频点查、低延迟要求、跨库写事务 —— 这些用应用层拆分更靠谱。</li>
+</ol>
+<h2 id="六、示例代码-实操步骤"><a href="#六、示例代码-实操步骤" class="headerlink" title="六、示例代码&#x2F;实操步骤"></a>六、示例代码&#x2F;实操步骤</h2><h3 id="1-批量导入外表"><a href="#1-批量导入外表" class="headerlink" title="1. 批量导入外表"></a>1. 批量导入外表</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">CREATE</span> <span class="token keyword">SCHEMA</span> <span class="token keyword">IF</span> <span class="token operator">NOT</span> <span class="token keyword">EXISTS</span> remote<span class="token punctuation">;</span>
+<span class="token keyword">IMPORT</span> <span class="token keyword">FOREIGN</span> <span class="token keyword">SCHEMA</span> app
+  <span class="token keyword">LIMIT</span> <span class="token keyword">TO</span> <span class="token punctuation">(</span>orders<span class="token punctuation">,</span> order_items<span class="token punctuation">,</span> customers<span class="token punctuation">)</span>
+  <span class="token keyword">FROM</span> SERVER remote_srv <span class="token keyword">INTO</span> remote<span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="2-打开远程估算"><a href="#2-打开远程估算" class="headerlink" title="2. 打开远程估算"></a>2. 打开远程估算</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">ALTER</span> SERVER remote_srv OPTIONS <span class="token punctuation">(</span><span class="token keyword">ADD</span> use_remote_estimate <span class="token string">'true'</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token comment">-- 或只对某张表</span>
+<span class="token keyword">ALTER</span> <span class="token keyword">FOREIGN</span> <span class="token keyword">TABLE</span> remote<span class="token punctuation">.</span>orders OPTIONS <span class="token punctuation">(</span><span class="token keyword">ADD</span> use_remote_estimate <span class="token string">'true'</span><span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="3-调传输批量"><a href="#3-调传输批量" class="headerlink" title="3. 调传输批量"></a>3. 调传输批量</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">ALTER</span> SERVER remote_srv OPTIONS <span class="token punctuation">(</span><span class="token keyword">SET</span> fetch_size <span class="token string">'2000'</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token keyword">ALTER</span> <span class="token keyword">FOREIGN</span> <span class="token keyword">TABLE</span> remote<span class="token punctuation">.</span>orders OPTIONS <span class="token punctuation">(</span><span class="token keyword">ADD</span> batch_size <span class="token string">'500'</span><span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<h3 id="4-验证下推"><a href="#4-验证下推" class="headerlink" title="4. 验证下推"></a>4. 验证下推</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">EXPLAIN</span> <span class="token punctuation">(</span>VERBOSE<span class="token punctuation">,</span> COSTS <span class="token keyword">OFF</span><span class="token punctuation">)</span>
+<span class="token keyword">SELECT</span> c<span class="token punctuation">.</span>name<span class="token punctuation">,</span> <span class="token function">sum</span><span class="token punctuation">(</span>o<span class="token punctuation">.</span>amount<span class="token punctuation">)</span>
+<span class="token keyword">FROM</span> remote<span class="token punctuation">.</span>orders o <span class="token keyword">JOIN</span> remote<span class="token punctuation">.</span>customers c <span class="token keyword">USING</span> <span class="token punctuation">(</span>customer_id<span class="token punctuation">)</span>
+<span class="token keyword">WHERE</span> o<span class="token punctuation">.</span>created_at <span class="token operator">>=</span> <span class="token function">now</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">-</span> <span class="token keyword">interval</span> <span class="token string">'7 days'</span>
+<span class="token keyword">GROUP</span> <span class="token keyword">BY</span> c<span class="token punctuation">.</span>name<span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>如果 <code>Remote SQL</code> 里已经带了聚合与连接，说明整条查询下推成功；如果本地出现 <code>HashAggregate</code> 而远程只是 <code>SELECT *</code>，那就是「把全表拉回来再算」，必须改 SQL 或打开远程估算。</p>
+<h3 id="5-权限与安全"><a href="#5-权限与安全" class="headerlink" title="5. 权限与安全"></a>5. 权限与安全</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 只给映射用户必要的读权限，别用超级用户</span>
+<span class="token keyword">GRANT</span> <span class="token keyword">USAGE</span> <span class="token keyword">ON</span> <span class="token keyword">FOREIGN</span> SERVER remote_srv <span class="token keyword">TO</span> app<span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<p>密码写在 <code>USER MAPPING</code> 里，可以用 <code>.pgpass</code> 或服务端 <code>password_required</code> 配合；生产上更应该用证书或 pgpass，避免 DDL 明文。</p>
+<h3 id="6-Java-侧怎么落地"><a href="#6-Java-侧怎么落地" class="headerlink" title="6. Java 侧怎么落地"></a>6. Java 侧怎么落地</h3><p>应用不用感知 fdw，但要接受两件事：一次查询可能包含多次网络往返（<code>fetch_size</code> 决定），以及远程故障会直接表现为本地查询超时。连接串应显式设置 <code>connect_timeout</code> 与 <code>statement_timeout</code>，别让外表把本地拖死。</p>
+<h2 id="七、常见坑"><a href="#七、常见坑" class="headerlink" title="七、常见坑"></a>七、常见坑</h2><ol>
+<li><strong>以为外表有本地索引</strong>：索引在远程，本地建不了，过滤条件不下推就是全表拉取；</li>
+<li><strong><code>use_remote_estimate</code> 全库打开</strong>：每次规划多一次远程往返，高频短查询反而更慢；</li>
+<li><strong>大结果集用默认 <code>fetch_size=100</code></strong>：网络往返成百上千次；</li>
+<li><strong>跨库写事务当成本地事务</strong>：提交不是原子的，异常时两边不一致；</li>
+<li><strong>远程表统计信息缺失</strong>：本地估算离谱，计划选错；</li>
+<li><strong>外表参与大连接</strong>：本地与远程混合连接无法下推，内存直接爆炸；</li>
+<li><strong>密码明文写进 DDL</strong>：<code>pg_user_mappings</code> 权限要收紧。</li>
+</ol>
+<h2 id="八、版本差异"><a href="#八、版本差异" class="headerlink" title="八、版本差异"></a>八、版本差异</h2><ul>
+<li><strong>PG14 起</strong>：<code>batch_size</code> 支持批量插入，显著减少远程写入往返；</li>
+<li><strong>PG17 起</strong>：<code>parallel_commit</code> &#x2F; <code>parallel_abort</code> 可并行提交多个远程事务；</li>
+<li><strong>PG18</strong>：<code>analyze_sampling</code> 等采样选项完善，远程 <code>ANALYZE</code> 不必全量拉数据；</li>
+<li>下推范围逐版本扩大，具体以当前版本 F.38.2 的列表为准，不要照抄旧文章。</li>
+</ul>
+<h2 id="九、课后小结"><a href="#九、课后小结" class="headerlink" title="九、课后小结"></a>九、课后小结</h2><ul>
+<li>fdw &#x3D; 远程表的本地映射，性能取决于「下推了多少」；</li>
+<li>读计划先看 <code>Remote SQL</code>，那是真正发出去的语句；</li>
+<li><code>use_remote_estimate</code> 提精度、增开销，按表按需开；</li>
+<li><code>fetch_size</code> &#x2F; <code>batch_size</code> 调网络往返；</li>
+<li>跨库写事务不是原子的，强一致要两阶段提交。</li>
+</ul>
+<h2 id="十、思考题"><a href="#十、思考题" class="headerlink" title="十、思考题"></a>十、思考题</h2><ol>
+<li><p>为什么本地给外表建索引没有用？</p>
+<p><strong>参考回答</strong>：外表本身不存数据，数据在远程。索引必须建在远程的真实表上，并且查询条件要能下推，远程才能用上索引。本地建索引语法上也不支持（只能建在外表的某些受限场景）。</p>
+</li>
+<li><p><code>EXPLAIN</code> 里看到本地 <code>HashAggregate</code> 而远程只有 <code>SELECT *</code>，说明什么？</p>
+<p><strong>参考回答</strong>：聚合没有下推，远程把整表数据传回本地再聚合。原因可能是表达式不满足下推条件、统计信息缺失导致规划器保守，或远程版本不支持该下推。应改写 SQL（用可下推的表达式）或打开 <code>use_remote_estimate</code>。</p>
+</li>
+<li><p>本地事务提交成功、远程提交失败，会发生什么？</p>
+<p><strong>参考回答</strong>：本地已提交、远程回滚，两边数据不一致。<code>postgres_fdw</code> 不使用两阶段提交，无法保证跨库原子性。需要强一致时要显式用 <code>PREPARE TRANSACTION</code> 或改架构。</p>
+</li>
+<li><p>为什么说 fdw 不适合高频点查？</p>
+<p><strong>参考回答</strong>：每次访问都要经过网络、连接复用与远程规划，单次延迟远高于本地访问；即使下推成一条主键查询，往返成本也在毫秒级。高频点查应该走应用层缓存或数据同步，而不是实时跨库查询。</p>
+</li>
+</ol>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>F.38 postgres_fdw：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/postgres-fdw.html">https://www.postgresql.org/docs/18/postgres-fdw.html</a></li>
+<li>F.38.1.4 Remote Query Optimization：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/postgres-fdw.html#POSTGRES-FDW-OPTIMIZATION">https://www.postgresql.org/docs/18/postgres-fdw.html#POSTGRES-FDW-OPTIMIZATION</a></li>
+<li>IMPORT FOREIGN SCHEMA：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/sql-importforeignschema.html">https://www.postgresql.org/docs/18/sql-importforeignschema.html</a></li>
+<li>CREATE FOREIGN TABLE：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/sql-createforeigntable.html">https://www.postgresql.org/docs/18/sql-createforeigntable.html</a></li>
+<li>外部数据包装器总览：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/ddl-foreign-data.html">https://www.postgresql.org/docs/18/ddl-foreign-data.html</a></li>
+</ul>
+<p>上一篇：<a href="/2026/12/07/database/postgresql/pg-61-extensions/">PG61 扩展机制</a> ｜ 下一篇：<a href="/2026/12/08/database/postgresql/pg-63-jdbc-transaction/">PG63 JDBC 与事务边界</a> ｜ <a href="/2026/11/14/database/postgresql/pg-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

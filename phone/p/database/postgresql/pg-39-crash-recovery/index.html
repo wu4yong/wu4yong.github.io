@@ -1,0 +1,329 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>pg-39-崩溃恢复 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-12-04</span>
+  </div>
+
+  <h1 class="mb-title">pg-39-崩溃恢复</h1>
+  <div class="mb-sub">
+    分类：database · postgresql
+     ｜ 标签：PostgreSQL
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-postgresql"></div>
+
+<h1 id="崩溃恢复：从最后一个检查点重放"><a href="#崩溃恢复：从最后一个检查点重放" class="headerlink" title="崩溃恢复：从最后一个检查点重放"></a>崩溃恢复：从最后一个检查点重放</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/postgresql/pg-39-crash-recovery.svg" alt="崩溃恢复"></p>
+<p><em>pg_control 给出起点，WAL 前滚到一致｜依据 PostgreSQL 18 文档 28.3 Write-Ahead Log 自绘</em></p>
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>说清崩溃恢复的起点：为什么是 <code>pg_control</code> 里的 redo 位置而不是「最后一个 WAL 文件」；</li>
+<li>知道恢复时间由什么决定，能用 <code>max_wal_size</code> 与检查点策略控制它；</li>
+<li>会通过日志与 <code>pg_controldata</code> 判断一次恢复的规模。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><p>PG38（WAL 与检查点）。</p>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>官方 <strong>28.3 Write-Ahead Log</strong> 描述了启动流程：PostgreSQL 启动时读取 <code>pg_control</code>，发现上次未正常关闭（<code>pg_control</code> 的状态不是 <code>shut down</code>），就进入<strong>恢复模式</strong>，从记录的 <strong>redo 位置</strong>（最近一次检查点写下的位置）开始重放 WAL，直到达到一致状态，然后才接受连接。</p>
+<p>几个要点：</p>
+<ul>
+<li>恢复是<strong>前滚（redo）</strong>，不是回滚：把已提交的变更重新应用一遍；</li>
+<li>恢复期间不接受连接，<code>pg_stat_activity</code> 里只有 startup 进程；</li>
+<li>恢复完成后会写一条新的检查点，作为下次恢复的起点。</li>
+</ul>
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-恢复要重放多少"><a href="#1-恢复要重放多少" class="headerlink" title="1. 恢复要重放多少"></a>1. 恢复要重放多少</h3><p>重放量 ≈ 最后一次检查点之后产生的 WAL 总量。所以 <code>max_wal_size</code> 与 <code>checkpoint_timeout</code> 直接决定最坏恢复时间。</p>
+<h3 id="2-为什么恢复可能很慢"><a href="#2-为什么恢复可能很慢" class="headerlink" title="2. 为什么恢复可能很慢"></a>2. 为什么恢复可能很慢</h3><ul>
+<li>磁盘随机写能力差，重放时页是随机写入；</li>
+<li><code>full_page_writes</code> 导致 WAL 里有很多整页镜像；</li>
+<li>崩溃前有大量脏页没刷，恢复后还要再刷一遍；</li>
+<li>从库长期不做检查点，恢复量更大（官方在文档里提醒过这一点）。</li>
+</ul>
+<h3 id="3-恢复不是「事务回滚」"><a href="#3-恢复不是「事务回滚」" class="headerlink" title="3. 恢复不是「事务回滚」"></a>3. 恢复不是「事务回滚」</h3><p>未提交事务在恢复时被标记为无效（因为 WAL 里没有 commit 记录），已提交的则被重放出来。整个过程不需要用户干预。</p>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ol>
+<li><strong>断电&#x2F;内核崩溃</strong>：典型恢复场景；</li>
+<li><strong>OOM Killer 杀掉 postmaster</strong>：同样走恢复；</li>
+<li><strong>主动 kill -9</strong>：用于测试恢复时间是否在 SLA 内；</li>
+<li><strong>容器重启</strong>：如果没有优雅停机，也会触发恢复。</li>
+</ol>
+<h2 id="六、示例代码-实操步骤"><a href="#六、示例代码-实操步骤" class="headerlink" title="六、示例代码&#x2F;实操步骤"></a>六、示例代码&#x2F;实操步骤</h2><h3 id="1-看当前控制信息"><a href="#1-看当前控制信息" class="headerlink" title="1. 看当前控制信息"></a>1. 看当前控制信息</h3><pre class="line-numbers language-bash" data-language="bash"><code class="language-bash">pg_controldata <span class="token variable">$PGDATA</span> <span class="token operator">|</span> <span class="token function">grep</span> <span class="token parameter variable">-E</span> <span class="token string">"state|checkpoint location|REDO"</span><span aria-hidden="true" class="line-numbers-rows"><span></span></span></code></pre>
+
+<p>或 SQL 侧：</p>
+<pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">SELECT</span> checkpoint_lsn<span class="token punctuation">,</span> redo_lsn<span class="token punctuation">,</span> checkpoint_time<span class="token punctuation">,</span> timeline_id
+<span class="token keyword">FROM</span> pg_control_checkpoint<span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<h3 id="2-看上一轮恢复的日志"><a href="#2-看上一轮恢复的日志" class="headerlink" title="2. 看上一轮恢复的日志"></a>2. 看上一轮恢复的日志</h3><pre class="line-numbers language-bash" data-language="bash"><code class="language-bash"><span class="token function">grep</span> <span class="token parameter variable">-E</span> <span class="token string">"redo starts at|consistent recovery state|database system was not properly shut down"</span> <span class="token punctuation">\</span>
+  <span class="token variable">$PGDATA</span>/log/postgresql-*.log <span class="token operator">|</span> <span class="token function">tail</span> <span class="token parameter variable">-20</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<p>关键三行：<code>not properly shut down</code>（说明走了恢复）、<code>redo starts at</code>（起点）、<code>consistent recovery state reached</code>（结束）。</p>
+<h3 id="3-测量写入速率，估算恢复时间"><a href="#3-测量写入速率，估算恢复时间" class="headerlink" title="3. 测量写入速率，估算恢复时间"></a>3. 测量写入速率，估算恢复时间</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 记录一次</span>
+<span class="token keyword">SELECT</span> pg_current_wal_lsn<span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token keyword">AS</span> lsn1<span class="token punctuation">,</span> <span class="token function">now</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token comment">-- 60 秒后再记录</span>
+<span class="token keyword">SELECT</span> pg_current_wal_lsn<span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token keyword">AS</span> lsn2<span class="token punctuation">,</span> <span class="token function">now</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>两者差值除以时间就是 WAL 生成速率，再结合 <code>max_wal_size</code> 估算最坏恢复量。</p>
+<h3 id="4-控制恢复规模"><a href="#4-控制恢复规模" class="headerlink" title="4. 控制恢复规模"></a>4. 控制恢复规模</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">ALTER</span> SYSTEM <span class="token keyword">SET</span> max_wal_size <span class="token operator">=</span> <span class="token string">'4GB'</span><span class="token punctuation">;</span>
+<span class="token keyword">ALTER</span> SYSTEM <span class="token keyword">SET</span> checkpoint_timeout <span class="token operator">=</span> <span class="token string">'10min'</span><span class="token punctuation">;</span>
+<span class="token keyword">SELECT</span> pg_reload_conf<span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<p>调大这两个值会减少检查点频率，但<strong>恢复时间变长</strong>——按 SLA 反向取值。</p>
+<h2 id="七、常见坑"><a href="#七、常见坑" class="headerlink" title="七、常见坑"></a>七、常见坑</h2><ol>
+<li><strong>以为恢复会自动「恢复到最后一次提交」</strong>：只能恢复到 WAL 里有的内容，未刷盘的提交可能丢；</li>
+<li><strong>从库长期不做检查点</strong>：切换后恢复时间可能出乎意料；</li>
+<li><strong>把 <code>fsync</code> 关掉换性能</strong>：崩溃后可能真的损坏，恢复也救不回来；</li>
+<li><strong>不测恢复时间</strong>：真出事时才发现要 40 分钟；</li>
+<li><strong>容器不配置优雅停机</strong>：每次重启都走恢复；</li>
+<li><strong>看日志只看「database system is ready」</strong>：中间的重放信息才是关键。</li>
+</ol>
+<h2 id="八、版本差异"><a href="#八、版本差异" class="headerlink" title="八、版本差异"></a>八、版本差异</h2><ul>
+<li><strong>PG18</strong>：AIO 让重放阶段的 I&#x2F;O 更高效，恢复速度提升；</li>
+<li><strong>PG17</strong>：<code>pg_stat_io</code> 覆盖恢复期间的 I&#x2F;O；</li>
+<li><strong>PG14</strong>：恢复进度可通过 <code>pg_stat_progress_*</code> 部分观测。</li>
+</ul>
+<h2 id="九、课后小结"><a href="#九、课后小结" class="headerlink" title="九、课后小结"></a>九、课后小结</h2><ul>
+<li>恢复起点由 <code>pg_control</code> 的 redo 位置决定；</li>
+<li>重放量取决于检查点之后的 WAL 量；</li>
+<li>恢复期间不接受连接，只做前滚；</li>
+<li>恢复时间是可以用参数换的，但要按 SLA 决策。</li>
+</ul>
+<h2 id="十、思考题"><a href="#十、思考题" class="headerlink" title="十、思考题"></a>十、思考题</h2><ol>
+<li><p>为什么恢复从 redo 位置开始，而不是从最后一个 WAL 文件开头？</p>
+<p><strong>参考回答</strong>：redo 位置是检查点写下的「所有脏页都已落盘」的边界，之前的数据文件已经包含那些修改，重放更早的 WAL 只会重复劳动。从 redo 开始既能保证正确性，又能最小化重放量。</p>
+</li>
+<li><p>崩溃后未提交的事务是怎么被处理的？</p>
+<p><strong>参考回答</strong>：恢复只重放 WAL 中存在的记录。未提交事务没有 commit 记录，其修改在恢复结束时会被视为无效（页上的元组被标记为未提交），效果等同于回滚，不需要额外动作。</p>
+</li>
+<li><p>为什么从库也需要关注恢复时间？</p>
+<p><strong>参考回答</strong>：从库同样会在崩溃后走恢复；如果它很久没做检查点，重放量可能远大于主库。更关键的是主备切换时，新主（原从库）若还在恢复中就无法提供服务，恢复时间直接影响 RTO。</p>
+</li>
+<li><p>调大 <code>max_wal_size</code> 一定更好吗？</p>
+<p><strong>参考回答</strong>：不一定。它降低检查点频率、提升写吞吐，但增加 WAL 磁盘占用与崩溃恢复时间。对恢复时间敏感的库应保持较小值，对写吞吐敏感且能接受较长恢复的库可以放大。</p>
+</li>
+</ol>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>28.3 Write-Ahead Log：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/wal-intro.html">https://www.postgresql.org/docs/18/wal-intro.html</a></li>
+<li><code>pg_controldata</code>：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/app-pgcontroldata.html">https://www.postgresql.org/docs/18/app-pgcontroldata.html</a></li>
+<li>28.5 WAL 配置：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/wal-configuration.html">https://www.postgresql.org/docs/18/wal-configuration.html</a></li>
+</ul>
+<p>上一篇：<a href="/2026/12/04/database/postgresql/pg-38-wal-checkpoint/">PG38 WAL 与检查点</a> ｜ 下一篇：<a href="/2026/12/04/database/postgresql/pg-40-tablespace-files/">PG40 表空间与文件布局</a> ｜ <a href="/2026/11/14/database/postgresql/pg-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

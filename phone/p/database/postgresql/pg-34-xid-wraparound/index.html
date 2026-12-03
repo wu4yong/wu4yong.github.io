@@ -1,0 +1,340 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>pg-34-长事务与 xid 回卷 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-12-03</span>
+  </div>
+
+  <h1 class="mb-title">pg-34-长事务与 xid 回卷</h1>
+  <div class="mb-sub">
+    分类：database · postgresql
+     ｜ 标签：PostgreSQL
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-postgresql"></div>
+
+<h1 id="长事务与-xid-回卷：为什么必须盯住-oldest-xmin"><a href="#长事务与-xid-回卷：为什么必须盯住-oldest-xmin" class="headerlink" title="长事务与 xid 回卷：为什么必须盯住 oldest xmin"></a>长事务与 xid 回卷：为什么必须盯住 oldest xmin</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/postgresql/pg-34-xid-wraparound.svg" alt="xid 回卷"></p>
+<p><em>事务号是环形的，冻结是唯一的出路｜依据 PostgreSQL 18 文档 24.1.5 Preventing Transaction ID Wraparound Failures 自绘</em></p>
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>说清 32 位事务号的环形结构，以及「2000 万安全线」是怎么来的；</li>
+<li>知道哪些东西会卡住 <code>oldest xmin</code>：长事务、未消费复制槽、prepared 事务、逻辑订阅；</li>
+<li>会查 <code>age(datfrozenxid)</code> 并设置合理的告警阈值。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><p>PG30（MVCC）、PG33（VACUUM）。</p>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>官方 <strong>24.1.5 Preventing Transaction ID Wraparound Failures</strong> 说明：事务号是 32 位、循环使用的，一圈约 42 亿。行版本的可见性判断依赖「事务号先后」的比较，一旦跨越半个圈的差距，比较结果就失效。</p>
+<p>为此 PG 通过 <code>VACUUM</code> 把足够老的行<strong>冻结（freeze）</strong>，把它们的 <code>xmin</code> 标记为「永久存在」，从而不再参与事务号比较。系统用 <code>datfrozenxid</code> 记录「这个库里还剩下多老的事务号需要处理」。</p>
+<p>关键参数：</p>
+<div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">参数</div><div class="grid-cell">默认</div><div class="grid-cell">含义</div></div><div class="grid-row"><div class="grid-cell"><code>autovacuum_freeze_max_age</code></div><div class="grid-cell">200000000</div><div class="grid-cell">表的 <code>relfrozenxid</code> 老于此值时强制 autovacuum freeze，<strong>不可关闭</strong></div></div><div class="grid-row"><div class="grid-cell"><code>vacuum_freeze_min_age</code></div><div class="grid-cell">50000000</div><div class="grid-cell">多老的行才值得冻结</div></div><div class="grid-row"><div class="grid-cell"><code>vacuum_freeze_table_age</code></div><div class="grid-cell">150000000</div><div class="grid-cell">多老时触发全表扫描式 VACUUM</div></div><div class="grid-row"><div class="grid-cell"><code>autovacuum_multixact_freeze_max_age</code></div><div class="grid-cell">400000000</div><div class="grid-cell">对应 multixact 的阈值</div></div></div>
+
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-为什么会「卡住」"><a href="#1-为什么会「卡住」" class="headerlink" title="1. 为什么会「卡住」"></a>1. 为什么会「卡住」</h3><p>冻结的边界由 <code>oldest xmin</code> 决定：比它更老的行才能安全冻结。长事务、活跃复制槽、未决的 prepared 事务都会把 <code>oldest xmin</code> 按住不动，于是 <code>age(datfrozenxid)</code> 只增不减。</p>
+<h3 id="2-最后会发生什么"><a href="#2-最后会发生什么" class="headerlink" title="2. 最后会发生什么"></a>2. 最后会发生什么</h3><p>当 <code>age(datfrozenxid)</code> 逼近 20 亿，PG 会拒绝开启新事务，并强制进入只读保护状态：</p>
+<pre class="line-numbers language-none"><code class="language-none">ERROR: database is not accepting commands to avoid wraparound data loss
+HINT: Stop the postmaster and vacuum that database in single-user mode.<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<p>官方给出的处理方式是停机、单用户模式执行 <code>VACUUM</code>——这在生产上意味着长时间不可用。</p>
+<h3 id="3-监控口径"><a href="#3-监控口径" class="headerlink" title="3. 监控口径"></a>3. 监控口径</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">SELECT</span> datname<span class="token punctuation">,</span> age<span class="token punctuation">(</span>datfrozenxid<span class="token punctuation">)</span> <span class="token keyword">AS</span> xid_age<span class="token punctuation">,</span>
+       <span class="token function">round</span><span class="token punctuation">(</span>age<span class="token punctuation">(</span>datfrozenxid<span class="token punctuation">)</span>::<span class="token keyword">numeric</span> <span class="token operator">/</span> <span class="token number">2000000000</span> <span class="token operator">*</span> <span class="token number">100</span><span class="token punctuation">,</span> <span class="token number">3</span><span class="token punctuation">)</span> <span class="token keyword">AS</span> pct
+<span class="token keyword">FROM</span> pg_database <span class="token keyword">ORDER</span> <span class="token keyword">BY</span> xid_age <span class="token keyword">DESC</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<p>工程上建议 8 亿开始关注、12 亿必须处理。</p>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ol>
+<li><strong>ETL 长事务</strong>：一个事务跑几小时，<code>oldest xmin</code> 被钉住；</li>
+<li><strong>逻辑复制槽未消费</strong>：<code>restart_lsn</code> 不前进；</li>
+<li><strong>prepared 事务残留</strong>：<code>max_prepared_transactions</code> 开着却没人提交；</li>
+<li><strong>备份&#x2F;只读长查询</strong>：<code>pg_dump</code> 之外的长查询同样持有快照。</li>
+</ol>
+<h2 id="六、示例代码-实操步骤"><a href="#六、示例代码-实操步骤" class="headerlink" title="六、示例代码&#x2F;实操步骤"></a>六、示例代码&#x2F;实操步骤</h2><h3 id="1-查各库的老化程度"><a href="#1-查各库的老化程度" class="headerlink" title="1. 查各库的老化程度"></a>1. 查各库的老化程度</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">SELECT</span> datname<span class="token punctuation">,</span> age<span class="token punctuation">(</span>datfrozenxid<span class="token punctuation">)</span> <span class="token keyword">FROM</span> pg_database <span class="token keyword">ORDER</span> <span class="token keyword">BY</span> <span class="token number">2</span> <span class="token keyword">DESC</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span></span></code></pre>
+
+<h3 id="2-查最老的表"><a href="#2-查最老的表" class="headerlink" title="2. 查最老的表"></a>2. 查最老的表</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">SELECT</span> relname<span class="token punctuation">,</span> age<span class="token punctuation">(</span>relfrozenxid<span class="token punctuation">)</span> <span class="token keyword">AS</span> xid_age<span class="token punctuation">,</span> pg_size_pretty<span class="token punctuation">(</span>pg_total_relation_size<span class="token punctuation">(</span>oid<span class="token punctuation">)</span><span class="token punctuation">)</span>
+<span class="token keyword">FROM</span> pg_class
+<span class="token keyword">WHERE</span> relkind <span class="token operator">=</span> <span class="token string">'r'</span>
+<span class="token keyword">ORDER</span> <span class="token keyword">BY</span> xid_age <span class="token keyword">DESC</span>
+<span class="token keyword">LIMIT</span> <span class="token number">10</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="3-找卡住-oldest-xmin-的源头"><a href="#3-找卡住-oldest-xmin-的源头" class="headerlink" title="3. 找卡住 oldest xmin 的源头"></a>3. 找卡住 <code>oldest xmin</code> 的源头</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 长事务</span>
+<span class="token keyword">SELECT</span> pid<span class="token punctuation">,</span> <span class="token function">now</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">-</span> xact_start <span class="token keyword">AS</span> duration<span class="token punctuation">,</span> state<span class="token punctuation">,</span> query
+<span class="token keyword">FROM</span> pg_stat_activity
+<span class="token keyword">WHERE</span> xact_start <span class="token operator">IS</span> <span class="token operator">NOT</span> <span class="token boolean">NULL</span>
+<span class="token keyword">ORDER</span> <span class="token keyword">BY</span> xact_start
+<span class="token keyword">LIMIT</span> <span class="token number">10</span><span class="token punctuation">;</span>
+
+<span class="token comment">-- 复制槽</span>
+<span class="token keyword">SELECT</span> slot_name<span class="token punctuation">,</span> active<span class="token punctuation">,</span> restart_lsn<span class="token punctuation">,</span> catalog_xmin
+<span class="token keyword">FROM</span> pg_replication_slots<span class="token punctuation">;</span>
+
+<span class="token comment">-- prepared 事务</span>
+<span class="token keyword">SELECT</span> gid<span class="token punctuation">,</span> prepared<span class="token punctuation">,</span> owner<span class="token punctuation">,</span> <span class="token keyword">database</span> <span class="token keyword">FROM</span> pg_prepared_xacts<span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="4-强制推进（谨慎）"><a href="#4-强制推进（谨慎）" class="headerlink" title="4. 强制推进（谨慎）"></a>4. 强制推进（谨慎）</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql">VACUUM <span class="token punctuation">(</span>FREEZE<span class="token punctuation">,</span> VERBOSE<span class="token punctuation">)</span> app<span class="token punctuation">.</span>orders<span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span></span></code></pre>
+
+<p>只在已确认没有长事务时执行，否则白跑。</p>
+<h3 id="Java-侧怎么落地"><a href="#Java-侧怎么落地" class="headerlink" title="Java 侧怎么落地"></a>Java 侧怎么落地</h3><ol>
+<li><strong>事务里禁止调用外部 HTTP&#x2F;RPC</strong>，超时会把事务拖成小时级；</li>
+<li><strong>批处理分片提交</strong>，每批几百到几千行；</li>
+<li><strong>连接池必须有 <code>idle_in_transaction_session_timeout</code></strong>，杀掉挂着不提交的连接；</li>
+<li><strong>prepared 事务只在确实需要 2PC 时开</strong>（PG35）。</li>
+</ol>
+<h2 id="七、常见坑"><a href="#七、常见坑" class="headerlink" title="七、常见坑"></a>七、常见坑</h2><ol>
+<li><strong>以为 <code>autovacuum_freeze_max_age</code> 可以关</strong>：官方明确不可关闭；</li>
+<li><strong>连接池里的 <code>idle in transaction</code></strong>：最常见的隐形长事务；</li>
+<li><strong>复制槽删了但没确认</strong>：<code>catalog_xmin</code> 一直卡；</li>
+<li><strong>只在主库监控</strong>：备库&#x2F;只读实例同样有回卷风险；</li>
+<li><strong>告警只看磁盘</strong>：回卷是可用性事故，不是空间事故；</li>
+<li><strong>忽略 multixact 回卷</strong>：<code>autovacuum_multixact_freeze_max_age</code> 同样会出问题。</li>
+</ol>
+<h2 id="八、版本差异"><a href="#八、版本差异" class="headerlink" title="八、版本差异"></a>八、版本差异</h2><ul>
+<li><strong>PG18</strong>：<code>initdb</code> 默认开启数据校验和，回卷相关的页损坏可见性更好；</li>
+<li><strong>PG17</strong>：<code>VACUUM</code> 的 freeze 策略与日志更细；</li>
+<li><strong>PG16</strong>：<code>pg_stat_progress_vacuum</code> 增加 freeze 阶段信息。</li>
+</ul>
+<h2 id="九、课后小结"><a href="#九、课后小结" class="headerlink" title="九、课后小结"></a>九、课后小结</h2><ul>
+<li>事务号是 32 位环形，靠冻结维持可见性正确；</li>
+<li><code>oldest xmin</code> 被长事务&#x2F;复制槽&#x2F;prepared 事务卡住，冻结就无法推进；</li>
+<li>逼近 20 亿时数据库会自我保护性拒绝写入；</li>
+<li>监控 <code>age(datfrozenxid)</code>，8 亿就该介入。</li>
+</ul>
+<h2 id="十、思考题"><a href="#十、思考题" class="headerlink" title="十、思考题"></a>十、思考题</h2><ol>
+<li><p>为什么必须「冻结」而不能直接把事务号重置？</p>
+<p><strong>参考回答</strong>：行版本的可见性依赖事务号的先后比较。如果把计数器重置，旧行的 <code>xmin</code> 与新事务号的大小关系就乱了，历史数据可能被误判为「未来」而不可见。冻结是把老行的 <code>xmin</code> 标记为特殊值（FrozenXID），让它们永远可见，从而不再参与比较。</p>
+</li>
+<li><p><code>idle in transaction</code> 为什么危害特别大？</p>
+<p><strong>参考回答</strong>：它已经开启事务并取过快照，<code>oldest xmin</code> 被钉住，VACUUM 无法冻结&#x2F;回收这段时间之后的所有版本；同时可能持有锁。连接池复用连接时这种状态非常常见，必须用 <code>idle_in_transaction_session_timeout</code> 兜底。</p>
+</li>
+<li><p><code>age(datfrozenxid)</code> 一直不降，先查什么？</p>
+<p><strong>参考回答</strong>：先查 <code>pg_stat_activity</code> 里 <code>xact_start</code> 最早的会话，再看 <code>pg_replication_slots</code> 的 <code>catalog_xmin</code>、<code>pg_prepared_xacts</code>。这三类是绝大多数「冻结卡住」的原因，找到并清掉后 <code>age</code> 才会随 VACUUM 下降。</p>
+</li>
+<li><p>为什么备库也要监控这个指标？</p>
+<p><strong>参考回答</strong>：备库只读，但同样有数据库与表的 <code>datfrozenxid</code> 老化问题；而且备库上的长查询同样会阻止冻结。若主备切换后新主已经接近阈值，问题会立刻暴露。</p>
+</li>
+</ol>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>24.1.5 Preventing Transaction ID Wraparound Failures：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/routine-vacuuming.html#VACUUM-FOR-WRAPAROUND">https://www.postgresql.org/docs/18/routine-vacuuming.html#VACUUM-FOR-WRAPAROUND</a></li>
+<li><code>pg_database</code>：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/view-pg-database.html">https://www.postgresql.org/docs/18/view-pg-database.html</a></li>
+<li><code>pg_replication_slots</code>：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/view-pg-replication-slots.html">https://www.postgresql.org/docs/18/view-pg-replication-slots.html</a></li>
+</ul>
+<p>上一篇：<a href="/2026/12/03/database/postgresql/pg-33-vacuum/">PG33 VACUUM 与表膨胀</a> ｜ 下一篇：<a href="/2026/12/03/database/postgresql/pg-35-two-phase-commit/">PG35 两阶段提交</a> ｜ <a href="/2026/11/14/database/postgresql/pg-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

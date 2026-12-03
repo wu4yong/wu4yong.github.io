@@ -1,0 +1,330 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>pg-46-同步复制与 quorum - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-12-05</span>
+  </div>
+
+  <h1 class="mb-title">pg-46-同步复制与 quorum</h1>
+  <div class="mb-sub">
+    分类：database · postgresql
+     ｜ 标签：PostgreSQL
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-postgresql"></div>
+
+<h1 id="同步复制与-quorum：谁确认才算提交"><a href="#同步复制与-quorum：谁确认才算提交" class="headerlink" title="同步复制与 quorum：谁确认才算提交"></a>同步复制与 quorum：谁确认才算提交</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/postgresql/pg-46-sync-replication.svg" alt="同步复制"></p>
+<p><em>synchronous_commit 决定等到哪一步｜依据 PostgreSQL 18 文档 26.2.5 同步复制 与复制参数页自绘</em></p>
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>说清 <code>synchronous_commit</code> 的五个级别各自等到哪一步；</li>
+<li>会用 <code>FIRST n (...)</code> 与 <code>ANY n (...)</code> 表达「指定主备组」与「quorum」；</li>
+<li>知道同步复制换来了什么、付出了什么，并能判断业务是否该用。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><p>PG44（流复制）、PG45（主备搭建）。</p>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>官方 <strong>26.2.5 Synchronous Replication</strong> 说明：同步复制由 <code>synchronous_standby_names</code> 指定「哪些备库算数」，由 <code>synchronous_commit</code> 决定「等到哪一步」。</p>
+<p><code>synchronous_standby_names</code> 两种写法：</p>
+<pre class="line-numbers language-none"><code class="language-none">synchronous_standby_names &#x3D; &#39;FIRST 2 (sb1, sb2, sb3)&#39;
+synchronous_standby_names &#x3D; &#39;ANY 1 (sb1, sb2, sb3)&#39;<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<ul>
+<li><code>FIRST n</code>：按列表顺序取前 n 台作为同步备库；</li>
+<li><code>ANY n</code>：列表中任意 n 台确认即可（<strong>quorum commit</strong>）。</li>
+</ul>
+<p><code>synchronous_commit</code> 的级别（越往下越严格）：</p>
+<div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">级别</div><div class="grid-cell">等到</div><div class="grid-cell">崩溃后的影响</div></div><div class="grid-row"><div class="grid-cell"><code>off</code></div><div class="grid-cell">不等</div><div class="grid-cell">可能丢失最近若干已提交事务</div></div><div class="grid-row"><div class="grid-cell"><code>local</code></div><div class="grid-cell">本地刷盘</div><div class="grid-cell">备库可能落后，主库崩溃不丢</div></div><div class="grid-row"><div class="grid-cell"><code>remote_write</code></div><div class="grid-cell">备库写入 OS 缓存</div><div class="grid-cell">备库 OS 崩溃可能丢</div></div><div class="grid-row"><div class="grid-cell"><code>on</code>（默认）</div><div class="grid-cell">备库刷盘</div><div class="grid-cell">标准同步语义</div></div><div class="grid-row"><div class="grid-cell"><code>remote_apply</code></div><div class="grid-cell">备库已回放</div><div class="grid-cell">备库可读到的就是已提交的</div></div></div>
+
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-同步的代价在哪"><a href="#1-同步的代价在哪" class="headerlink" title="1. 同步的代价在哪"></a>1. 同步的代价在哪</h3><p>提交延迟 &#x3D; 到最慢那台备库的往返 + 该备库的落盘时间。跨机房时，光速就是下限。</p>
+<h3 id="2-备库挂掉会怎样"><a href="#2-备库挂掉会怎样" class="headerlink" title="2. 备库挂掉会怎样"></a>2. 备库挂掉会怎样</h3><p>如果 <code>synchronous_standby_names</code> 里的备库都不可用，主库提交会<strong>一直等待</strong>，表现为「数据库突然不响应写入」。这是同步复制最典型的故障形态。</p>
+<p><code>ANY n</code> 比 <code>FIRST n</code> 更能抗单点：只要凑够 n 台就行。</p>
+<h3 id="3-它保证什么、不保证什么"><a href="#3-它保证什么、不保证什么" class="headerlink" title="3. 它保证什么、不保证什么"></a>3. 它保证什么、不保证什么</h3><ul>
+<li>保证：<strong>已提交</strong>的事务不会因为主库崩溃而丢失（在 <code>on</code> 及以上级别）；</li>
+<li>不保证：未提交事务、主库本地已写但未确认的事务。</li>
+</ul>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ol>
+<li><strong>金融核心账务</strong>：<code>on</code> + <code>ANY 1</code>；</li>
+<li><strong>读一致性要求高</strong>：<code>remote_apply</code>，让备库读到的就是已提交；</li>
+<li><strong>跨城容灾</strong>：通常用 <code>remote_write</code> 折中；</li>
+<li><strong>大批量导入</strong>：会话级 <code>SET LOCAL synchronous_commit = off</code> 提速。</li>
+</ol>
+<h2 id="六、示例代码-实操步骤"><a href="#六、示例代码-实操步骤" class="headerlink" title="六、示例代码&#x2F;实操步骤"></a>六、示例代码&#x2F;实操步骤</h2><h3 id="1-配置同步备库"><a href="#1-配置同步备库" class="headerlink" title="1. 配置同步备库"></a>1. 配置同步备库</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">ALTER</span> SYSTEM <span class="token keyword">SET</span> synchronous_standby_names <span class="token operator">=</span> <span class="token string">'ANY 1 (sb1, sb2)'</span><span class="token punctuation">;</span>
+<span class="token keyword">ALTER</span> SYSTEM <span class="token keyword">SET</span> synchronous_commit <span class="token operator">=</span> <span class="token string">'on'</span><span class="token punctuation">;</span>
+<span class="token keyword">SELECT</span> pg_reload_conf<span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="2-验证同步状态"><a href="#2-验证同步状态" class="headerlink" title="2. 验证同步状态"></a>2. 验证同步状态</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">SELECT</span> application_name<span class="token punctuation">,</span> client_addr<span class="token punctuation">,</span> sync_state<span class="token punctuation">,</span> sync_priority
+<span class="token keyword">FROM</span> pg_stat_replication<span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<p><code>sync_state</code> 为 <code>sync</code> 表示它是当前同步备库，<code>potential</code> 表示候选，<code>async</code> 表示异步。</p>
+<h3 id="3-观察提交延迟"><a href="#3-观察提交延迟" class="headerlink" title="3. 观察提交延迟"></a>3. 观察提交延迟</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql">\timing <span class="token keyword">on</span>
+<span class="token keyword">INSERT</span> <span class="token keyword">INTO</span> app<span class="token punctuation">.</span>audit <span class="token punctuation">(</span>msg<span class="token punctuation">)</span> <span class="token keyword">VALUES</span> <span class="token punctuation">(</span><span class="token string">'sync test'</span><span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<p>对比 <code>synchronous_commit = off</code> 时的耗时差异。</p>
+<h3 id="4-会话级降级"><a href="#4-会话级降级" class="headerlink" title="4. 会话级降级"></a>4. 会话级降级</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">BEGIN</span><span class="token punctuation">;</span>
+<span class="token keyword">SET</span> <span class="token keyword">LOCAL</span> synchronous_commit <span class="token operator">=</span> <span class="token keyword">off</span><span class="token punctuation">;</span>
+<span class="token keyword">INSERT</span> <span class="token keyword">INTO</span> app<span class="token punctuation">.</span>logs <span class="token punctuation">(</span>msg<span class="token punctuation">)</span> <span class="token keyword">SELECT</span> <span class="token string">'batch'</span> <span class="token keyword">FROM</span> generate_series<span class="token punctuation">(</span><span class="token number">1</span><span class="token punctuation">,</span> <span class="token number">10000</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token keyword">COMMIT</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>只对当前事务生效，适合日志类批量写入。</p>
+<h2 id="七、常见坑"><a href="#七、常见坑" class="headerlink" title="七、常见坑"></a>七、常见坑</h2><ol>
+<li><strong>只配了同步但没确认 <code>sync_state</code></strong>：其实还在异步跑；</li>
+<li><strong><code>FIRST 2</code> 而第二台长期离线</strong>：写入被永久拖慢；</li>
+<li><strong>备库重建后名字变了</strong>：<code>application_name</code> 不匹配，同步失效；</li>
+<li><strong>以为 <code>off</code> 会丢很多数据</strong>：通常只丢毫秒级窗口，但要评估业务能否接受；</li>
+<li><strong>跨机房用 <code>remote_apply</code></strong>：延迟被网络往返放大，吞吐骤降；</li>
+<li><strong>没有超时兜底</strong>：同步备库失联时应用直接挂住。</li>
+</ol>
+<h2 id="八、版本差异"><a href="#八、版本差异" class="headerlink" title="八、版本差异"></a>八、版本差异</h2><ul>
+<li><strong>PG18</strong>：同步复制的等待统计更完整；</li>
+<li><strong>PG14</strong>：<code>ANY</code>（quorum）语义早已支持；</li>
+<li><strong>PG9.6</strong>：引入 <code>remote_apply</code> 级别。</li>
+</ul>
+<h2 id="九、课后小结"><a href="#九、课后小结" class="headerlink" title="九、课后小结"></a>九、课后小结</h2><ul>
+<li><code>synchronous_standby_names</code> 选「谁算数」，<code>synchronous_commit</code> 选「等到哪一步」；</li>
+<li><code>ANY n</code> 是 quorum，比 <code>FIRST n</code> 更抗单点；</li>
+<li>同步复制把「可能丢数据」换成「可能卡住写入」；</li>
+<li>会话级可临时降级，别全局关。</li>
+</ul>
+<h2 id="十、思考题"><a href="#十、思考题" class="headerlink" title="十、思考题"></a>十、思考题</h2><ol>
+<li><p><code>remote_write</code> 与 <code>on</code> 差在哪？</p>
+<p><strong>参考回答</strong>：<code>remote_write</code> 只要求备库把 WAL 写进操作系统缓存（还没 fsync），<code>on</code> 要求备库已经刷盘。前者更快，但如果备库操作系统崩溃，缓存里的 WAL 会丢，已提交事务可能丢失。</p>
+</li>
+<li><p>为什么同步备库失联会让主库「卡住」而不是报错？</p>
+<p><strong>参考回答</strong>：同步语义要求提交必须得到备库确认。备库失联时确认永远不会到达，事务只能等待；PG 不会自动降级为异步（否则破坏用户声明的保证）。必须有超时与运维介入，或改用 <code>ANY n</code> 提高容错。</p>
+</li>
+<li><p><code>ANY 1 (sb1, sb2)</code> 与 <code>FIRST 1 (sb1, sb2)</code> 有什么实质区别？</p>
+<p><strong>参考回答</strong>：<code>FIRST 1</code> 固定把 sb1 当同步备库，sb1 挂了写入就卡住；<code>ANY 1</code> 表示 sb1、sb2 任意一台确认即可，sb1 挂掉后 sb2 顶上，抗单点能力更强。</p>
+</li>
+<li><p>大批量导入时怎么用同步复制又不拖慢？</p>
+<p><strong>参考回答</strong>：在该会话或事务内 <code>SET LOCAL synchronous_commit = off</code>，导入完成后再恢复默认并做一次检查点。这只影响该批次的持久性保证，风险可控且可评估。</p>
+</li>
+</ol>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>26.2.5 Synchronous Replication：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/warm-standby.html#SYNCHRONOUS-REPLICATION">https://www.postgresql.org/docs/18/warm-standby.html#SYNCHRONOUS-REPLICATION</a></li>
+<li>19.6 复制参数：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/runtime-config-replication.html">https://www.postgresql.org/docs/18/runtime-config-replication.html</a></li>
+<li><code>synchronous_commit</code>：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/runtime-config-wal.html#GUC-SYNCHRONOUS-COMMIT">https://www.postgresql.org/docs/18/runtime-config-wal.html#GUC-SYNCHRONOUS-COMMIT</a></li>
+</ul>
+<p>上一篇：<a href="/2026/12/05/database/postgresql/pg-45-standby-setup/">PG45 主备搭建</a> ｜ 下一篇：<a href="/2026/12/05/database/postgresql/pg-47-logical-replication/">PG47 逻辑复制</a> ｜ <a href="/2026/11/14/database/postgresql/pg-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

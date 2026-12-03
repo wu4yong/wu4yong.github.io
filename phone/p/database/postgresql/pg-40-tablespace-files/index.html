@@ -1,0 +1,337 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>pg-40-表空间与文件布局 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-12-04</span>
+  </div>
+
+  <h1 class="mb-title">pg-40-表空间与文件布局</h1>
+  <div class="mb-sub">
+    分类：database · postgresql
+     ｜ 标签：PostgreSQL
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-postgresql"></div>
+
+<h1 id="表空间与文件布局：OID-命名的那些文件"><a href="#表空间与文件布局：OID-命名的那些文件" class="headerlink" title="表空间与文件布局：OID 命名的那些文件"></a>表空间与文件布局：OID 命名的那些文件</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/postgresql/pg-40-tablespace-files.svg" alt="表空间与文件布局"></p>
+<p><em>一个表 &#x3D; 一个 relfilenode，超 1GB 再切段｜依据 PostgreSQL 18 文档 66.1 与 22.6 自绘</em></p>
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>说清 <code>base/&lt;dboid&gt;/&lt;relfilenode&gt;</code> 的命名规则，能用 SQL 定位任意表的物理文件；</li>
+<li>分清 <code>pg_default</code> 与 <code>pg_global</code>，知道表空间只存文件不存元数据；</li>
+<li>会算清「磁盘被谁吃掉了」，不再靠猜目录。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><p>PG03（initdb 目录结构）、PG37（页）。</p>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>官方 <strong>66.1 Database File Layout</strong> 说明：数据目录下每个数据库对应 <code>base/&lt;dboid&gt;/</code> 一个子目录（<code>pg_default</code> 表空间内），共享目录放在 <code>global/</code>（<code>pg_global</code> 表空间）。</p>
+<p>每个表或索引对应一个以 <strong>relfilenode</strong>（通常是 OID）命名的文件：</p>
+<ul>
+<li>超过 1GB 会切成 <code>&lt;relfilenode&gt;.1</code>、<code>.2</code>……等段文件；</li>
+<li>伴随 <code>_fsm</code>（空闲空间映射）与 <code>_vm</code>（可见性映射）文件；</li>
+<li>TOAST 表、TOAST 索引各有自己的 relfilenode。</li>
+</ul>
+<p>官方 <strong>22.6 Tablespaces</strong> 说明：表空间就是「一个目录」，让不同对象落在不同磁盘上。表空间本身不存元数据，元数据在 <code>pg_tablespace</code> 里。</p>
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-为什么用-OID-命名"><a href="#1-为什么用-OID-命名" class="headerlink" title="1. 为什么用 OID 命名"></a>1. 为什么用 OID 命名</h3><p>用数字而非表名，避免文件系统对大小写、长度、特殊字符的限制，也让重命名表不需要移动文件。</p>
+<p><code>ALTER TABLE ... SET TABLESPACE</code> 或 <code>VACUUM FULL</code> 会<strong>重写</strong>文件，relfilenode 随之改变；单纯 <code>ALTER TABLE ... RENAME</code> 不会。</p>
+<h3 id="2-定位文件"><a href="#2-定位文件" class="headerlink" title="2. 定位文件"></a>2. 定位文件</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">SELECT</span> pg_relation_filepath<span class="token punctuation">(</span><span class="token string">'app.orders'</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token comment">-- 输出形如 base/16385/24576</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<p>结合 <code>SHOW data_directory</code> 就是完整路径。</p>
+<h3 id="3-表空间的真实用途"><a href="#3-表空间的真实用途" class="headerlink" title="3. 表空间的真实用途"></a>3. 表空间的真实用途</h3><ul>
+<li>把大表放到独立磁盘，避免与 WAL 抢 I&#x2F;O；</li>
+<li>把冷数据放到慢速大容量盘；</li>
+<li>容器环境里把 <code>pg_wal</code> 单独挂卷（严格说 WAL 不是表空间，但同理）。</li>
+</ul>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ol>
+<li><strong>磁盘告警排查</strong>：先定位到具体表；</li>
+<li><strong>冷热分层</strong>：历史分区移到慢盘表空间；</li>
+<li><strong>备份排除</strong>：临时表空间可以排除；</li>
+<li><strong>迁移实例</strong>：按表空间粒度搬迁更快。</li>
+</ol>
+<h2 id="六、示例代码-实操步骤"><a href="#六、示例代码-实操步骤" class="headerlink" title="六、示例代码&#x2F;实操步骤"></a>六、示例代码&#x2F;实操步骤</h2><h3 id="1-看库与表空间的对应"><a href="#1-看库与表空间的对应" class="headerlink" title="1. 看库与表空间的对应"></a>1. 看库与表空间的对应</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">SELECT</span> oid<span class="token punctuation">,</span> datname<span class="token punctuation">,</span> pg_tablespace_location<span class="token punctuation">(</span>dattablespace<span class="token punctuation">)</span> <span class="token keyword">AS</span> location
+<span class="token keyword">FROM</span> pg_database <span class="token keyword">ORDER</span> <span class="token keyword">BY</span> oid<span class="token punctuation">;</span>
+
+<span class="token keyword">SELECT</span> spcname<span class="token punctuation">,</span> pg_tablespace_location<span class="token punctuation">(</span>oid<span class="token punctuation">)</span> <span class="token keyword">AS</span> location <span class="token keyword">FROM</span> pg_tablespace<span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="2-定位一张表"><a href="#2-定位一张表" class="headerlink" title="2. 定位一张表"></a>2. 定位一张表</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">SELECT</span> c<span class="token punctuation">.</span>relname<span class="token punctuation">,</span>
+       c<span class="token punctuation">.</span>relfilenode<span class="token punctuation">,</span>
+       pg_relation_filepath<span class="token punctuation">(</span>c<span class="token punctuation">.</span>oid<span class="token punctuation">)</span> <span class="token keyword">AS</span> path<span class="token punctuation">,</span>
+       pg_size_pretty<span class="token punctuation">(</span>pg_total_relation_size<span class="token punctuation">(</span>c<span class="token punctuation">.</span>oid<span class="token punctuation">)</span><span class="token punctuation">)</span> <span class="token keyword">AS</span> total
+<span class="token keyword">FROM</span> pg_class c
+<span class="token keyword">JOIN</span> pg_namespace n <span class="token keyword">ON</span> n<span class="token punctuation">.</span>oid <span class="token operator">=</span> c<span class="token punctuation">.</span>relnamespace
+<span class="token keyword">WHERE</span> n<span class="token punctuation">.</span>nspname <span class="token operator">=</span> <span class="token string">'app'</span> <span class="token operator">AND</span> c<span class="token punctuation">.</span>relname <span class="token operator">=</span> <span class="token string">'orders'</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="3-找最占空间的-20-个对象"><a href="#3-找最占空间的-20-个对象" class="headerlink" title="3. 找最占空间的 20 个对象"></a>3. 找最占空间的 20 个对象</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">SELECT</span> n<span class="token punctuation">.</span>nspname <span class="token operator">||</span> <span class="token string">'.'</span> <span class="token operator">||</span> c<span class="token punctuation">.</span>relname <span class="token keyword">AS</span> obj<span class="token punctuation">,</span>
+       pg_size_pretty<span class="token punctuation">(</span>pg_total_relation_size<span class="token punctuation">(</span>c<span class="token punctuation">.</span>oid<span class="token punctuation">)</span><span class="token punctuation">)</span> <span class="token keyword">AS</span> total
+<span class="token keyword">FROM</span> pg_class c
+<span class="token keyword">JOIN</span> pg_namespace n <span class="token keyword">ON</span> n<span class="token punctuation">.</span>oid <span class="token operator">=</span> c<span class="token punctuation">.</span>relnamespace
+<span class="token keyword">WHERE</span> c<span class="token punctuation">.</span>relkind <span class="token operator">IN</span> <span class="token punctuation">(</span><span class="token string">'r'</span><span class="token punctuation">,</span><span class="token string">'m'</span><span class="token punctuation">,</span><span class="token string">'i'</span><span class="token punctuation">)</span>
+<span class="token keyword">ORDER</span> <span class="token keyword">BY</span> pg_total_relation_size<span class="token punctuation">(</span>c<span class="token punctuation">.</span>oid<span class="token punctuation">)</span> <span class="token keyword">DESC</span>
+<span class="token keyword">LIMIT</span> <span class="token number">20</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="4-建表空间并迁移"><a href="#4-建表空间并迁移" class="headerlink" title="4. 建表空间并迁移"></a>4. 建表空间并迁移</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">CREATE</span> <span class="token keyword">TABLESPACE</span> ts_cold LOCATION <span class="token string">'/data/pg_cold'</span><span class="token punctuation">;</span>
+<span class="token keyword">ALTER</span> <span class="token keyword">TABLE</span> app<span class="token punctuation">.</span>orders_2025 <span class="token keyword">SET</span> <span class="token keyword">TABLESPACE</span> ts_cold<span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<p>迁移会重写文件，期间持锁，务必安排在低峰。</p>
+<h2 id="七、常见坑"><a href="#七、常见坑" class="headerlink" title="七、常见坑"></a>七、常见坑</h2><ol>
+<li><strong>手动 <code>mv</code> 数据文件</strong>：必然损坏，必须用 SQL 命令；</li>
+<li><strong>以为 relfilenode 等于 OID</strong>：多数情况相等，但 <code>VACUUM FULL</code>、<code>SET TABLESPACE</code> 后会变；</li>
+<li><strong>表空间目录权限不对</strong>：实例启动失败；</li>
+<li><strong>删除表空间目录却没 <code>DROP TABLESPACE</code></strong>：元数据残留，启动报错；</li>
+<li><strong>把表空间建在临时挂载点</strong>：重启后目录消失，实例起不来；</li>
+<li><strong>按目录大小判断膨胀</strong>：段文件 + fsm + vm 都要算。</li>
+</ol>
+<h2 id="八、版本差异"><a href="#八、版本差异" class="headerlink" title="八、版本差异"></a>八、版本差异</h2><ul>
+<li><strong>PG18</strong>：<code>initdb</code> 默认开启数据校验和，页损坏可见性提升；</li>
+<li><strong>PG16</strong>：<code>pg_stat_io</code> 按 backend type 拆分，能看出 WAL 与数据文件的 I&#x2F;O 占比；</li>
+<li><strong>PG14</strong>：无布局变化。</li>
+</ul>
+<h2 id="九、课后小结"><a href="#九、课后小结" class="headerlink" title="九、课后小结"></a>九、课后小结</h2><ul>
+<li>库目录是 <code>base/&lt;dboid&gt;</code>，对象文件是 <code>&lt;relfilenode&gt;</code>；</li>
+<li>超 1GB 切段，另带 <code>_fsm</code>、<code>_vm</code>；</li>
+<li>表空间只是目录，元数据在 <code>pg_tablespace</code>；</li>
+<li>定位文件用 <code>pg_relation_filepath()</code>，不要猜。</li>
+</ul>
+<h2 id="十、思考题"><a href="#十、思考题" class="headerlink" title="十、思考题"></a>十、思考题</h2><ol>
+<li><p>重命名表会改变 relfilenode 吗？</p>
+<p><strong>参考回答</strong>：不会。重命名只改 <code>pg_class.relname</code>，文件仍指向同一个 relfilenode。会改变 relfilenode 的操作是那些「重写文件」的动作，例如 <code>VACUUM FULL</code>、<code>CLUSTER</code>、<code>ALTER TABLE ... SET TABLESPACE</code>。</p>
+</li>
+<li><p>为什么表空间不能跨实例共享？</p>
+<p><strong>参考回答</strong>：表空间里只有数据文件，对象的元信息（属于哪个库、哪个表、列定义）都在各库自己的系统目录里。另一个实例没有这些元数据，无法解释这些文件，所以不能直接挂载使用。</p>
+</li>
+<li><p>一个表 3.5GB，目录下会看到哪些文件？</p>
+<p><strong>参考回答</strong>：通常是一个基础文件加三个段文件（<code>.1</code>、<code>.2</code>、<code>.3</code>），每个 1GB，最后一段是剩余部分；此外还有 <code>_fsm</code> 与 <code>_vm</code> 两个附属文件，以及可能的 TOAST 表与索引文件。</p>
+</li>
+<li><p>磁盘被占满，第一步查什么？</p>
+<p><strong>参考回答</strong>：先按 <code>pg_total_relation_size</code> 排序找出最大对象，再看 <code>pg_ls_waldir()</code> 的 WAL 体积与归档是否堆积，最后看 <code>pg_stat_activity</code> 是否有长事务导致膨胀。三类原因（数据、WAL、膨胀）处理方式完全不同。</p>
+</li>
+</ol>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>66.1 Database File Layout：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/storage-file-layout.html">https://www.postgresql.org/docs/18/storage-file-layout.html</a></li>
+<li>22.6 Tablespaces：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/manage-ag-tablespaces.html">https://www.postgresql.org/docs/18/manage-ag-tablespaces.html</a></li>
+<li><code>pg_relation_filepath</code>：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/functions-admin.html">https://www.postgresql.org/docs/18/functions-admin.html</a></li>
+</ul>
+<p>上一篇：<a href="/2026/12/04/database/postgresql/pg-39-crash-recovery/">PG39 崩溃恢复</a> ｜ 下一篇：<a href="/2026/12/04/database/postgresql/pg-41-backup/">PG41 物理备份</a> ｜ <a href="/2026/11/14/database/postgresql/pg-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

@@ -1,0 +1,360 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>pg-56-权限模型 角色与 GRANT - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-12-06</span>
+  </div>
+
+  <h1 class="mb-title">pg-56-权限模型 角色与 GRANT</h1>
+  <div class="mb-sub">
+    分类：database · postgresql
+     ｜ 标签：PostgreSQL
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-postgresql"></div>
+
+<h1 id="权限模型：角色、属主、GRANT-与默认权限"><a href="#权限模型：角色、属主、GRANT-与默认权限" class="headerlink" title="权限模型：角色、属主、GRANT 与默认权限"></a>权限模型：角色、属主、GRANT 与默认权限</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/postgresql/pg-56-privileges.svg" alt="权限模型"></p>
+<p><em>三层门禁，少一层都进不来｜依据 PostgreSQL 18 文档 Chapter 21 Database Roles 与 GRANT 参考页自绘</em></p>
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>说清「角色」在 PG 里为什么既可以是用户又可以是组；</li>
+<li>记住三层门禁：连得上 → 进得去 schema → 动得了表；</li>
+<li>会用 <code>ALTER DEFAULT PRIVILEGES</code> 解决「新表默认没人能读」；</li>
+<li>知道预定义角色能省掉多少逐表授权。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><p>PG13（行级安全与权限骨架）、PG06（schema 与 search_path）、PG55（认证）。认证解决「你是谁」，这一篇解决「你能干什么」。</p>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>官方 <strong>Chapter 21 Database Roles</strong> 的第一句话就把概念统一了：PG 里没有独立的「用户」概念，<strong>角色（role）既能代表一个登录用户，也能代表一组权限</strong>。区别只在属性：带 <code>LOGIN</code> 的角色可以登录。</p>
+<p>角色属性（21.2 Role Attributes）：</p>
+<div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">属性</div><div class="grid-cell">作用</div></div><div class="grid-row"><div class="grid-cell"><code>LOGIN</code> &#x2F; <code>NOLOGIN</code></div><div class="grid-cell">能否建立会话</div></div><div class="grid-row"><div class="grid-cell"><code>SUPERUSER</code> &#x2F; <code>NOSUPERUSER</code></div><div class="grid-cell">是否绕过所有权限检查</div></div><div class="grid-row"><div class="grid-cell"><code>CREATEDB</code> &#x2F; <code>NOCREATEDB</code></div><div class="grid-cell">能否建库</div></div><div class="grid-row"><div class="grid-cell"><code>CREATEROLE</code> &#x2F; <code>NOCREATEROLE</code></div><div class="grid-cell">能否管理其它角色</div></div><div class="grid-row"><div class="grid-cell"><code>REPLICATION</code> &#x2F; <code>NOREPLICATION</code></div><div class="grid-cell">能否建立复制连接</div></div><div class="grid-row"><div class="grid-cell"><code>BYPASSRLS</code> &#x2F; <code>NOBYPASSRLS</code></div><div class="grid-cell">是否绕过行级安全</div></div><div class="grid-row"><div class="grid-cell"><code>INHERIT</code> &#x2F; <code>NOINHERIT</code></div><div class="grid-cell">是否自动继承所属角色的权限（默认 <code>INHERIT</code>）</div></div></div>
+
+<p>对象权限由 <code>GRANT</code> 授予，粒度到库、schema、表、列、序列、函数、类型：</p>
+<div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">对象</div><div class="grid-cell">可授权限</div></div><div class="grid-row"><div class="grid-cell">数据库</div><div class="grid-cell"><code>CONNECT</code>、<code>CREATE</code>、<code>TEMP</code></div></div><div class="grid-row"><div class="grid-cell">schema</div><div class="grid-cell"><code>USAGE</code>、<code>CREATE</code></div></div><div class="grid-row"><div class="grid-cell">表</div><div class="grid-cell"><code>SELECT</code>、<code>INSERT</code>、<code>UPDATE</code>、<code>DELETE</code>、<code>TRUNCATE</code>、<code>REFERENCES</code>、<code>TRIGGER</code></div></div><div class="grid-row"><div class="grid-cell">序列</div><div class="grid-cell"><code>USAGE</code>、<code>SELECT</code>、<code>UPDATE</code></div></div><div class="grid-row"><div class="grid-cell">函数</div><div class="grid-cell"><code>EXECUTE</code></div></div><div class="grid-row"><div class="grid-cell">类型 &#x2F; 域</div><div class="grid-cell"><code>USAGE</code></div></div></div>
+
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-三层门禁，缺一层都报错"><a href="#1-三层门禁，缺一层都报错" class="headerlink" title="1. 三层门禁，缺一层都报错"></a>1. 三层门禁，缺一层都报错</h3><p>第一层：能不能连上来（<code>pg_hba.conf</code> + 库的 <code>CONNECT</code>）；<br>第二层：能不能进 schema（<code>USAGE</code>）；<br>第三层：表上有没有对应权限（<code>SELECT</code> &#x2F; <code>INSERT</code> …）。</p>
+<p>三层报错信息完全不同：<code>permission denied for database</code>、<code>permission denied for schema</code>、<code>permission denied for table</code>。看到哪一句，就知道缺哪一层 —— 这是排障最快的入口。</p>
+<h3 id="2-属主与「隐式全权」"><a href="#2-属主与「隐式全权」" class="headerlink" title="2. 属主与「隐式全权」"></a>2. 属主与「隐式全权」</h3><p>建表的人就是属主。属主对自己对象的权限是<strong>隐含的</strong>：可以 <code>ALTER</code>、<code>DROP</code>、<code>GRANT</code>，不需要显式授予。所以「权限配了但还能改表」，往往是因为用的就是属主账号。</p>
+<h3 id="3-PUBLIC-是个特殊角色"><a href="#3-PUBLIC-是个特殊角色" class="headerlink" title="3. PUBLIC 是个特殊角色"></a>3. <code>PUBLIC</code> 是个特殊角色</h3><p><code>PUBLIC</code> 代表「所有角色」。默认情况下 <code>PUBLIC</code> 对新建 schema 有 <code>USAGE</code>，但<strong>PG15 起 <code>public</code> schema 的 <code>CREATE</code> 已从 <code>PUBLIC</code> 收回</strong> —— 普通用户不能再往 <code>public</code> 里随便建对象了，这是权限收紧的重要变化。</p>
+<h3 id="4-新对象不会自动继承权限"><a href="#4-新对象不会自动继承权限" class="headerlink" title="4. 新对象不会自动继承权限"></a>4. 新对象不会自动继承权限</h3><p><code>GRANT SELECT ON ALL TABLES IN SCHEMA app TO app_ro</code> 只对<strong>当下已存在</strong>的表生效。之后新建的表，默认只给属主权限。官方为此提供 <code>ALTER DEFAULT PRIVILEGES</code>：</p>
+<pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">ALTER</span> <span class="token keyword">DEFAULT</span> <span class="token keyword">PRIVILEGES</span> <span class="token keyword">FOR</span> ROLE migrator <span class="token operator">IN</span> <span class="token keyword">SCHEMA</span> app
+  <span class="token keyword">GRANT</span> <span class="token keyword">SELECT</span> <span class="token keyword">ON</span> <span class="token keyword">TABLES</span> <span class="token keyword">TO</span> app_ro<span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<p>注意 <code>FOR ROLE</code>：默认权限是<strong>按「创建者」记录</strong>的。谁建的表，就套用谁的默认权限设置，这一点最容易踩。</p>
+<h3 id="5-预定义角色"><a href="#5-预定义角色" class="headerlink" title="5. 预定义角色"></a>5. 预定义角色</h3><p>官方 21.5 提供了一批内置角色，直接 <code>GRANT</code> 就行：<code>pg_read_all_data</code>、<code>pg_write_all_data</code>、<code>pg_monitor</code>、<code>pg_read_all_settings</code>、<code>pg_signal_backend</code>、<code>pg_checkpoint</code>、<code>pg_maintain</code>、<code>pg_database_owner</code>。</p>
+<p>只读账号给 <code>pg_read_all_data</code>，比自己逐表 <code>GRANT SELECT</code> 稳得多 —— 它对新表也有效。</p>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ol>
+<li><strong>应用账号</strong>：只给 DML（<code>SELECT/INSERT/UPDATE/DELETE</code>）+ 序列 <code>USAGE</code>，不给 DDL；</li>
+<li><strong>迁移账号</strong>：给 schema <code>CREATE</code> 与表的 <code>ALTER</code> 权限，只在发布窗口使用；</li>
+<li><strong>只读报表</strong>：<code>GRANT pg_read_all_data TO bi_ro</code>；</li>
+<li><strong>多租户</strong>：一个租户一个 schema，用 <code>pg_database_owner</code> 让库主自管；</li>
+<li><strong>临时排障</strong>：<code>SET ROLE app</code> 切到目标角色验证权限，<code>RESET ROLE</code> 切回。</li>
+</ol>
+<h2 id="六、示例代码-实操步骤"><a href="#六、示例代码-实操步骤" class="headerlink" title="六、示例代码&#x2F;实操步骤"></a>六、示例代码&#x2F;实操步骤</h2><h3 id="1-建角色"><a href="#1-建角色" class="headerlink" title="1. 建角色"></a>1. 建角色</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">CREATE</span> ROLE app_ro NOLOGIN<span class="token punctuation">;</span>
+<span class="token keyword">CREATE</span> ROLE app_rw NOLOGIN<span class="token punctuation">;</span>
+<span class="token keyword">CREATE</span> ROLE app_login LOGIN PASSWORD <span class="token string">'S3cure-ChangeMe'</span> <span class="token operator">IN</span> ROLE app_rw<span class="token punctuation">;</span>
+
+<span class="token keyword">GRANT</span> app_ro <span class="token keyword">TO</span> app_rw<span class="token punctuation">;</span>   <span class="token comment">-- 读写角色同时具备只读权限</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p><code>IN ROLE</code> 与 <code>GRANT role TO role</code> 等价，前者在建角色时顺手完成。</p>
+<h3 id="2-三层授权"><a href="#2-三层授权" class="headerlink" title="2. 三层授权"></a>2. 三层授权</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 第一层：能连库</span>
+<span class="token keyword">GRANT</span> <span class="token keyword">CONNECT</span> <span class="token keyword">ON</span> <span class="token keyword">DATABASE</span> appdb <span class="token keyword">TO</span> app_rw<span class="token punctuation">;</span>
+<span class="token comment">-- 第二层：能进 schema</span>
+<span class="token keyword">GRANT</span> <span class="token keyword">USAGE</span> <span class="token keyword">ON</span> <span class="token keyword">SCHEMA</span> app <span class="token keyword">TO</span> app_rw<span class="token punctuation">;</span>
+<span class="token comment">-- 第三层：能读写表</span>
+<span class="token keyword">GRANT</span> <span class="token keyword">SELECT</span><span class="token punctuation">,</span> <span class="token keyword">INSERT</span><span class="token punctuation">,</span> <span class="token keyword">UPDATE</span><span class="token punctuation">,</span> <span class="token keyword">DELETE</span> <span class="token keyword">ON</span> <span class="token keyword">ALL</span> <span class="token keyword">TABLES</span> <span class="token operator">IN</span> <span class="token keyword">SCHEMA</span> app <span class="token keyword">TO</span> app_rw<span class="token punctuation">;</span>
+<span class="token keyword">GRANT</span> <span class="token keyword">USAGE</span><span class="token punctuation">,</span> <span class="token keyword">SELECT</span> <span class="token keyword">ON</span> <span class="token keyword">ALL</span> SEQUENCES <span class="token operator">IN</span> <span class="token keyword">SCHEMA</span> app <span class="token keyword">TO</span> app_rw<span class="token punctuation">;</span>
+<span class="token comment">-- 只读角色</span>
+<span class="token keyword">GRANT</span> <span class="token keyword">SELECT</span> <span class="token keyword">ON</span> <span class="token keyword">ALL</span> <span class="token keyword">TABLES</span> <span class="token operator">IN</span> <span class="token keyword">SCHEMA</span> app <span class="token keyword">TO</span> app_ro<span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="3-让新表自动带上权限"><a href="#3-让新表自动带上权限" class="headerlink" title="3. 让新表自动带上权限"></a>3. 让新表自动带上权限</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 由 migrator 建的表，自动给 app_rw / app_ro 授权</span>
+<span class="token keyword">ALTER</span> <span class="token keyword">DEFAULT</span> <span class="token keyword">PRIVILEGES</span> <span class="token keyword">FOR</span> ROLE migrator <span class="token operator">IN</span> <span class="token keyword">SCHEMA</span> app
+  <span class="token keyword">GRANT</span> <span class="token keyword">SELECT</span><span class="token punctuation">,</span> <span class="token keyword">INSERT</span><span class="token punctuation">,</span> <span class="token keyword">UPDATE</span><span class="token punctuation">,</span> <span class="token keyword">DELETE</span> <span class="token keyword">ON</span> <span class="token keyword">TABLES</span> <span class="token keyword">TO</span> app_rw<span class="token punctuation">;</span>
+<span class="token keyword">ALTER</span> <span class="token keyword">DEFAULT</span> <span class="token keyword">PRIVILEGES</span> <span class="token keyword">FOR</span> ROLE migrator <span class="token operator">IN</span> <span class="token keyword">SCHEMA</span> app
+  <span class="token keyword">GRANT</span> <span class="token keyword">SELECT</span> <span class="token keyword">ON</span> <span class="token keyword">TABLES</span> <span class="token keyword">TO</span> app_ro<span class="token punctuation">;</span>
+<span class="token keyword">ALTER</span> <span class="token keyword">DEFAULT</span> <span class="token keyword">PRIVILEGES</span> <span class="token keyword">FOR</span> ROLE migrator <span class="token operator">IN</span> <span class="token keyword">SCHEMA</span> app
+  <span class="token keyword">GRANT</span> <span class="token keyword">USAGE</span><span class="token punctuation">,</span> <span class="token keyword">SELECT</span> <span class="token keyword">ON</span> SEQUENCES <span class="token keyword">TO</span> app_rw<span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="4-查权限"><a href="#4-查权限" class="headerlink" title="4. 查权限"></a>4. 查权限</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 表级权限清单</span>
+<span class="token keyword">SELECT</span> grantee<span class="token punctuation">,</span> privilege_type <span class="token keyword">FROM</span> information_schema<span class="token punctuation">.</span>role_table_grants
+<span class="token keyword">WHERE</span> table_schema <span class="token operator">=</span> <span class="token string">'app'</span> <span class="token operator">AND</span> table_name <span class="token operator">=</span> <span class="token string">'orders'</span>
+<span class="token keyword">ORDER</span> <span class="token keyword">BY</span> grantee<span class="token punctuation">,</span> privilege_type<span class="token punctuation">;</span>
+
+<span class="token comment">-- 角色成员关系</span>
+<span class="token keyword">SELECT</span> r<span class="token punctuation">.</span>rolname <span class="token keyword">AS</span> role<span class="token punctuation">,</span> m<span class="token punctuation">.</span>rolname <span class="token keyword">AS</span> member
+<span class="token keyword">FROM</span> pg_auth_members am
+<span class="token keyword">JOIN</span> pg_roles r <span class="token keyword">ON</span> r<span class="token punctuation">.</span>oid <span class="token operator">=</span> am<span class="token punctuation">.</span>roleid
+<span class="token keyword">JOIN</span> pg_roles m <span class="token keyword">ON</span> m<span class="token punctuation">.</span>oid <span class="token operator">=</span> am<span class="token punctuation">.</span>member<span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="5-回收与转让"><a href="#5-回收与转让" class="headerlink" title="5. 回收与转让"></a>5. 回收与转让</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">REVOKE</span> <span class="token keyword">INSERT</span><span class="token punctuation">,</span> <span class="token keyword">UPDATE</span><span class="token punctuation">,</span> <span class="token keyword">DELETE</span> <span class="token keyword">ON</span> <span class="token keyword">ALL</span> <span class="token keyword">TABLES</span> <span class="token operator">IN</span> <span class="token keyword">SCHEMA</span> app <span class="token keyword">FROM</span> app_ro<span class="token punctuation">;</span>
+REASSIGN OWNED <span class="token keyword">BY</span> old_owner <span class="token keyword">TO</span> new_owner<span class="token punctuation">;</span>   <span class="token comment">-- 换属主</span>
+<span class="token keyword">DROP</span> OWNED <span class="token keyword">BY</span> old_owner<span class="token punctuation">;</span>                    <span class="token comment">-- 清掉它的对象与权限</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<p><code>REASSIGN OWNED</code> 只改属主，不改已有 <code>GRANT</code>；换人时要连 <code>GRANT</code> 一起梳理。</p>
+<h3 id="6-Java-侧怎么落地"><a href="#6-Java-侧怎么落地" class="headerlink" title="6. Java 侧怎么落地"></a>6. Java 侧怎么落地</h3><p>应用账号与迁移账号必须分开，连接串里不要出现 <code>postgres</code> 超级用户。Flyway&#x2F;Liquibase 用迁移账号，业务连接池用 DML 账号，这样「应用被注入」也改不了表结构。</p>
+<h2 id="七、常见坑"><a href="#七、常见坑" class="headerlink" title="七、常见坑"></a>七、常见坑</h2><ol>
+<li><strong>只授表权限，忘了 schema <code>USAGE</code></strong>：报 <code>permission denied for schema</code>；</li>
+<li><strong>忘了序列权限</strong>：<code>INSERT</code> 报 <code>permission denied for sequence</code>；</li>
+<li><strong><code>ALTER DEFAULT PRIVILEGES</code> 写错 <code>FOR ROLE</code></strong>：新表还是没权限；</li>
+<li><strong>用属主账号跑应用</strong>：应用能 <code>DROP TABLE</code>；</li>
+<li><strong>以为 <code>PUBLIC</code> 还能写 <code>public</code> schema</strong>：PG15 起不行了；</li>
+<li><strong><code>REVOKE</code> 忘了 <code>CASCADE</code></strong>：连带授权链断不干净，出现「回收了还能用」；</li>
+<li><strong><code>SET ROLE</code> 后没 <code>RESET ROLE</code></strong>：后续操作以错误身份执行。</li>
+</ol>
+<h2 id="八、版本差异"><a href="#八、版本差异" class="headerlink" title="八、版本差异"></a>八、版本差异</h2><ul>
+<li><strong>PG14 起</strong>：新增 <code>pg_read_all_data</code>、<code>pg_write_all_data</code>、<code>pg_database_owner</code>；</li>
+<li><strong>PG15 起</strong>：<code>public</code> schema 的 <code>CREATE</code> 从 <code>PUBLIC</code> 收回；<code>GRANT</code> 支持 <code>GRANTED BY</code>；</li>
+<li><strong>PG16 起</strong>：角色成员关系支持 <code>WITH ADMIN / WITH INHERIT / WITH SET</code> 选项，授权模型更细；</li>
+<li><strong>PG17 起</strong>：新增 <code>pg_maintain</code>，维护类操作（<code>VACUUM</code>&#x2F;<code>ANALYZE</code> 等）可以单独授权。</li>
+</ul>
+<h2 id="九、课后小结"><a href="#九、课后小结" class="headerlink" title="九、课后小结"></a>九、课后小结</h2><ul>
+<li>PG 里「用户」与「组」都是角色，靠属性区分；</li>
+<li>三层门禁：连库 → 进 schema → 表权限，报错逐层排查；</li>
+<li>属主对自己对象有隐含全权，别用属主跑应用；</li>
+<li><code>GRANT</code> 不作用于未来对象，新表靠 <code>ALTER DEFAULT PRIVILEGES</code>；</li>
+<li>预定义角色能省掉大量逐表授权。</li>
+</ul>
+<h2 id="十、思考题"><a href="#十、思考题" class="headerlink" title="十、思考题"></a>十、思考题</h2><ol>
+<li><p>为什么给了 <code>SELECT ON ALL TABLES</code> 还是读不到数据？</p>
+<p><strong>参考回答</strong>：很可能缺 schema 的 <code>USAGE</code>，或者连库权限（<code>CONNECT</code>）没给。权限是分层的：库 → schema → 表，任何一层缺失都会在对应位置报错，逐层排查最快。</p>
+</li>
+<li><p><code>ALTER DEFAULT PRIVILEGES</code> 为什么必须写清 <code>FOR ROLE</code>？</p>
+<p><strong>参考回答</strong>：默认权限按「创建对象的角色」记录。不写 <code>FOR ROLE</code> 时只对当前执行该语句的角色生效。如果表是迁移账号建的，而默认权限配在了 DBA 账号名下，新表依然没有授权。</p>
+</li>
+<li><p>属主账号能不能被 <code>REVOKE</code> 掉自己的权限？</p>
+<p><strong>参考回答</strong>：属主对对象的权限是隐含的，无法通过 <code>REVOKE</code> 剥夺。要限制它，只能换属主（<code>ALTER TABLE ... OWNER TO</code> &#x2F; <code>REASSIGN OWNED</code>），或者干脆不给应用属主身份。</p>
+</li>
+<li><p>为什么推荐「迁移账号」与「应用账号」分离？</p>
+<p><strong>参考回答</strong>：最小权限原则。应用只需要 DML，不应具备 DDL 能力；一旦应用被注入或出现 bug，破坏范围被限制在数据层面。DDL 集中在发布流程里，可审计、可回滚。</p>
+</li>
+</ol>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>Chapter 21 Database Roles：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/user-manag.html">https://www.postgresql.org/docs/18/user-manag.html</a></li>
+<li>21.2 Role Attributes：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/role-attributes.html">https://www.postgresql.org/docs/18/role-attributes.html</a></li>
+<li>21.3 Role Membership：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/role-membership.html">https://www.postgresql.org/docs/18/role-membership.html</a></li>
+<li>21.5 Predefined Roles：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/predefined-roles.html">https://www.postgresql.org/docs/18/predefined-roles.html</a></li>
+<li>GRANT 参考页：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/sql-grant.html">https://www.postgresql.org/docs/18/sql-grant.html</a></li>
+</ul>
+<p>上一篇：<a href="/2026/12/06/database/postgresql/pg-55-authentication/">PG55 认证</a> ｜ 下一篇：<a href="/2026/12/06/database/postgresql/pg-57-major-upgrade/">PG57 大版本升级</a> ｜ <a href="/2026/11/14/database/postgresql/pg-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

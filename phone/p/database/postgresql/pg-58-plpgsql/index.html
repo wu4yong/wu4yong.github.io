@@ -1,0 +1,402 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>pg-58-PLpgSQL 块结构与异常 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-12-07</span>
+  </div>
+
+  <h1 class="mb-title">pg-58-PLpgSQL 块结构与异常</h1>
+  <div class="mb-sub">
+    分类：database · postgresql
+     ｜ 标签：PostgreSQL
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-postgresql"></div>
+
+<h1 id="PL-pgSQL：块结构、异常与性能"><a href="#PL-pgSQL：块结构、异常与性能" class="headerlink" title="PL&#x2F;pgSQL：块结构、异常与性能"></a>PL&#x2F;pgSQL：块结构、异常与性能</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/postgresql/pg-58-plpgsql.svg" alt="PL&#x2F;pgSQL"></p>
+<p><em>每一段 PL&#x2F;pgSQL 都是一个块，异常也是块的一部分｜依据 PostgreSQL 18 文档 Chapter 41 PL&#x2F;pgSQL 自绘</em></p>
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>记住 PL&#x2F;pgSQL 的块结构：<code>[&lt;&lt;label&gt;&gt;] [DECLARE] BEGIN ... [EXCEPTION] END</code>；</li>
+<li>会说清 <code>SELECT INTO</code> 与 <code>STRICT</code>、<code>GET DIAGNOSTICS</code> 的用途；</li>
+<li>会用 <code>EXCEPTION</code> 捕获错误，并知道它的<strong>子事务代价</strong>；</li>
+<li>理解计划缓存机制，知道什么时候该用 <code>EXECUTE</code> 动态 SQL。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><p>PG13（权限与 <code>SECURITY DEFINER</code>）、PG36（序列化失败与重试）、PG20（<code>RETURNING</code>）。另外要熟悉基本 SQL。</p>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>官方 <strong>41.2 Structure of PL&#x2F;pgSQL</strong> 给出的骨架：</p>
+<pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token punctuation">[</span> <span class="token operator">&lt;&lt;</span>label<span class="token operator">>></span> <span class="token punctuation">]</span>
+<span class="token punctuation">[</span> <span class="token keyword">DECLARE</span>
+    declarations <span class="token punctuation">]</span>
+<span class="token keyword">BEGIN</span>
+    statements
+<span class="token punctuation">[</span> EXCEPTION
+    <span class="token keyword">WHEN</span> condition <span class="token punctuation">[</span> <span class="token operator">OR</span> condition <span class="token punctuation">.</span><span class="token punctuation">.</span><span class="token punctuation">.</span> <span class="token punctuation">]</span> <span class="token keyword">THEN</span>
+        handler_statements
+    <span class="token punctuation">.</span><span class="token punctuation">.</span><span class="token punctuation">.</span>
+<span class="token punctuation">]</span>
+<span class="token keyword">END</span> <span class="token punctuation">[</span> label <span class="token punctuation">]</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>三个必须记住的规则（均出自 41.2 &#x2F; 41.9）：</p>
+<ol>
+<li><strong>块可以嵌套</strong>，子块里声明的变量默认在外面不可见；</li>
+<li><strong><code>EXCEPTION</code> 子句一旦存在，块内的语句就运行在子事务里</strong>，出错时回滚到块开始处再执行处理器；</li>
+<li>处理器执行完后，<strong>块结束</strong>，不会回到出错那一行继续往下跑。</li>
+</ol>
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-声明与类型"><a href="#1-声明与类型" class="headerlink" title="1. 声明与类型"></a>1. 声明与类型</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">DECLARE</span>
+  v_id   orders<span class="token punctuation">.</span>id<span class="token operator">%</span><span class="token keyword">TYPE</span><span class="token punctuation">;</span>          <span class="token comment">-- 跟随列类型</span>
+  r_ord  orders<span class="token operator">%</span>ROWTYPE<span class="token punctuation">;</span>          <span class="token comment">-- 整行类型</span>
+  v_cnt  <span class="token keyword">bigint</span> :<span class="token operator">=</span> <span class="token number">0</span><span class="token punctuation">;</span>             <span class="token comment">-- 初始化</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p><code>%TYPE</code> 与 <code>%ROWTYPE</code> 的意义是：表结构变了，函数不用跟着改。官方 41.3.3 专门讲这个。</p>
+<h3 id="2-单行查询：INTO-与-STRICT"><a href="#2-单行查询：INTO-与-STRICT" class="headerlink" title="2. 单行查询：INTO 与 STRICT"></a>2. 单行查询：<code>INTO</code> 与 <code>STRICT</code></h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">SELECT</span> <span class="token operator">*</span> <span class="token keyword">INTO</span> r_ord <span class="token keyword">FROM</span> orders <span class="token keyword">WHERE</span> id <span class="token operator">=</span> p_id<span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span></span></code></pre>
+
+<ul>
+<li>查到 0 行：<code>INTO</code> 不报错，变量保持 <code>NULL</code> 或原值；</li>
+<li>查到多行：<code>INTO</code> 取第一行，<strong>不报错</strong>（容易掩盖数据问题）；</li>
+<li>加 <code>STRICT</code>：0 行或多行都抛 <code>NO_DATA_FOUND</code> &#x2F; <code>TOO_MANY_ROWS</code>。</li>
+</ul>
+<p>想要「必须恰好一行」，就一定要加 <code>STRICT</code>。</p>
+<h3 id="3-GET-DIAGNOSTICS-拿到影响行数"><a href="#3-GET-DIAGNOSTICS-拿到影响行数" class="headerlink" title="3. GET DIAGNOSTICS 拿到影响行数"></a>3. <code>GET DIAGNOSTICS</code> 拿到影响行数</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">UPDATE</span> orders <span class="token keyword">SET</span> <span class="token keyword">status</span> <span class="token operator">=</span> <span class="token string">'PAID'</span> <span class="token keyword">WHERE</span> id <span class="token operator">=</span> p_id<span class="token punctuation">;</span>
+GET DIAGNOSTICS v_cnt <span class="token operator">=</span> ROW_COUNT<span class="token punctuation">;</span>
+<span class="token keyword">IF</span> v_cnt <span class="token operator">=</span> <span class="token number">0</span> <span class="token keyword">THEN</span>
+  RAISE EXCEPTION <span class="token string">'order % not found'</span><span class="token punctuation">,</span> p_id <span class="token keyword">USING</span> ERRCODE <span class="token operator">=</span> <span class="token string">'P0002'</span><span class="token punctuation">;</span>
+<span class="token keyword">END</span> <span class="token keyword">IF</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>官方 41.5.5 Obtaining the Result Status 讲的就是这个。<code>FOUND</code> 变量也能判断，但它只反映「上一条 SQL 有没有影响&#x2F;返回行」，容易被中间的 <code>PERFORM</code> 覆盖。</p>
+<h3 id="4-异常块的真实成本"><a href="#4-异常块的真实成本" class="headerlink" title="4. 异常块的真实成本"></a>4. 异常块的真实成本</h3><p><code>EXCEPTION</code> 不是免费的：进入带 <code>EXCEPTION</code> 的块时，PG 会<strong>开一个子事务</strong>（内部用 subtransaction），每条语句都要承担额外开销。官方在 41.8 &#x2F; 41.9 与性能建议里都提示过：<strong>不要用异常做流程控制</strong>。</p>
+<p>典型的反例：</p>
+<pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 反例：用异常判断「是否存在」</span>
+<span class="token keyword">BEGIN</span>
+  <span class="token keyword">SELECT</span> <span class="token number">1</span> <span class="token keyword">INTO</span> v <span class="token keyword">FROM</span> orders <span class="token keyword">WHERE</span> id <span class="token operator">=</span> p_id<span class="token punctuation">;</span>
+EXCEPTION <span class="token keyword">WHEN</span> no_data_found <span class="token keyword">THEN</span>
+  <span class="token keyword">RETURN</span> <span class="token boolean">false</span><span class="token punctuation">;</span>
+<span class="token keyword">END</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>正确写法是 <code>SELECT EXISTS(...) INTO v;</code> 或加 <code>STRICT</code> 之外的显式判断。</p>
+<h3 id="5-计划缓存"><a href="#5-计划缓存" class="headerlink" title="5. 计划缓存"></a>5. 计划缓存</h3><p>官方 <strong>41.11.2 Plan Caching</strong>：PL&#x2F;pgSQL 函数里的静态 SQL 会被缓存执行计划，<strong>第一次执行时按当时的参数生成计划</strong>。数据分布变化后，缓存计划可能不再最优。<code>plan_cache_mode</code> 可以强制每次重新规划（<code>force_custom_plan</code>），代价是每次多一次规划开销。</p>
+<p>动态 SQL <code>EXECUTE</code> <strong>不进缓存</strong>，每次都是新计划 —— 这既是它的缺点，也是它绕开「参数嗅探」问题的手段。</p>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ol>
+<li><strong>批量状态流转</strong>：<code>FOR ... IN SELECT ... LOOP</code> + <code>UPDATE</code>，注意逐行开销；</li>
+<li><strong>数据校验与抛错</strong>：用 <code>RAISE ... USING ERRCODE</code> 给出业务错误码，应用侧能识别；</li>
+<li><strong>幂等写入</strong>：<code>INSERT ... ON CONFLICT DO NOTHING</code> + <code>GET DIAGNOSTICS</code>；</li>
+<li><strong>动态表名&#x2F;分区路由</strong>：<code>EXECUTE format(&#39;... %I&#39;, tbl) USING ...</code>；</li>
+<li><strong>迁移期兼容层</strong>：把复杂业务规则收进函数，减少应用侧往返。</li>
+</ol>
+<h2 id="六、示例代码-实操步骤"><a href="#六、示例代码-实操步骤" class="headerlink" title="六、示例代码&#x2F;实操步骤"></a>六、示例代码&#x2F;实操步骤</h2><h3 id="1-一个完整的函数"><a href="#1-一个完整的函数" class="headerlink" title="1. 一个完整的函数"></a>1. 一个完整的函数</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">CREATE</span> <span class="token operator">OR</span> <span class="token keyword">REPLACE</span> <span class="token keyword">FUNCTION</span> pay_order<span class="token punctuation">(</span>p_id <span class="token keyword">bigint</span><span class="token punctuation">,</span> p_amount <span class="token keyword">numeric</span><span class="token punctuation">)</span>
+<span class="token keyword">RETURNS</span> <span class="token keyword">text</span>
+<span class="token keyword">LANGUAGE</span> plpgsql
+<span class="token keyword">AS</span> $$
+<span class="token keyword">DECLARE</span>
+  v_status <span class="token keyword">text</span><span class="token punctuation">;</span>
+  v_cnt    <span class="token keyword">integer</span><span class="token punctuation">;</span>
+<span class="token keyword">BEGIN</span>
+  <span class="token keyword">SELECT</span> <span class="token keyword">status</span> <span class="token keyword">INTO</span> STRICT v_status <span class="token keyword">FROM</span> orders <span class="token keyword">WHERE</span> id <span class="token operator">=</span> p_id <span class="token keyword">FOR</span> <span class="token keyword">UPDATE</span><span class="token punctuation">;</span>
+  <span class="token keyword">IF</span> v_status <span class="token operator">&lt;></span> <span class="token string">'CREATED'</span> <span class="token keyword">THEN</span>
+    RAISE EXCEPTION <span class="token string">'order % in state %'</span><span class="token punctuation">,</span> p_id<span class="token punctuation">,</span> v_status
+      <span class="token keyword">USING</span> ERRCODE <span class="token operator">=</span> <span class="token string">'P0001'</span><span class="token punctuation">;</span>
+  <span class="token keyword">END</span> <span class="token keyword">IF</span><span class="token punctuation">;</span>
+
+  <span class="token keyword">UPDATE</span> orders <span class="token keyword">SET</span> <span class="token keyword">status</span> <span class="token operator">=</span> <span class="token string">'PAID'</span><span class="token punctuation">,</span> paid_amount <span class="token operator">=</span> p_amount <span class="token keyword">WHERE</span> id <span class="token operator">=</span> p_id<span class="token punctuation">;</span>
+  GET DIAGNOSTICS v_cnt <span class="token operator">=</span> ROW_COUNT<span class="token punctuation">;</span>
+  <span class="token keyword">IF</span> v_cnt <span class="token operator">&lt;></span> <span class="token number">1</span> <span class="token keyword">THEN</span>
+    RAISE EXCEPTION <span class="token string">'update affected % rows'</span><span class="token punctuation">,</span> v_cnt<span class="token punctuation">;</span>
+  <span class="token keyword">END</span> <span class="token keyword">IF</span><span class="token punctuation">;</span>
+
+  <span class="token keyword">RETURN</span> <span class="token string">'OK'</span><span class="token punctuation">;</span>
+EXCEPTION
+  <span class="token keyword">WHEN</span> no_data_found <span class="token keyword">THEN</span>
+    <span class="token keyword">RETURN</span> <span class="token string">'NOT_FOUND'</span><span class="token punctuation">;</span>
+<span class="token keyword">END</span><span class="token punctuation">;</span>
+$$<span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>注意 <code>FOR UPDATE</code>：并发下没有它，「查状态 → 改状态」之间会被别的会话插队（呼应 PG31）。</p>
+<h3 id="2-调用与观察"><a href="#2-调用与观察" class="headerlink" title="2. 调用与观察"></a>2. 调用与观察</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">SELECT</span> pay_order<span class="token punctuation">(</span><span class="token number">1001</span><span class="token punctuation">,</span> <span class="token number">99.00</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token keyword">SELECT</span> <span class="token operator">*</span> <span class="token keyword">FROM</span> orders <span class="token keyword">WHERE</span> id <span class="token operator">=</span> <span class="token number">1001</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<h3 id="3-动态-SQL"><a href="#3-动态-SQL" class="headerlink" title="3. 动态 SQL"></a>3. 动态 SQL</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">CREATE</span> <span class="token operator">OR</span> <span class="token keyword">REPLACE</span> <span class="token keyword">FUNCTION</span> count_rows<span class="token punctuation">(</span>p_table <span class="token keyword">text</span><span class="token punctuation">)</span> <span class="token keyword">RETURNS</span> <span class="token keyword">bigint</span>
+<span class="token keyword">LANGUAGE</span> plpgsql <span class="token keyword">AS</span> $$
+<span class="token keyword">DECLARE</span> v <span class="token keyword">bigint</span><span class="token punctuation">;</span>
+<span class="token keyword">BEGIN</span>
+  <span class="token keyword">EXECUTE</span> <span class="token function">format</span><span class="token punctuation">(</span><span class="token string">'SELECT count(*) FROM %I'</span><span class="token punctuation">,</span> p_table<span class="token punctuation">)</span> <span class="token keyword">INTO</span> v<span class="token punctuation">;</span>
+  <span class="token keyword">RETURN</span> v<span class="token punctuation">;</span>
+<span class="token keyword">END</span> $$<span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p><code>%I</code> 是标识符转义，<code>%L</code> 是字面量转义。<strong>拼接用户输入时只允许用 <code>format</code> + <code>%I/%L</code></strong>，不要用 <code>||</code>。</p>
+<h3 id="4-Java-侧怎么落地"><a href="#4-Java-侧怎么落地" class="headerlink" title="4. Java 侧怎么落地"></a>4. Java 侧怎么落地</h3><p>调用函数用 <code>CallableStatement</code> 或 <code>SELECT func(?)</code>：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">try</span> <span class="token punctuation">(</span><span class="token class-name">CallableStatement</span> cs <span class="token operator">=</span> conn<span class="token punctuation">.</span><span class="token function">prepareCall</span><span class="token punctuation">(</span><span class="token string">"&#123; ? = call pay_order(?, ?) &#125;"</span><span class="token punctuation">)</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+    cs<span class="token punctuation">.</span><span class="token function">registerOutParameter</span><span class="token punctuation">(</span><span class="token number">1</span><span class="token punctuation">,</span> <span class="token class-name">Types</span><span class="token punctuation">.</span><span class="token constant">VARCHAR</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    cs<span class="token punctuation">.</span><span class="token function">setLong</span><span class="token punctuation">(</span><span class="token number">2</span><span class="token punctuation">,</span> <span class="token number">1001</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    cs<span class="token punctuation">.</span><span class="token function">setBigDecimal</span><span class="token punctuation">(</span><span class="token number">3</span><span class="token punctuation">,</span> <span class="token keyword">new</span> <span class="token class-name">BigDecimal</span><span class="token punctuation">(</span><span class="token string">"99.00"</span><span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    cs<span class="token punctuation">.</span><span class="token function">execute</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token class-name">String</span> r <span class="token operator">=</span> cs<span class="token punctuation">.</span><span class="token function">getString</span><span class="token punctuation">(</span><span class="token number">1</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>遇到 <code>P0001</code> 这类自定义 <code>SQLSTATE</code>，在应用里映射成业务异常，而不是笼统的 <code>SQLException</code>。</p>
+<h2 id="七、常见坑"><a href="#七、常见坑" class="headerlink" title="七、常见坑"></a>七、常见坑</h2><ol>
+<li><strong><code>SELECT INTO</code> 不加 <code>STRICT</code></strong>：多行时静默取一行，数据问题被埋掉；</li>
+<li><strong>用 <code>EXCEPTION</code> 做存在性判断</strong>：子事务开销 + 掩盖真实错误；</li>
+<li><strong><code>EXCEPTION</code> 里再抛错</strong>：原始错误信息丢失，只剩新错误；</li>
+<li><strong>动态 SQL 用字符串拼接</strong>：SQL 注入；</li>
+<li><strong>函数默认 <code>VOLATILE</code></strong>：规划器不敢优化，能标 <code>STABLE</code> 就标；</li>
+<li><strong>循环里逐行 <code>UPDATE</code></strong>：几万行就是几万次往返，改用集合操作；</li>
+<li><strong><code>SECURITY DEFINER</code> 不设 <code>search_path</code></strong>：提权漏洞（PG13 讲过）。</li>
+</ol>
+<h2 id="八、版本差异"><a href="#八、版本差异" class="headerlink" title="八、版本差异"></a>八、版本差异</h2><ul>
+<li><strong>PG14 起</strong>：<code>RETURN</code> 可以出现在函数任意位置（早期只能在末尾）；</li>
+<li><strong>PG11 起</strong>：存储过程（<code>CREATE PROCEDURE</code>）引入，支持事务控制（PG60）；</li>
+<li><strong>PG18</strong>：<code>plpgsql</code> 的 <code>assert</code> 与错误上下文字段更完整（见 41.9.2），排查嵌套调用更方便；</li>
+<li><code>plan_cache_mode</code> 自 PG12 起可用，用于缓解「通用计划选错」。</li>
+</ul>
+<h2 id="九、课后小结"><a href="#九、课后小结" class="headerlink" title="九、课后小结"></a>九、课后小结</h2><ul>
+<li>一个 PL&#x2F;pgSQL 函数就是一个块，块可以嵌套；</li>
+<li><code>STRICT</code> 把「0 行&#x2F;多行」变成错误，是质量开关；</li>
+<li><code>GET DIAGNOSTICS ROW_COUNT</code> 比 <code>FOUND</code> 更可靠；</li>
+<li><code>EXCEPTION</code> 会开子事务，别拿它做流程控制；</li>
+<li>静态 SQL 走计划缓存，动态 SQL 每次重规划。</li>
+</ul>
+<h2 id="十、思考题"><a href="#十、思考题" class="headerlink" title="十、思考题"></a>十、思考题</h2><ol>
+<li><p><code>SELECT INTO</code> 查到 3 行会发生什么？</p>
+<p><strong>参考回答</strong>：不加 <code>STRICT</code> 时只取第一行，不报错，其余行被丢弃；加 <code>STRICT</code> 抛 <code>TOO_MANY_ROWS</code>。这正是生产 bug 的常见来源，所以「期望恰好一行」时必须用 <code>STRICT</code>。</p>
+</li>
+<li><p>为什么带 <code>EXCEPTION</code> 的函数在大批量循环里明显更慢？</p>
+<p><strong>参考回答</strong>：只要进入带 <code>EXCEPTION</code> 的块，就会开一个子事务，每条语句都要维护子事务状态（快照、资源属主等）。循环几十万次，这笔开销会远大于业务本身。</p>
+</li>
+<li><p>计划缓存为什么会「越跑越慢」？</p>
+<p><strong>参考回答</strong>：函数内静态 SQL 的计划在首次执行时生成，之后复用。如果数据分布或参数选择性变化，缓存计划可能从索引扫描退化为全表扫描，且不会自动重新规划。可以用 <code>plan_cache_mode = force_custom_plan</code> 或改写 SQL 缓解。</p>
+</li>
+<li><p>动态 SQL 里为什么不能用 <code>||</code> 拼表名？</p>
+<p><strong>参考回答</strong>：<code>||</code> 不做转义，用户输入可以闭合引号注入任意 SQL。<code>format()</code> 的 <code>%I</code> 会正确加引号并转义标识符，<code>%L</code> 用于字面量，配合 <code>USING</code> 传参才能真正隔离。</p>
+</li>
+</ol>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>Chapter 41 PL&#x2F;pgSQL：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/plpgsql.html">https://www.postgresql.org/docs/18/plpgsql.html</a></li>
+<li>41.2 Structure of PL&#x2F;pgSQL：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/plpgsql-structure.html">https://www.postgresql.org/docs/18/plpgsql-structure.html</a></li>
+<li>41.3 Declarations：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/plpgsql-declarations.html">https://www.postgresql.org/docs/18/plpgsql-declarations.html</a></li>
+<li>41.9 Errors and Messages：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/plpgsql-errors-and-messages.html">https://www.postgresql.org/docs/18/plpgsql-errors-and-messages.html</a></li>
+<li>41.11.2 Plan Caching：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/plpgsql-implementation.html#PLPGSQL-PLAN-CACHING">https://www.postgresql.org/docs/18/plpgsql-implementation.html#PLPGSQL-PLAN-CACHING</a></li>
+</ul>
+<p>上一篇：<a href="/2026/12/06/database/postgresql/pg-57-major-upgrade/">PG57 大版本升级</a> ｜ 下一篇：<a href="/2026/12/07/database/postgresql/pg-59-triggers/">PG59 触发器</a> ｜ <a href="/2026/11/14/database/postgresql/pg-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

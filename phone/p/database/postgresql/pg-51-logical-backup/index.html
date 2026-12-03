@@ -1,0 +1,349 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>pg-51-逻辑备份 pg_dump 与 pg_dumpall - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-12-06</span>
+  </div>
+
+  <h1 class="mb-title">pg-51-逻辑备份 pg_dump 与 pg_dumpall</h1>
+  <div class="mb-sub">
+    分类：database · postgresql
+     ｜ 标签：PostgreSQL
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-postgresql"></div>
+
+<h1 id="逻辑备份：pg-dump、pg-dumpall-与并行还原"><a href="#逻辑备份：pg-dump、pg-dumpall-与并行还原" class="headerlink" title="逻辑备份：pg_dump、pg_dumpall 与并行还原"></a>逻辑备份：pg_dump、pg_dumpall 与并行还原</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/postgresql/pg-51-logical-backup.svg" alt="逻辑备份"></p>
+<p><em>备份的是「重建语句」，不是数据文件｜依据 PostgreSQL 18 文档 25.1 SQL Dump 与 pg_dump &#x2F; pg_restore 参考页自绘</em></p>
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>说清 <code>pg_dump</code> 到底备份了什么、又不备份什么；</li>
+<li>会按场景选 <code>plain</code>、<code>-Fc</code>、<code>-Fd</code> 三种输出格式；</li>
+<li>知道并行还原的前提条件，不再对 <code>-j</code> 有误解；</li>
+<li>会用 <code>pg_dumpall --globals-only</code> 补上集群级对象。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><p>PG03（initdb 与实例）、PG06（库与 schema）。另外要知道：逻辑备份和 PG04 里的 <code>psql</code> 是同一类客户端程序，走正常连接与认证。</p>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>官方 <strong>25.1 SQL Dump</strong> 给出的定义是：逻辑备份就是生成一批 SQL 命令，把这些命令喂回服务器，就能把数据库恢复到导出时刻的状态。</p>
+<pre class="line-numbers language-none"><code class="language-none">pg_dump dbname &gt; dumpfile<span aria-hidden="true" class="line-numbers-rows"><span></span></span></code></pre>
+
+<p>原文里有三句话必须记住（都出自 25.1）：</p>
+<ol>
+<li><code>pg_dump</code> 的输出是<strong>内部一致</strong>的，代表它<strong>开始运行时</strong>那一刻的快照；</li>
+<li><code>pg_dump</code> 工作期间<strong>不阻塞</strong>数据库上的其它操作，除非那些操作本身需要排他锁（比如大部分 <code>ALTER TABLE</code>）；</li>
+<li><code>pg_dump</code> 需要对你导出的表有读权限，所以整库备份<strong>通常要用超级用户</strong>。</li>
+</ol>
+<p><code>pg_dump</code> 只处理<strong>一个数据库</strong>，而且<strong>不导出 role 和 tablespace</strong> —— 官方 25.1.2 明确说明，这两样属于集群级对象，由 <code>pg_dumpall</code> 负责。</p>
+<div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">工具</div><div class="grid-cell">范围</div><div class="grid-cell">含角色&#x2F;表空间</div><div class="grid-cell">还原方式</div></div><div class="grid-row"><div class="grid-cell"><code>pg_dump</code></div><div class="grid-cell">单个库</div><div class="grid-cell">否</div><div class="grid-cell"><code>psql -f</code> 或 <code>pg_restore</code></div></div><div class="grid-row"><div class="grid-cell"><code>pg_dumpall</code></div><div class="grid-cell">所有库 + 集群级对象</div><div class="grid-cell">是</div><div class="grid-cell"><code>psql -f</code></div></div><div class="grid-row"><div class="grid-cell"><code>pg_dumpall --globals-only</code></div><div class="grid-cell">只有角色与表空间</div><div class="grid-cell">是</div><div class="grid-cell"><code>psql -f</code></div></div></div>
+
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-为什么它「不阻塞」还能「一致」"><a href="#1-为什么它「不阻塞」还能「一致」" class="headerlink" title="1. 为什么它「不阻塞」还能「一致」"></a>1. 为什么它「不阻塞」还能「一致」</h3><p><code>pg_dump</code> 一开始就取一个快照，之后所有读取都基于这个快照。写操作照常进行，只是新产生的事务版本对这次备份不可见。</p>
+<p>代价是：这个快照会把旧版本（死元组）一直「钉住」，VACUUM 在备份结束前清理不掉它们。<strong>备份跑多久，膨胀就压多久</strong>（呼应 PG33）。</p>
+<h3 id="2-三种输出格式的差别"><a href="#2-三种输出格式的差别" class="headerlink" title="2. 三种输出格式的差别"></a>2. 三种输出格式的差别</h3><ul>
+<li><strong>plain</strong>（默认）：纯 SQL 文本，用 <code>psql -f</code> 灌回去，可以手工改；</li>
+<li><strong><code>-Fc</code></strong>（custom）：自定义归档，自带压缩，<code>pg_restore</code> 可以只挑某张表、某个 schema 还原；</li>
+<li><strong><code>-Fd</code></strong>（directory）：一个目录，每张表一个文件，<strong>这是唯一支持 <code>pg_restore -j</code> 并行还原的格式</strong>；</li>
+<li><strong><code>-Ft</code></strong>（tar）：归档成一个 tar，兼容老工具。</li>
+</ul>
+<h3 id="3-j-的真实限制"><a href="#3-j-的真实限制" class="headerlink" title="3. -j 的真实限制"></a>3. <code>-j</code> 的真实限制</h3><p><code>pg_restore -j N</code> 只对<strong>目录格式</strong>有效。很多教程写「<code>-Fc</code> 也能并行」，那是错的。<code>-Fc</code> 能选择性还原，但要并行，先转成目录格式或直接 <code>-Fd</code> 导出。</p>
+<h3 id="4-pg-dumpall-的不一致之处"><a href="#4-pg-dumpall-的不一致之处" class="headerlink" title="4. pg_dumpall 的不一致之处"></a>4. <code>pg_dumpall</code> 的不一致之处</h3><p>官方 25.1.2 有一句关键的提醒：<code>pg_dumpall</code> 的做法是「先建角色、表空间、空库，再对每个库调一次 <code>pg_dump</code>」。因此<strong>每个库自身一致，但库与库之间的快照并不同步</strong>。跨库有外键或业务一致要求的场景，别指望它给你一个全局一致的备份。</p>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ol>
+<li><strong>小库、要能改</strong>：<code>plain</code>，出问题直接看 SQL；</li>
+<li><strong>常规生产备份</strong>：<code>-Fc -Z6</code>，体积与还原速度平衡；</li>
+<li><strong>大库、要求快</strong>：<code>-Fd -j 8</code> 导出，还原时 <code>pg_restore -j 8</code>；</li>
+<li><strong>跨大版本迁移</strong>：<code>pg_dump</code> + 新版本 <code>pg_restore</code>（PG57 会讲，逻辑备份是唯一跨版本、跨架构的手段）；</li>
+<li><strong>只备角色</strong>：<code>pg_dumpall --globals-only</code>，配合每库的 <code>pg_dump</code>。</li>
+</ol>
+<h2 id="六、示例代码-实操步骤"><a href="#六、示例代码-实操步骤" class="headerlink" title="六、示例代码&#x2F;实操步骤"></a>六、示例代码&#x2F;实操步骤</h2><h3 id="1-三种格式各来一次"><a href="#1-三种格式各来一次" class="headerlink" title="1. 三种格式各来一次"></a>1. 三种格式各来一次</h3><pre class="line-numbers language-bash" data-language="bash"><code class="language-bash"><span class="token comment"># plain：人可读，可 psql -f</span>
+pg_dump <span class="token parameter variable">-h</span> <span class="token number">10.0</span>.0.11 <span class="token parameter variable">-U</span> postgres <span class="token parameter variable">-d</span> appdb <span class="token parameter variable">-f</span> appdb.sql
+
+<span class="token comment"># custom：压缩 + 选择性还原</span>
+pg_dump <span class="token parameter variable">-h</span> <span class="token number">10.0</span>.0.11 <span class="token parameter variable">-U</span> postgres <span class="token parameter variable">-d</span> appdb <span class="token parameter variable">-Fc</span> <span class="token parameter variable">-Z6</span> <span class="token parameter variable">-f</span> appdb.dump
+
+<span class="token comment"># directory：并行导出</span>
+pg_dump <span class="token parameter variable">-h</span> <span class="token number">10.0</span>.0.11 <span class="token parameter variable">-U</span> postgres <span class="token parameter variable">-d</span> appdb <span class="token parameter variable">-Fd</span> <span class="token parameter variable">-j</span> <span class="token number">8</span> <span class="token parameter variable">-f</span> /backup/appdb.dir<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="2-还原"><a href="#2-还原" class="headerlink" title="2. 还原"></a>2. 还原</h3><pre class="line-numbers language-bash" data-language="bash"><code class="language-bash"><span class="token comment"># plain</span>
+psql <span class="token parameter variable">-h</span> <span class="token number">10.0</span>.0.12 <span class="token parameter variable">-U</span> postgres <span class="token parameter variable">-d</span> appdb_new <span class="token parameter variable">-v</span> <span class="token assign-left variable">ON_ERROR_STOP</span><span class="token operator">=</span><span class="token number">1</span> <span class="token parameter variable">-f</span> appdb.sql
+
+<span class="token comment"># custom：只还原某张表，或整体并行（先转目录格式）</span>
+pg_restore <span class="token parameter variable">-h</span> <span class="token number">10.0</span>.0.12 <span class="token parameter variable">-U</span> postgres <span class="token parameter variable">-d</span> appdb_new <span class="token parameter variable">-t</span> orders appdb.dump
+pg_restore <span class="token parameter variable">-h</span> <span class="token number">10.0</span>.0.12 <span class="token parameter variable">-U</span> postgres <span class="token parameter variable">-d</span> appdb_new <span class="token parameter variable">-j</span> <span class="token number">8</span> /backup/appdb.dir<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p><code>-v ON_ERROR_STOP=1</code> 很重要：默认 <code>psql</code> 遇到错误会继续往下灌，等你发现时缺了半张表。</p>
+<h3 id="3-完整集群备份的标准姿势"><a href="#3-完整集群备份的标准姿势" class="headerlink" title="3. 完整集群备份的标准姿势"></a>3. 完整集群备份的标准姿势</h3><pre class="line-numbers language-bash" data-language="bash"><code class="language-bash"><span class="token comment"># 1) 角色与表空间</span>
+pg_dumpall <span class="token parameter variable">-h</span> <span class="token number">10.0</span>.0.11 <span class="token parameter variable">-U</span> postgres --globals-only <span class="token parameter variable">-f</span> globals.sql
+<span class="token comment"># 2) 每个库各来一次（可并行调度）</span>
+psql <span class="token parameter variable">-h</span> <span class="token number">10.0</span>.0.11 <span class="token parameter variable">-U</span> postgres <span class="token parameter variable">-Atc</span> <span class="token punctuation">\</span>
+  <span class="token string">"select datname from pg_database where not datistemplate"</span> <span class="token operator">|</span> <span class="token punctuation">\</span>
+  <span class="token function">xargs</span> -I<span class="token punctuation">&#123;</span><span class="token punctuation">&#125;</span> pg_dump <span class="token parameter variable">-h</span> <span class="token number">10.0</span>.0.11 <span class="token parameter variable">-U</span> postgres <span class="token parameter variable">-Fc</span> <span class="token parameter variable">-f</span> /backup/<span class="token punctuation">&#123;</span><span class="token punctuation">&#125;</span>.dump <span class="token punctuation">&#123;</span><span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="4-Java-侧怎么落地"><a href="#4-Java-侧怎么落地" class="headerlink" title="4. Java 侧怎么落地"></a>4. Java 侧怎么落地</h3><p>应用层不做备份，但要做两件事：一是把「备份失败」当成告警接入监控；二是迁移&#x2F;重建环境时，用 <code>pg_restore --list</code> 先看归档里有什么，再决定 <code>-t</code> &#x2F; <code>-n</code> 的还原范围。</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token comment">// 只做健康检查：备份文件是否可读、归档头是否完好</span>
+<span class="token class-name">Process</span> p <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">ProcessBuilder</span><span class="token punctuation">(</span><span class="token string">"pg_restore"</span><span class="token punctuation">,</span> <span class="token string">"--list"</span><span class="token punctuation">,</span> <span class="token string">"/backup/appdb.dump"</span><span class="token punctuation">)</span>
+        <span class="token punctuation">.</span><span class="token function">redirectErrorStream</span><span class="token punctuation">(</span><span class="token boolean">true</span><span class="token punctuation">)</span><span class="token punctuation">.</span><span class="token function">start</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<h2 id="七、常见坑"><a href="#七、常见坑" class="headerlink" title="七、常见坑"></a>七、常见坑</h2><ol>
+<li><strong>以为 <code>pg_dump</code> 备了角色</strong>：换库还原后应用连不上，因为 role 不存在；</li>
+<li><strong><code>-Fc</code> 上直接 <code>-j</code></strong>：报错或退化成单线程，因为并行只支持目录格式；</li>
+<li><strong>plain 还原不加 <code>ON_ERROR_STOP</code></strong>：错误被淹没，最后「备份是好的，数据是缺的」；</li>
+<li><strong>备份跑几小时不做检查</strong>：快照钉住死元组，磁盘被撑爆（PG33）；</li>
+<li><strong>在备库上 <code>pg_dump</code> 却期望最新数据</strong>：备库有复制延迟，快照也是延迟的；</li>
+<li><strong>把 dump 放同一块盘</strong>：盘坏了备份和库一起没。</li>
+</ol>
+<h2 id="八、版本差异"><a href="#八、版本差异" class="headerlink" title="八、版本差异"></a>八、版本差异</h2><ul>
+<li><strong>PG18</strong>：<code>pg_dump</code> 支持导出<strong>生成列的值</strong>（配合逻辑复制的新能力）；归档格式版本随大版本变化，<strong>新版本导出的 dump 不要指望旧版本 <code>pg_restore</code> 能读</strong>；</li>
+<li><strong>PG12 起</strong>：<code>pg_dump</code> 不再支持「并行导出单库」以外的老行为，<code>-j</code> 与 <code>-Fd</code> 绑定；</li>
+<li><strong>恢复端的 <code>pg_restore</code> 版本必须 ≥ 导出端</strong>，跨版本迁移要「用新版本工具备，也用新版本工具还」。</li>
+</ul>
+<h2 id="九、课后小结"><a href="#九、课后小结" class="headerlink" title="九、课后小结"></a>九、课后小结</h2><ul>
+<li>逻辑备份产出的是<strong>重建语句</strong>，跨版本、跨架构都能用；</li>
+<li><code>pg_dump</code> 一致性靠快照，不阻塞写入，但会钉住旧版本；</li>
+<li>三种格式：<code>plain</code> 可读、<code>-Fc</code> 可挑、<code>-Fd</code> 可并行；</li>
+<li>角色与表空间必须靠 <code>pg_dumpall --globals-only</code> 补齐；</li>
+<li>跨库快照不同步，是 <code>pg_dumpall</code> 的固有性质。</li>
+</ul>
+<h2 id="十、思考题"><a href="#十、思考题" class="headerlink" title="十、思考题"></a>十、思考题</h2><ol>
+<li><p>为什么 <code>pg_dump</code> 期间数据库「不阻塞」还「一致」？</p>
+<p><strong>参考回答</strong>：它在开始时取一个快照，后续读取都按这个快照判断可见性，写入照常进行但不影响这次读取的结果。所以对业务不产生锁等待，而导出内容对应开始那一刻的状态。</p>
+</li>
+<li><p><code>pg_dumpall</code> 备份出的多个库，能保证是同一时刻吗？</p>
+<p><strong>参考回答</strong>：不能。官方 25.1.2 说明它是逐个库调用 <code>pg_dump</code>，每个库自身一致，但库与库之间的快照不同步。需要全局一致时，只能停写或改用物理备份。</p>
+</li>
+<li><p>为什么大库导出后建议立刻 <code>VACUUM</code>？</p>
+<p><strong>参考回答</strong>：长时间运行的导出会持有一个老快照，使这段时间内产生的死元组无法被回收，表与索引会膨胀。导出结束后快照释放，再跑 VACUUM 才能把空间标记为可复用。</p>
+</li>
+<li><p>备份脚本要不要备份 <code>postgresql.conf</code> 与 <code>pg_hba.conf</code>？</p>
+<p><strong>参考回答</strong>：要。逻辑备份只含数据库内容，不含配置文件。灾难恢复时缺了 <code>pg_hba.conf</code>，实例起来了也连不上；缺了参数文件，性能与行为都会变。</p>
+</li>
+</ol>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>25.1 SQL Dump：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/backup-dump.html">https://www.postgresql.org/docs/18/backup-dump.html</a></li>
+<li>25.1.2 Using pg_dumpall：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/backup-dump.html#BACKUP-DUMP-ALL">https://www.postgresql.org/docs/18/backup-dump.html#BACKUP-DUMP-ALL</a></li>
+<li>25.1.3 Handling Large Databases：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/backup-dump.html#BACKUP-DUMP-LARGE">https://www.postgresql.org/docs/18/backup-dump.html#BACKUP-DUMP-LARGE</a></li>
+<li>pg_dump 参考页：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/app-pgdump.html">https://www.postgresql.org/docs/18/app-pgdump.html</a></li>
+<li>pg_restore 参考页：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/app-pgrestore.html">https://www.postgresql.org/docs/18/app-pgrestore.html</a></li>
+</ul>
+<p>上一篇：<a href="/2026/12/05/database/postgresql/pg-50-pgbouncer/">PG50 连接池 PgBouncer</a> ｜ 下一篇：<a href="/2026/12/06/database/postgresql/pg-52-pitr/">PG52 PITR</a> ｜ <a href="/2026/11/14/database/postgresql/pg-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

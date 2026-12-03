@@ -1,0 +1,338 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>pg-22-B-tree 索引 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-12-02</span>
+  </div>
+
+  <h1 class="mb-title">pg-22-B-tree 索引</h1>
+  <div class="mb-sub">
+    分类：database · postgresql
+     ｜ 标签：PostgreSQL
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-postgresql"></div>
+
+<h1 id="B-tree：默认索引能做什么、不能做什么"><a href="#B-tree：默认索引能做什么、不能做什么" class="headerlink" title="B-tree：默认索引能做什么、不能做什么"></a>B-tree：默认索引能做什么、不能做什么</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/postgresql/pg-22-btree.svg" alt="B-tree 结构"></p>
+<p><em>根页 → 内部页 → 叶页 → 堆行，以及两条边界｜依据 PostgreSQL 18 文档 11.2 Index Types 与 11.4 Indexes and ORDER BY 自绘</em></p>
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>说清 B-tree 的物理结构，知道一次索引查找读几页；</li>
+<li>列出 B-tree 能加速与不能加速的查询类型，判断「该建什么索引」而不是凭感觉建；</li>
+<li>知道复合索引的列顺序为什么重要，以及 PG18 的 skip scan 改变了什么。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><p>PG07（表与分区）、PG21（GIN 全文索引的对照）。会看 <code>EXPLAIN</code> 的基本输出。</p>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>官方 <strong>11.2 Index Types</strong> 描述 B-tree 是 PostgreSQL 的默认索引类型，支持等值与范围比较，也支持 <code>IS NULL</code>、<code>BETWEEN</code>、<code>IN</code>，并且<strong>在索引列顺序与 <code>ORDER BY</code> 一致时可直接提供有序输出</strong>。</p>
+<p>结构是分层的：根页 → 内部页 → 叶页。叶页之间以双向链表相连，所以索引扫描可以顺序前移或后退，也可以做 <code>ORDER BY ... DESC</code>。</p>
+<p>官方 <strong>11.4 Indexes and ORDER BY</strong> 进一步说明：只有当索引的排序规则（<code>ASC</code>&#x2F;<code>DESC</code>、<code>NULLS FIRST</code>&#x2F;<code>LAST</code>）与查询要求一致时，规划器才会省掉 <code>Sort</code> 节点。</p>
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-一次查找的成本"><a href="#1-一次查找的成本" class="headerlink" title="1. 一次查找的成本"></a>1. 一次查找的成本</h3><p>树高通常是 3～4 层：读根页（常驻缓存）→ 1～2 个内部页 → 1 个叶页 → 再回表读堆页。所以点查大约是「3 次缓存命中 + 1 次物理读」的量级。</p>
+<h3 id="2-复合索引的列顺序"><a href="#2-复合索引的列顺序" class="headerlink" title="2. 复合索引的列顺序"></a>2. 复合索引的列顺序</h3><p><code>(a, b)</code> 的索引可以服务 <code>a = ?</code>、<code>a = ? AND b = ?</code>、<code>a = ? ORDER BY b</code>，但<strong>不能</strong>高效服务只带 <code>b = ?</code> 的查询——因为索引按 <code>a</code> 先排，<code>b</code> 在每段 <code>a</code> 内才有序。</p>
+<p><strong>PG18 的 skip scan</strong>：当首列选择度很低（不同值很少）而后续列选择度高时，规划器可以「跳过」首列的每个不同值逐个探测，从而让 <code>WHERE b = ?</code> 也用上 <code>(a, b)</code> 索引。这是官方在 18 版新增的能力，不是所有场景都会生效。</p>
+<h3 id="3-叶页去重（PG13-起）"><a href="#3-叶页去重（PG13-起）" class="headerlink" title="3. 叶页去重（PG13 起）"></a>3. 叶页去重（PG13 起）</h3><p>重复键很多的索引会自动做 deduplication，把相同的键合并存放，显著减小体积。这个行为由 <code>deduplicate_items</code> 存储参数控制，默认 <code>on</code>。</p>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ol>
+<li><strong>主键&#x2F;唯一键</strong>：天然 B-tree；</li>
+<li><strong>外键列</strong>：一定要建，否则删除主表行时要全表扫子表；</li>
+<li><strong>时间范围查询</strong>：<code>(created_at)</code> 或 <code>(tenant_id, created_at)</code>；</li>
+<li><strong>排序分页</strong>：<code>ORDER BY created_at DESC LIMIT 20</code> 用同序索引可免排序。</li>
+</ol>
+<h2 id="六、示例代码-实操步骤"><a href="#六、示例代码-实操步骤" class="headerlink" title="六、示例代码&#x2F;实操步骤"></a>六、示例代码&#x2F;实操步骤</h2><h3 id="1-建表与索引"><a href="#1-建表与索引" class="headerlink" title="1. 建表与索引"></a>1. 建表与索引</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">CREATE</span> <span class="token keyword">TABLE</span> app<span class="token punctuation">.</span>articles <span class="token punctuation">(</span>
+  id         <span class="token keyword">bigint</span> GENERATED ALWAYS <span class="token keyword">AS</span> <span class="token keyword">IDENTITY</span> <span class="token keyword">PRIMARY</span> <span class="token keyword">KEY</span><span class="token punctuation">,</span>
+  tenant_id  <span class="token keyword">int</span> <span class="token operator">NOT</span> <span class="token boolean">NULL</span><span class="token punctuation">,</span>
+  title      <span class="token keyword">text</span> <span class="token operator">NOT</span> <span class="token boolean">NULL</span><span class="token punctuation">,</span>
+  <span class="token keyword">status</span>     <span class="token keyword">text</span> <span class="token operator">NOT</span> <span class="token boolean">NULL</span><span class="token punctuation">,</span>
+  created_at timestamptz <span class="token operator">NOT</span> <span class="token boolean">NULL</span> <span class="token keyword">DEFAULT</span> <span class="token function">now</span><span class="token punctuation">(</span><span class="token punctuation">)</span>
+<span class="token punctuation">)</span><span class="token punctuation">;</span>
+
+<span class="token keyword">CREATE</span> <span class="token keyword">INDEX</span> idx_articles_tenant_time <span class="token keyword">ON</span> app<span class="token punctuation">.</span>articles <span class="token punctuation">(</span>tenant_id<span class="token punctuation">,</span> created_at <span class="token keyword">DESC</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token keyword">CREATE</span> <span class="token keyword">INDEX</span> idx_articles_status <span class="token keyword">ON</span> app<span class="token punctuation">.</span>articles <span class="token punctuation">(</span><span class="token keyword">status</span><span class="token punctuation">)</span> <span class="token keyword">WHERE</span> <span class="token keyword">status</span> <span class="token operator">&lt;></span> <span class="token string">'deleted'</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="2-观察索引是否被使用"><a href="#2-观察索引是否被使用" class="headerlink" title="2. 观察索引是否被使用"></a>2. 观察索引是否被使用</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">EXPLAIN</span> <span class="token punctuation">(</span><span class="token keyword">ANALYZE</span><span class="token punctuation">,</span> BUFFERS<span class="token punctuation">)</span>
+<span class="token keyword">SELECT</span> id<span class="token punctuation">,</span> title <span class="token keyword">FROM</span> app<span class="token punctuation">.</span>articles
+<span class="token keyword">WHERE</span> tenant_id <span class="token operator">=</span> <span class="token number">7</span> <span class="token operator">AND</span> created_at <span class="token operator">>=</span> <span class="token function">now</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">-</span> <span class="token keyword">interval</span> <span class="token string">'7 days'</span>
+<span class="token keyword">ORDER</span> <span class="token keyword">BY</span> created_at <span class="token keyword">DESC</span>
+<span class="token keyword">LIMIT</span> <span class="token number">20</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>若出现 <code>Index Scan using idx_articles_tenant_time</code> 且没有 <code>Sort</code> 节点，说明列顺序与排序方向都对上了。</p>
+<h3 id="3-两种失效写法"><a href="#3-两种失效写法" class="headerlink" title="3. 两种失效写法"></a>3. 两种失效写法</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 失效：列上套函数</span>
+<span class="token keyword">EXPLAIN</span> <span class="token keyword">SELECT</span> <span class="token operator">*</span> <span class="token keyword">FROM</span> app<span class="token punctuation">.</span>articles <span class="token keyword">WHERE</span> <span class="token keyword">date</span><span class="token punctuation">(</span>created_at<span class="token punctuation">)</span> <span class="token operator">=</span> <span class="token keyword">date</span> <span class="token string">'2026-12-01'</span><span class="token punctuation">;</span>
+
+<span class="token comment">-- 有效：改成范围</span>
+<span class="token keyword">EXPLAIN</span> <span class="token keyword">SELECT</span> <span class="token operator">*</span> <span class="token keyword">FROM</span> app<span class="token punctuation">.</span>articles
+<span class="token keyword">WHERE</span> created_at <span class="token operator">>=</span> <span class="token string">'2026-12-01'</span> <span class="token operator">AND</span> created_at <span class="token operator">&lt;</span> <span class="token string">'2026-12-02'</span><span class="token punctuation">;</span>
+
+<span class="token comment">-- 失效：前缀模糊</span>
+<span class="token keyword">EXPLAIN</span> <span class="token keyword">SELECT</span> <span class="token operator">*</span> <span class="token keyword">FROM</span> app<span class="token punctuation">.</span>articles <span class="token keyword">WHERE</span> title <span class="token operator">LIKE</span> <span class="token string">'%PostgreSQL%'</span><span class="token punctuation">;</span>
+
+<span class="token comment">-- 有效：前缀匹配（需 C 排序规则或对应操作符类）</span>
+<span class="token keyword">EXPLAIN</span> <span class="token keyword">SELECT</span> <span class="token operator">*</span> <span class="token keyword">FROM</span> app<span class="token punctuation">.</span>articles <span class="token keyword">WHERE</span> title <span class="token operator">LIKE</span> <span class="token string">'PostgreSQL%'</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="Java-侧怎么落地"><a href="#Java-侧怎么落地" class="headerlink" title="Java 侧怎么落地"></a>Java 侧怎么落地</h3><ol>
+<li><strong>索引跟着查询走</strong>：先收集 TOP 慢 SQL，再按 <code>WHERE</code> + <code>ORDER BY</code> 组合设计索引；</li>
+<li><strong>别给每个列都建单列索引</strong>，复合索引覆盖更常见；</li>
+<li><strong>类型要对齐</strong>：Java 里 <code>Long</code> 传 <code>bigint</code>，别把数字当字符串传；</li>
+<li><strong>写多的表控制索引数量</strong>：每个索引都是一次额外的写入。</li>
+</ol>
+<h2 id="七、常见坑"><a href="#七、常见坑" class="headerlink" title="七、常见坑"></a>七、常见坑</h2><ol>
+<li><strong><code>LIKE &#39;%x%&#39;</code> 指望 B-tree</strong>：只能全表扫，需要 <code>pg_trgm</code> 的 GIN；</li>
+<li><strong>在列上做运算</strong>：<code>where(id + 1 = 5)</code> 直接失效；</li>
+<li><strong>隐式类型转换</strong>：<code>varchar</code> 列传 <code>bigint</code> 参数，索引可能失效；</li>
+<li><strong>复合索引顺序反了</strong>：只查第二列时用不上（PG18 前）；</li>
+<li><strong><code>ORDER BY</code> 方向混用</strong>：<code>(a ASC)</code> 索引无法直接服务 <code>ORDER BY a DESC, b ASC</code>；</li>
+<li><strong>小表也建一堆索引</strong>：几十行的表全表扫更快，索引只是负担。</li>
+</ol>
+<h2 id="八、版本差异"><a href="#八、版本差异" class="headerlink" title="八、版本差异"></a>八、版本差异</h2><ul>
+<li><strong>PG18</strong>：B-tree 支持 skip scan；</li>
+<li><strong>PG13</strong>：叶页去重（deduplication）；</li>
+<li><strong>PG11</strong>：<code>INCLUDE</code> 覆盖列。</li>
+</ul>
+<h2 id="九、课后小结"><a href="#九、课后小结" class="headerlink" title="九、课后小结"></a>九、课后小结</h2><ul>
+<li>B-tree 是分层有序结构，叶页带双向链表；</li>
+<li>等值、范围、前缀匹配、有序输出都能加速；</li>
+<li>复合索引按「最左前缀」工作，PG18 起 skip scan 缓解了部分场景；</li>
+<li>列上套函数、类型不一致、任意前缀模糊都会让索引失效。</li>
+</ul>
+<h2 id="十、思考题"><a href="#十、思考题" class="headerlink" title="十、思考题"></a>十、思考题</h2><ol>
+<li><p><code>(tenant_id, created_at)</code> 索引能服务 <code>WHERE created_at &gt; ?</code> 吗？</p>
+<p><strong>参考回答</strong>：PG18 之前基本不能——索引先按 <code>tenant_id</code> 分段，<code>created_at</code> 只在段内有序，要扫所有段。PG18 的 skip scan 在 <code>tenant_id</code> 不同值很少时可能生效，但更稳的做法是单独建 <code>(created_at)</code> 索引，或用 <code>(created_at, tenant_id)</code> 把高频过滤列放前面。</p>
+</li>
+<li><p>为什么外键列必须建索引？</p>
+<p><strong>参考回答</strong>：删除或更新主表被引用的行时，PG 需要检查子表是否有引用行，这个检查是「按外键列找子表行」。没有索引就得全表扫子表，大表上会直接把删除操作拖死。</p>
+</li>
+<li><p>索引里的 <code>INCLUDE</code> 与把它放进键列有什么区别？</p>
+<p><strong>参考回答</strong>：键列参与排序与唯一性判断，也占内部页的空间；<code>INCLUDE</code> 列只存在叶页，仅用于覆盖查询、避免回表。所以只为「少回表」而加的列应放 <code>INCLUDE</code>，为「过滤&#x2F;排序」而加的列必须放键列。</p>
+</li>
+<li><p>表只有几百行，还需要索引吗？</p>
+<p><strong>参考回答</strong>：通常不需要。全表扫一两个页就完成，索引反而多一次读和写入维护成本。规划器也会因为代价更低而选择顺序扫描，索引建了也用不上。</p>
+</li>
+</ol>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>11.2 Index Types：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/indexes-types.html">https://www.postgresql.org/docs/18/indexes-types.html</a></li>
+<li>11.4 Indexes and ORDER BY：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/indexes-ordering.html">https://www.postgresql.org/docs/18/indexes-ordering.html</a></li>
+<li>11.3 Multicolumn Indexes：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/indexes-multicolumn.html">https://www.postgresql.org/docs/18/indexes-multicolumn.html</a></li>
+<li>11.11 Index-Only Scans：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/indexes-index-only-scans.html">https://www.postgresql.org/docs/18/indexes-index-only-scans.html</a></li>
+</ul>
+<p>上一篇：<a href="/2026/12/03/database/postgresql/pg-21-fulltext-search/">PG21 全文检索</a> ｜ 下一篇：<a href="/2026/12/03/database/postgresql/pg-23-index-types/">PG23 四种索引类型</a> ｜ <a href="/2026/11/14/database/postgresql/pg-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

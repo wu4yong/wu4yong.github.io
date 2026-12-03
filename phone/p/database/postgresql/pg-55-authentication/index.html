@@ -1,0 +1,349 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>pg-55-认证 pg_hba 与 SCRAM - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-12-06</span>
+  </div>
+
+  <h1 class="mb-title">pg-55-认证 pg_hba 与 SCRAM</h1>
+  <div class="mb-sub">
+    分类：database · postgresql
+     ｜ 标签：PostgreSQL
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-postgresql"></div>
+
+<h1 id="认证：pg-hba-conf-的匹配顺序与-SCRAM"><a href="#认证：pg-hba-conf-的匹配顺序与-SCRAM" class="headerlink" title="认证：pg_hba.conf 的匹配顺序与 SCRAM"></a>认证：pg_hba.conf 的匹配顺序与 SCRAM</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/postgresql/pg-55-authentication.svg" alt="认证"></p>
+<p><em>首条命中即定论，顺序错了什么都白配｜依据 PostgreSQL 18 文档 Chapter 20 Client Authentication 自绘</em></p>
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>会说清 <code>pg_hba.conf</code> 五个字段各管什么；</li>
+<li>理解「首条匹配即定论」这条规则，并据此排布规则顺序；</li>
+<li>知道 <code>scram-sha-256</code> 与 <code>md5</code>、<code>password</code> 的本质差别；</li>
+<li>会改认证配置而不把自己锁在门外。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><p>PG03（实例与数据目录）、PG50（连接池的中转会带来认证问题）。另外 <code>pg_hba.conf</code> 与 <code>postgresql.conf</code> 在同一个数据目录下，改完都要 reload。</p>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>官方 <strong>Chapter 20 Client Authentication</strong> 规定：客户端连上来后，服务器按 <code>pg_hba.conf</code> 从上往下逐行比对，<strong>第一条匹配的记录决定用什么方式认证，后面的记录不再检查</strong>。</p>
+<p>一行有五个字段：</p>
+<pre class="line-numbers language-none"><code class="language-none"># type   database   user   address        auth-method
+host     appdb      app    10.0.0.0&#x2F;24    scram-sha-256
+hostssl  all        all    0.0.0.0&#x2F;0      scram-sha-256
+local    all        all                   peer<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">字段</div><div class="grid-cell">取值</div><div class="grid-cell">说明</div></div><div class="grid-row"><div class="grid-cell">type</div><div class="grid-cell"><code>local</code> &#x2F; <code>host</code> &#x2F; <code>hostssl</code> &#x2F; <code>hostnossl</code> &#x2F; <code>hostgssenc</code> &#x2F; <code>hostnogssenc</code></div><div class="grid-cell">连接通道</div></div><div class="grid-row"><div class="grid-cell">database</div><div class="grid-cell"><code>all</code> &#x2F; 列表 &#x2F; <code>replication</code> &#x2F; <code>sameuser</code></div><div class="grid-cell">目标库；复制连接写 <code>replication</code></div></div><div class="grid-row"><div class="grid-cell">user</div><div class="grid-cell"><code>all</code> &#x2F; 列表 &#x2F; <code>+角色</code> &#x2F; <code>@文件</code></div><div class="grid-cell">登录角色</div></div><div class="grid-row"><div class="grid-cell">address</div><div class="grid-cell">CIDR &#x2F; IP+掩码 &#x2F; 主机名 &#x2F; <code>samehost</code> &#x2F; <code>samenet</code></div><div class="grid-cell">仅 <code>host*</code> 类型有</div></div><div class="grid-row"><div class="grid-cell">auth-method</div><div class="grid-cell"><code>trust</code> &#x2F; <code>reject</code> &#x2F; <code>scram-sha-256</code> &#x2F; <code>md5</code> &#x2F; <code>password</code> &#x2F; <code>peer</code> &#x2F; <code>cert</code> &#x2F; <code>ldap</code> &#x2F; <code>pam</code> …</div><div class="grid-cell">认证方式</div></div></div>
+
+<p><code>password</code> 方式是<strong>明文</strong>传输口令（即便走 SSL，口令本身也没做挑战应答），<code>md5</code> 是旧式挑战应答，<code>scram-sha-256</code> 是当前默认且推荐的方案。</p>
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-为什么「顺序」比「内容」更容易出错"><a href="#1-为什么「顺序」比「内容」更容易出错" class="headerlink" title="1. 为什么「顺序」比「内容」更容易出错"></a>1. 为什么「顺序」比「内容」更容易出错</h3><p>匹配是<strong>短路</strong>的：如果第一行写了 <code>host all all 0.0.0.0/0 trust</code>，那么后面精心配的 <code>scram-sha-256</code> 永远不会被执行。这条规则官方写得很明确：第一条匹配的记录生效。</p>
+<p>所以正确顺序是「<strong>特例在前，通例在后</strong>」：先写具体的库&#x2F;角色&#x2F;网段，最后用一条兜底规则收口。</p>
+<h3 id="2-SCRAM-存的是什么"><a href="#2-SCRAM-存的是什么" class="headerlink" title="2. SCRAM 存的是什么"></a>2. SCRAM 存的是什么</h3><p><code>SCRAM-SHA-256</code> 不在服务器上保存口令明文，而是保存可以验证挑战应答的<strong>派生信息</strong>（salt、迭代次数、StoredKey、ServerKey），存在 <code>pg_authid.rolpassword</code> 里，形如 <code>SCRAM-SHA-256$4096:...</code>。</p>
+<p>这带来两个后果：</p>
+<ul>
+<li>即便拿到 <code>pg_authid</code>，也拿不到原始口令；</li>
+<li>但<strong>口令一旦用 <code>md5</code> 方式存过，就没法自动「升级」成 SCRAM</strong> —— 因为服务器手里只有 MD5 摘要，推不回去。必须让用户重设口令。</li>
+</ul>
+<h3 id="3-hostssl-与通道绑定"><a href="#3-hostssl-与通道绑定" class="headerlink" title="3. hostssl 与通道绑定"></a>3. <code>hostssl</code> 与通道绑定</h3><p><code>hostssl</code> 只接受 SSL 连接；配了 <code>scram-sha-256</code> 时，如果客户端支持通道绑定，可以用 <code>scram-sha-256-plus</code>，把认证和 TLS 会话绑定，防中间人。前提是 <code>ssl = on</code> 且证书配好。</p>
+<h3 id="4-改配置怎么不锁死自己"><a href="#4-改配置怎么不锁死自己" class="headerlink" title="4. 改配置怎么不锁死自己"></a>4. 改配置怎么不锁死自己</h3><p><code>reload</code> 不影响已经建立的会话。所以正确姿势是：<strong>保留一个已连上的会话不要断</strong>，改完 <code>pg_ctl reload</code>，用新连接测试；测试不通过就在老会话里改回去。<code>pg_hba_file_rules</code> 视图可以提前看规则有没有语法错误。</p>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ol>
+<li><strong>应用服务器固定网段</strong>：只允许该网段 + <code>scram-sha-256</code>；</li>
+<li><strong>DBA 本机</strong>：<code>local all all peer</code>，走操作系统用户映射；</li>
+<li><strong>复制账号</strong>：<code>host replication repl 10.0.0.0/24 scram-sha-256</code>（PG45 用过）；</li>
+<li><strong>云上白名单</strong>：<code>hostssl</code> + 具体 CIDR，兜底 <code>host all all all reject</code>；</li>
+<li><strong>禁止某些库被访问</strong>：在具体库上放一条 <code>reject</code> 规则，注意别被前面的 <code>all</code> 抢走。</li>
+</ol>
+<h2 id="六、示例代码-实操步骤"><a href="#六、示例代码-实操步骤" class="headerlink" title="六、示例代码&#x2F;实操步骤"></a>六、示例代码&#x2F;实操步骤</h2><h3 id="1-一份可用的配置骨架"><a href="#1-一份可用的配置骨架" class="headerlink" title="1. 一份可用的配置骨架"></a>1. 一份可用的配置骨架</h3><pre class="line-numbers language-none"><code class="language-none"># TYPE  DATABASE  USER  ADDRESS        METHOD
+local   all       all                  peer
+host    all       all   127.0.0.1&#x2F;32   scram-sha-256
+host    all       all   ::1&#x2F;128        scram-sha-256
+hostssl appdb     app   10.0.0.0&#x2F;24    scram-sha-256
+host    replication repl 10.0.0.0&#x2F;24   scram-sha-256
+host    all       all   all            reject<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>最后一行 <code>reject</code> 是显式收口：没匹配上的连接直接拒绝，而不是靠「没有规则」隐式拒绝。两种结果一样，但显式写法读得懂。</p>
+<h3 id="2-让口令以-SCRAM-存储"><a href="#2-让口令以-SCRAM-存储" class="headerlink" title="2. 让口令以 SCRAM 存储"></a>2. 让口令以 SCRAM 存储</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">SHOW</span> password_encryption<span class="token punctuation">;</span>              <span class="token comment">-- 期望 scram-sha-256</span>
+<span class="token keyword">SET</span> password_encryption <span class="token operator">=</span> <span class="token string">'scram-sha-256'</span><span class="token punctuation">;</span>
+<span class="token keyword">ALTER</span> ROLE app PASSWORD <span class="token string">'S3cure-ChangeMe'</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<p><code>pg_authid</code> 里能查到 <code>rolpassword</code> 以 <code>SCRAM-SHA-256$</code> 开头才算真的换过来了（普通用户查不到 <code>pg_authid</code>，用超级用户）。</p>
+<h3 id="3-校验与重载"><a href="#3-校验与重载" class="headerlink" title="3. 校验与重载"></a>3. 校验与重载</h3><pre class="line-numbers language-bash" data-language="bash"><code class="language-bash"><span class="token comment"># 语法与匹配预检（不依赖实际连接）</span>
+psql <span class="token parameter variable">-c</span> <span class="token string">"select line_number, type, database, user_name, address, auth_method, error from pg_hba_file_rules;"</span>
+<span class="token comment"># 重载</span>
+pg_ctl <span class="token parameter variable">-D</span> <span class="token variable">$PGDATA</span> reload<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="4-用-psql-验证"><a href="#4-用-psql-验证" class="headerlink" title="4. 用 psql 验证"></a>4. 用 psql 验证</h3><pre class="line-numbers language-bash" data-language="bash"><code class="language-bash">psql <span class="token string">"host=10.0.0.11 dbname=appdb user=app sslmode=require"</span> <span class="token parameter variable">-c</span> <span class="token string">"select current_user, inet_server_addr();"</span><span aria-hidden="true" class="line-numbers-rows"><span></span></span></code></pre>
+
+<p><code>sslmode=require</code> 能验证 <code>hostssl</code> 规则确实生效；连不上时，服务器日志里会写清楚「哪一行匹配了、用了什么方法」。</p>
+<h3 id="5-Java-侧怎么落地"><a href="#5-Java-侧怎么落地" class="headerlink" title="5. Java 侧怎么落地"></a>5. Java 侧怎么落地</h3><p>JDBC 必须显式开 SSL 并使用 SCRAM 支持较新的驱动：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token class-name">String</span> url <span class="token operator">=</span> <span class="token string">"jdbc:postgresql://10.0.0.11:5432/appdb?sslmode=require"</span><span class="token punctuation">;</span>
+<span class="token class-name">Properties</span> p <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">Properties</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+p<span class="token punctuation">.</span><span class="token function">setProperty</span><span class="token punctuation">(</span><span class="token string">"user"</span><span class="token punctuation">,</span> <span class="token string">"app"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+p<span class="token punctuation">.</span><span class="token function">setProperty</span><span class="token punctuation">(</span><span class="token string">"password"</span><span class="token punctuation">,</span> <span class="token class-name">System</span><span class="token punctuation">.</span><span class="token function">getenv</span><span class="token punctuation">(</span><span class="token string">"DB_PASSWORD"</span><span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>驱动版本过老（不支持 SCRAM）时，报错通常是 <code>The server requested SCRAM-based authentication, but no password was provided</code>，看起来像口令错，其实是协议不支持。</p>
+<h2 id="七、常见坑"><a href="#七、常见坑" class="headerlink" title="七、常见坑"></a>七、常见坑</h2><ol>
+<li><strong>通配规则写在最前面</strong>：后面的精细规则全部失效；</li>
+<li><strong>改了 <code>pg_hba.conf</code> 没 reload</strong>：新配置不生效；</li>
+<li><strong><code>host</code> 与 <code>hostssl</code> 混用</strong>：客户端没开 SSL 却匹配到 <code>hostssl</code>，表现为「没有匹配的规则」；</li>
+<li><strong>复制连接写了库名</strong>：复制连接必须在 database 字段写 <code>replication</code>；</li>
+<li><strong>老 <code>md5</code> 口令改不动</strong>：只能重设口令，服务器无法从 MD5 推导出 SCRAM；</li>
+<li><strong>用 <code>password</code> 明文方式</strong>：抓包即得口令；</li>
+<li><strong><code>pg_hba.conf</code> 写错把自己锁住</strong>：没有留活会话，只能改文件 + 重启救场。</li>
+</ol>
+<h2 id="八、版本差异"><a href="#八、版本差异" class="headerlink" title="八、版本差异"></a>八、版本差异</h2><ul>
+<li><strong>PG14 起</strong>：<code>password_encryption</code> 默认值改为 <code>scram-sha-256</code>，新口令默认用 SCRAM 存；</li>
+<li><strong>PG10 起</strong>：<code>pg_hba.conf</code> 支持 <code>pg_hba_file_rules</code> 视图检查；</li>
+<li><strong>PG18</strong>：支持 OAuth 认证（配合 OAuth validator 模块），<code>pg_hba.conf</code> 新增对应方法，企业统一身份的场景可用；</li>
+<li><code>md5</code> 方式仍可用，但官方文档已把它归入「不推荐」的旧方案。</li>
+</ul>
+<h2 id="九、课后小结"><a href="#九、课后小结" class="headerlink" title="九、课后小结"></a>九、课后小结</h2><ul>
+<li>认证是「逐行匹配、首条命中」，顺序决定结果；</li>
+<li>五个字段：type &#x2F; database &#x2F; user &#x2F; address &#x2F; auth-method；</li>
+<li><code>replication</code> 是复制连接在 database 字段的特殊取值；</li>
+<li>SCRAM 保存的是可验证的派生信息，MD5 口令只能重设；</li>
+<li>改 <code>pg_hba.conf</code> 只需 reload，但要留一条活会话自救。</li>
+</ul>
+<h2 id="十、思考题"><a href="#十、思考题" class="headerlink" title="十、思考题"></a>十、思考题</h2><ol>
+<li><p>为什么「第一条匹配」这条规则会让配置更难维护？</p>
+<p><strong>参考回答</strong>：规则之间存在隐式依赖：新增一条宽泛规则放在前面，会让后面所有更具体的规则变成死代码，而且不会有任何报错。维护时必须保持「特例在前、通例在后」，并定期用 <code>pg_hba_file_rules</code> 与实际连接做核对。</p>
+</li>
+<li><p>服务器上 <code>pg_authid</code> 里存的是口令本身吗？</p>
+<p><strong>参考回答</strong>：不是。<code>scram-sha-256</code> 存的是 salt、迭代次数与派生密钥等验证信息，无法反推原始口令。<code>md5</code> 存的是「口令 + 用户名」的 MD5 摘要，同样不可逆，但抗暴力能力弱。</p>
+</li>
+<li><p>客户端报「no pg_hba.conf entry for host …」，说明什么？</p>
+<p><strong>参考回答</strong>：说明没有任何一行规则匹配这次连接（主机&#x2F;库&#x2F;用户&#x2F;通道任一不匹配），不是口令错。要么补规则，要么检查 <code>type</code> 是否要求 SSL、<code>database</code> 是否写成了 <code>replication</code>。</p>
+</li>
+<li><p>为什么说认证只是第一道门？</p>
+<p><strong>参考回答</strong>：认证解决「你是谁」，之后还要看「你能干什么」：库的 <code>CONNECT</code>、schema 的 <code>USAGE</code>、表上的 <code>SELECT</code> 等权限，以及行级安全策略。认证通过不代表能读数据，这就是下一篇 PG56 的内容。</p>
+</li>
+</ol>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>Chapter 20 Client Authentication：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/client-authentication.html">https://www.postgresql.org/docs/18/client-authentication.html</a></li>
+<li>20.1 The pg_hba.conf File：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/auth-pg-hba-conf.html">https://www.postgresql.org/docs/18/auth-pg-hba-conf.html</a></li>
+<li>20.3 Authentication Methods：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/auth-methods.html">https://www.postgresql.org/docs/18/auth-methods.html</a></li>
+<li>20.5 Password Authentication：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/auth-password.html">https://www.postgresql.org/docs/18/auth-password.html</a></li>
+<li>pg_hba_file_rules 视图：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/view-pg-hba-file-rules.html">https://www.postgresql.org/docs/18/view-pg-hba-file-rules.html</a></li>
+</ul>
+<p>上一篇：<a href="/2026/12/06/database/postgresql/pg-54-param-management/">PG54 参数管理</a> ｜ 下一篇：<a href="/2026/12/06/database/postgresql/pg-56-privileges/">PG56 权限模型</a> ｜ <a href="/2026/11/14/database/postgresql/pg-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

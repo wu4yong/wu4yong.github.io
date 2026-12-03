@@ -1,0 +1,330 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>pg-38-WAL 与检查点 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-12-04</span>
+  </div>
+
+  <h1 class="mb-title">pg-38-WAL 与检查点</h1>
+  <div class="mb-sub">
+    分类：database · postgresql
+     ｜ 标签：PostgreSQL
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-postgresql"></div>
+
+<h1 id="WAL-与检查点：一次提交写了多少字节"><a href="#WAL-与检查点：一次提交写了多少字节" class="headerlink" title="WAL 与检查点：一次提交写了多少字节"></a>WAL 与检查点：一次提交写了多少字节</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/postgresql/pg-38-wal-checkpoint.svg" alt="WAL 与检查点"></p>
+<p><em>先写日志再写数据，检查点决定恢复起点｜依据 PostgreSQL 18 文档 Chapter 28 WAL 与检查点参数自绘</em></p>
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>说清 WAL 的写入链路：WAL buffer → 刷盘 → 提交可见；</li>
+<li>知道检查点在做什么，以及 <code>max_wal_size</code>、<code>checkpoint_timeout</code> 如何影响吞吐与恢复时间；</li>
+<li>理解 <code>wal_level</code> 与 <code>full_page_writes</code> 的取舍。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><p>PG37（页结构）。了解事务提交语义。</p>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>官方 <strong>Chapter 28 Write-Ahead Logging</strong> 的核心规则只有一句：<strong>数据文件的修改必须先写 WAL，WAL 记录落盘后，事务才算提交成功</strong>。</p>
+<p>写入链路：</p>
+<pre class="line-numbers language-none"><code class="language-none">事务修改 → 生成 WAL 记录 → 写入 WAL buffer → 提交时 flush 到 pg_wal
+        → 后台把脏页刷进数据文件（可以很晚）<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<p>官方 <strong>19.5 Write Ahead Log</strong> 列出关键参数：</p>
+<div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">参数</div><div class="grid-cell">默认</div><div class="grid-cell">作用</div></div><div class="grid-row"><div class="grid-cell"><code>wal_level</code></div><div class="grid-cell">replica</div><div class="grid-cell">记录详细程度，<code>logical</code> 才支持逻辑复制</div></div><div class="grid-row"><div class="grid-cell"><code>max_wal_size</code></div><div class="grid-cell">1GB</div><div class="grid-cell">触发检查点的 WAL 上限</div></div><div class="grid-row"><div class="grid-cell"><code>min_wal_size</code></div><div class="grid-cell">80MB</div><div class="grid-cell">保留的 WAL 下限</div></div><div class="grid-row"><div class="grid-cell"><code>checkpoint_timeout</code></div><div class="grid-cell">5min</div><div class="grid-cell">两次检查点的最大间隔</div></div><div class="grid-row"><div class="grid-cell"><code>checkpoint_completion_target</code></div><div class="grid-cell">0.9</div><div class="grid-cell">在间隔的多大比例内刷完脏页</div></div><div class="grid-row"><div class="grid-cell"><code>wal_buffers</code></div><div class="grid-cell">-1</div><div class="grid-cell">自动取 shared_buffers 的 1&#x2F;32，最大 16MB</div></div><div class="grid-row"><div class="grid-cell"><code>full_page_writes</code></div><div class="grid-cell">on</div><div class="grid-cell">检查点后首次修改整页写入 WAL</div></div></div>
+
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-一次提交到底写了多少"><a href="#1-一次提交到底写了多少" class="headerlink" title="1. 一次提交到底写了多少"></a>1. 一次提交到底写了多少</h3><p>WAL 记录本身只有几十到几百字节。但<strong>检查点之后第一次修改某个页</strong>时，因为 <code>full_page_writes = on</code>，要把整页 8KB 写进 WAL——这是 WAL 体积膨胀的主因，也是防止「页断裂」的必要代价。</p>
+<h3 id="2-检查点做两件事"><a href="#2-检查点做两件事" class="headerlink" title="2. 检查点做两件事"></a>2. 检查点做两件事</h3><ol>
+<li>把当前所有脏页刷到数据文件；</li>
+<li>在 WAL 里写检查点记录，并更新 <code>pg_control</code> 的 redo 位置。</li>
+</ol>
+<p>之后，比 redo 更早的 WAL 段就可以被回收或归档删除。</p>
+<h3 id="3-两个方向的权衡"><a href="#3-两个方向的权衡" class="headerlink" title="3. 两个方向的权衡"></a>3. 两个方向的权衡</h3><ul>
+<li>检查点<strong>太密</strong>：持续刷脏页，I&#x2F;O 压力大，吞吐下降；</li>
+<li>检查点<strong>太稀</strong>：WAL 堆积，崩溃恢复要重放的量变大，恢复时间变长。</li>
+</ul>
+<p><code>checkpoint_completion_target = 0.9</code> 的作用是把刷页摊平到整个间隔内，避免「到点猛刷」。</p>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ol>
+<li><strong>写入密集业务</strong>：<code>max_wal_size</code> 适当放大，减少检查点频率；</li>
+<li><strong>WAL 归档</strong>：<code>archive_mode = on</code> + <code>archive_command</code>，供 PITR 使用（PG52）；</li>
+<li><strong>逻辑复制</strong>：必须 <code>wal_level = logical</code>；</li>
+<li><strong>崩溃恢复敏感</strong>：控制 <code>max_wal_size</code>，别让最坏恢复时间失控。</li>
+</ol>
+<h2 id="六、示例代码-实操步骤"><a href="#六、示例代码-实操步骤" class="headerlink" title="六、示例代码&#x2F;实操步骤"></a>六、示例代码&#x2F;实操步骤</h2><h3 id="1-查看当前-WAL-状态"><a href="#1-查看当前-WAL-状态" class="headerlink" title="1. 查看当前 WAL 状态"></a>1. 查看当前 WAL 状态</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">SHOW</span> wal_level<span class="token punctuation">;</span>
+<span class="token keyword">SHOW</span> max_wal_size<span class="token punctuation">;</span>
+<span class="token keyword">SHOW</span> checkpoint_timeout<span class="token punctuation">;</span>
+
+<span class="token keyword">SELECT</span> <span class="token operator">*</span> <span class="token keyword">FROM</span> pg_stat_wal<span class="token punctuation">;</span>
+<span class="token keyword">SELECT</span> pg_current_wal_lsn<span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">,</span> pg_walfile_name<span class="token punctuation">(</span>pg_current_wal_lsn<span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="2-手动触发检查点并观察"><a href="#2-手动触发检查点并观察" class="headerlink" title="2. 手动触发检查点并观察"></a>2. 手动触发检查点并观察</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">CHECKPOINT</span><span class="token punctuation">;</span>
+<span class="token keyword">SELECT</span> redo_lsn<span class="token punctuation">,</span> checkpoint_time <span class="token keyword">FROM</span> pg_control_checkpoint<span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<h3 id="3-观察-WAL-生成速率"><a href="#3-观察-WAL-生成速率" class="headerlink" title="3. 观察 WAL 生成速率"></a>3. 观察 WAL 生成速率</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">SELECT</span> pg_size_pretty<span class="token punctuation">(</span><span class="token function">sum</span><span class="token punctuation">(</span>size<span class="token punctuation">)</span><span class="token punctuation">)</span> <span class="token keyword">FROM</span> pg_ls_waldir<span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span></span></code></pre>
+
+<p>前后隔一分钟再查一次，差值就是写入速率，用来判断 <code>max_wal_size</code> 是否合理。</p>
+<h3 id="4-故意制造整页写"><a href="#4-故意制造整页写" class="headerlink" title="4. 故意制造整页写"></a>4. 故意制造整页写</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 检查点后第一次更新会写整页</span>
+<span class="token keyword">CHECKPOINT</span><span class="token punctuation">;</span>
+<span class="token keyword">UPDATE</span> app<span class="token punctuation">.</span>orders <span class="token keyword">SET</span> amount <span class="token operator">=</span> amount <span class="token keyword">WHERE</span> id <span class="token operator">&lt;=</span> <span class="token number">100</span><span class="token punctuation">;</span>
+<span class="token keyword">SELECT</span> pg_current_wal_lsn<span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h2 id="七、常见坑"><a href="#七、常见坑" class="headerlink" title="七、常见坑"></a>七、常见坑</h2><ol>
+<li><strong><code>max_wal_size</code> 调到很小</strong>：检查点频繁，写吞吐骤降；</li>
+<li><strong>关掉 <code>full_page_writes</code> 图省事</strong>：崩溃时可能出现页断裂，数据损坏；</li>
+<li><strong>WAL 目录放在慢盘</strong>：提交延迟直接受它限制；</li>
+<li><strong>归档失败但不监控</strong>：<code>pg_wal</code> 无限增长直至磁盘满；</li>
+<li><strong>以为 <code>synchronous_commit = off</code> 就丢数据</strong>：只丢失「最近若干毫秒已提交但未刷盘」的事务；</li>
+<li><strong><code>wal_level</code> 改小后复制槽失效</strong>：逻辑复制直接不可用。</li>
+</ol>
+<h2 id="八、版本差异"><a href="#八、版本差异" class="headerlink" title="八、版本差异"></a>八、版本差异</h2><ul>
+<li><strong>PG18</strong>：AIO 子系统让脏页刷写更高效，检查点的 I&#x2F;O 抖动降低；</li>
+<li><strong>PG17</strong>：<code>pg_stat_io</code> 覆盖 WAL 写入统计；</li>
+<li><strong>PG14</strong>：<code>checkpoint_completion_target</code> 默认已是 0.9。</li>
+</ul>
+<h2 id="九、课后小结"><a href="#九、课后小结" class="headerlink" title="九、课后小结"></a>九、课后小结</h2><ul>
+<li>先写 WAL 再写数据，WAL 落盘才算提交；</li>
+<li>检查点 &#x3D; 刷脏页 + 记录 redo 位置；</li>
+<li><code>full_page_writes</code> 让 WAL 变大，但防止页断裂；</li>
+<li>检查点频率是「吞吐 vs 恢复时间」的权衡。</li>
+</ul>
+<h2 id="十、思考题"><a href="#十、思考题" class="headerlink" title="十、思考题"></a>十、思考题</h2><ol>
+<li><p>为什么提交只需要 WAL 落盘，数据页可以晚点刷？</p>
+<p><strong>参考回答</strong>：WAL 里已经记录了「怎么改」，即使数据页还没更新就崩溃，恢复时重放 WAL 也能得到相同结果。这就是 WAL 的意义：把随机的、分散的页写，转换成顺序的日志写，从而降低提交延迟。</p>
+</li>
+<li><p><code>full_page_writes = on</code> 为什么能防止页断裂？</p>
+<p><strong>参考回答</strong>：操作系统写 8KB 页不是原子操作，崩溃可能只写了半页。检查点后第一次修改某页时，WAL 里先记下整页镜像，恢复时用这份完整镜像覆盖损坏页，再重放后续增量修改，从而修复「半页」问题。</p>
+</li>
+<li><p><code>max_wal_size</code> 调大有什么副作用？</p>
+<p><strong>参考回答</strong>：检查点间隔变长，写吞吐更平稳，但崩溃后需要重放的 WAL 更多，恢复时间变长；同时磁盘上 WAL 占用更多空间。它本质上是「恢复时间」与「写入性能」的交换。</p>
+</li>
+<li><p>为什么 <code>checkpoint_completion_target</code> 要设成 0.9 而不是 1.0？</p>
+<p><strong>参考回答</strong>：设为 1.0 意味着要在整个间隔内均匀刷完，但下一次检查点可能提前到来（比如 WAL 增长过快），导致末尾堆积。留 10% 余量可以让刷页更平滑，避免检查点重叠。</p>
+</li>
+</ol>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>Chapter 28 Write-Ahead Logging：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/wal.html">https://www.postgresql.org/docs/18/wal.html</a></li>
+<li>28.5 WAL 配置：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/wal-configuration.html">https://www.postgresql.org/docs/18/wal-configuration.html</a></li>
+<li>19.5 Write Ahead Log 参数：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/runtime-config-wal.html">https://www.postgresql.org/docs/18/runtime-config-wal.html</a></li>
+</ul>
+<p>上一篇：<a href="/2026/12/04/database/postgresql/pg-37-page-toast/">PG37 页与 TOAST</a> ｜ 下一篇：<a href="/2026/12/04/database/postgresql/pg-39-crash-recovery/">PG39 崩溃恢复</a> ｜ <a href="/2026/11/14/database/postgresql/pg-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

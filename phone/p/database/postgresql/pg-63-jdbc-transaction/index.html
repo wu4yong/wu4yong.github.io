@@ -1,0 +1,365 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>pg-63-JDBC 与事务边界 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-12-08</span>
+  </div>
+
+  <h1 class="mb-title">pg-63-JDBC 与事务边界</h1>
+  <div class="mb-sub">
+    分类：database · postgresql
+     ｜ 标签：PostgreSQL
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-postgresql"></div>
+
+<h1 id="JDBC-与事务边界：autocommit-与连接池的坑"><a href="#JDBC-与事务边界：autocommit-与连接池的坑" class="headerlink" title="JDBC 与事务边界：autocommit 与连接池的坑"></a>JDBC 与事务边界：autocommit 与连接池的坑</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/postgresql/pg-63-jdbc-transaction.svg" alt="JDBC 与事务边界"></p>
+<p><em>事务边界由应用画，数据库只负责执行｜工程结论为主，接口行为以 JDBC 规范与 PostgreSQL JDBC 驱动文档为准</em></p>
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>说清 <code>autoCommit = true</code> 时每条语句各自成一个事务意味着什么；</li>
+<li>会正确划事务边界：Service 层开、Dao 层不碰；</li>
+<li>知道 <code>setFetchSize</code>、<code>prepareThreshold</code>、<code>SET LOCAL</code> 在 PG 上的实际行为；</li>
+<li>明白连接池与事务的耦合点：归还前必须回到干净状态。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><p>PG30（MVCC）、PG50（连接池）、PG54（<code>SET</code> 与 <code>SET LOCAL</code>）。这一篇把前面的事务与参数知识落到 Java 代码上。</p>
+<h2 id="三、理论讲解（官方定义-规范）"><a href="#三、理论讲解（官方定义-规范）" class="headerlink" title="三、理论讲解（官方定义 + 规范）"></a>三、理论讲解（官方定义 + 规范）</h2><p><strong>JDBC 规范</strong>规定：<code>Connection</code> 默认 <code>autoCommit = true</code>，此时<strong>每条语句提交为一个独立事务</strong>；调用 <code>setAutoCommit(false)</code> 后，事务在显式 <code>commit()</code> &#x2F; <code>rollback()</code> 或关闭连接时结束。</p>
+<p><strong>PostgreSQL JDBC 驱动（pgjdbc）</strong> 的几个关键行为（见其官方文档）：</p>
+<ul>
+<li>默认走扩展查询协议，<code>PreparedStatement</code> 在 <code>prepareThreshold</code>（默认 5）次执行后转为服务端预编译；</li>
+<li><code>setFetchSize(n)</code> 只有在 <strong><code>autoCommit = false</code></strong> 且结果集为 <code>TYPE_FORWARD_ONLY</code> 时才走游标分批取，否则一次性读全量；</li>
+<li><code>Connection.setTransactionIsolation()</code> 映射到 <code>SET SESSION CHARACTERISTICS</code> 或语句级 <code>BEGIN ISOLATION LEVEL ...</code>，具体取决于是「事务开始前」还是「事务中」调用。</li>
+</ul>
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-autoCommit-true-的真实代价"><a href="#1-autoCommit-true-的真实代价" class="headerlink" title="1. autoCommit = true 的真实代价"></a>1. <code>autoCommit = true</code> 的真实代价</h3><p>一个「读 A → 判断 → 写 B」的业务，在 <code>autoCommit = true</code> 下是两个事务：</p>
+<ul>
+<li>读 A 的快照与写 B 的快照不同；</li>
+<li>中间可能被别的会话改掉；</li>
+<li>出错时无法回滚 A 的读（读不用回滚，但业务上「读到的判断」已经失效）。</li>
+</ul>
+<p>这就是「明明加了锁还是不生效」的常见原因：锁在事务 A 里释放了，写发生在事务 B。</p>
+<h3 id="2-事务边界该画在哪"><a href="#2-事务边界该画在哪" class="headerlink" title="2. 事务边界该画在哪"></a>2. 事务边界该画在哪</h3><p>工程结论（非官方原文）：<strong>事务边界画在 Service 方法上</strong>，一个业务用例一个事务；Dao&#x2F;Repository 只负责执行 SQL，不 <code>commit</code>、不 <code>setAutoCommit</code>。这样「事务」与「业务操作」一一对应，出问题能对着用例回滚。</p>
+<p>反面模式：Dao 里 <code>setAutoCommit(false)</code>、Service 里 <code>commit()</code>；或者用 <code>@Transactional</code> 又手工 <code>commit()</code>。</p>
+<h3 id="3-连接池里的事务残留"><a href="#3-连接池里的事务残留" class="headerlink" title="3. 连接池里的事务残留"></a>3. 连接池里的事务残留</h3><p>连接归还池时，必须保证：</p>
+<ul>
+<li>事务已结束（<code>commit</code> &#x2F; <code>rollback</code>，或连接被关闭时驱动自动回滚）；</li>
+<li>会话级设置已复位（<code>SET</code> 的东西会留在连接上，<code>SET LOCAL</code> 不会）；</li>
+<li>未关闭的 <code>ResultSet</code> &#x2F; <code>Statement</code> 已关闭（否则游标与锁可能挂着）。</li>
+</ul>
+<p>HikariCP 默认会执行 <code>rollback</code> 并重置 <code>autoCommit</code>，但<strong>不会</strong>帮你复位 <code>SET</code> 改过的参数。</p>
+<h3 id="4-长事务与-idle-in-transaction"><a href="#4-长事务与-idle-in-transaction" class="headerlink" title="4. 长事务与 idle in transaction"></a>4. 长事务与 <code>idle in transaction</code></h3><p>应用忘记 <code>commit</code>，连接就停在 <code>idle in transaction</code>。它持有快照，压住 <code>oldest xmin</code>，VACUUM 清不掉死元组（PG33&#x2F;PG34）。PG 侧可以用 <code>idle_in_transaction_session_timeout</code> 兜底，但它只是「杀掉」，不能替代正确的边界管理。</p>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ol>
+<li><strong>下单</strong>：扣库存 + 写订单 + 写流水，一个事务；</li>
+<li><strong>批量导入</strong>：分批提交（每 1000 条一个事务），避免长事务；</li>
+<li><strong>只读报表</strong>：<code>autoCommit = true</code> + 大 <code>fetchSize</code>（但要走游标需 <code>false</code>）；</li>
+<li><strong>重试场景</strong>：事务必须整体重来，不能在中间 <code>savepoint</code> 之后继续（PG36）；</li>
+<li><strong>多数据源</strong>：跨库写没有原子性，别用「两个 <code>@Transactional</code>」假装有。</li>
+</ol>
+<h2 id="六、示例代码-实操步骤"><a href="#六、示例代码-实操步骤" class="headerlink" title="六、示例代码&#x2F;实操步骤"></a>六、示例代码&#x2F;实操步骤</h2><h3 id="1-正确的事务边界"><a href="#1-正确的事务边界" class="headerlink" title="1. 正确的事务边界"></a>1. 正确的事务边界</h3><pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">public</span> <span class="token keyword">void</span> <span class="token function">placeOrder</span><span class="token punctuation">(</span><span class="token keyword">long</span> orderId<span class="token punctuation">,</span> <span class="token keyword">long</span> skuId<span class="token punctuation">,</span> <span class="token keyword">int</span> qty<span class="token punctuation">)</span> <span class="token keyword">throws</span> <span class="token class-name">SQLException</span> <span class="token punctuation">&#123;</span>
+    <span class="token keyword">try</span> <span class="token punctuation">(</span><span class="token class-name">Connection</span> conn <span class="token operator">=</span> dataSource<span class="token punctuation">.</span><span class="token function">getConnection</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+        conn<span class="token punctuation">.</span><span class="token function">setAutoCommit</span><span class="token punctuation">(</span><span class="token boolean">false</span><span class="token punctuation">)</span><span class="token punctuation">;</span>                 <span class="token comment">// 边界开始</span>
+        <span class="token keyword">try</span> <span class="token punctuation">&#123;</span>
+            orderDao<span class="token punctuation">.</span><span class="token function">insert</span><span class="token punctuation">(</span>conn<span class="token punctuation">,</span> orderId<span class="token punctuation">,</span> skuId<span class="token punctuation">,</span> qty<span class="token punctuation">)</span><span class="token punctuation">;</span>
+            stockDao<span class="token punctuation">.</span><span class="token function">decrease</span><span class="token punctuation">(</span>conn<span class="token punctuation">,</span> skuId<span class="token punctuation">,</span> qty<span class="token punctuation">)</span><span class="token punctuation">;</span>   <span class="token comment">// 失败会抛，走回滚</span>
+            conn<span class="token punctuation">.</span><span class="token function">commit</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token punctuation">&#125;</span> <span class="token keyword">catch</span> <span class="token punctuation">(</span><span class="token class-name">SQLException</span> e<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+            conn<span class="token punctuation">.</span><span class="token function">rollback</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+            <span class="token keyword">throw</span> e<span class="token punctuation">;</span>
+        <span class="token punctuation">&#125;</span> <span class="token keyword">finally</span> <span class="token punctuation">&#123;</span>
+            conn<span class="token punctuation">.</span><span class="token function">setAutoCommit</span><span class="token punctuation">(</span><span class="token boolean">true</span><span class="token punctuation">)</span><span class="token punctuation">;</span>              <span class="token comment">// 归还前复位</span>
+        <span class="token punctuation">&#125;</span>
+    <span class="token punctuation">&#125;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="2-批次提交"><a href="#2-批次提交" class="headerlink" title="2. 批次提交"></a>2. 批次提交</h3><pre class="line-numbers language-java" data-language="java"><code class="language-java">conn<span class="token punctuation">.</span><span class="token function">setAutoCommit</span><span class="token punctuation">(</span><span class="token boolean">false</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token keyword">int</span> i <span class="token operator">=</span> <span class="token number">0</span><span class="token punctuation">;</span>
+<span class="token keyword">for</span> <span class="token punctuation">(</span><span class="token class-name">Row</span> r <span class="token operator">:</span> rows<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+    ps<span class="token punctuation">.</span><span class="token function">setLong</span><span class="token punctuation">(</span><span class="token number">1</span><span class="token punctuation">,</span> r<span class="token punctuation">.</span><span class="token function">id</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">;</span> ps<span class="token punctuation">.</span><span class="token function">addBatch</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token keyword">if</span> <span class="token punctuation">(</span><span class="token operator">++</span>i <span class="token operator">%</span> <span class="token number">1000</span> <span class="token operator">==</span> <span class="token number">0</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span> ps<span class="token punctuation">.</span><span class="token function">executeBatch</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span> conn<span class="token punctuation">.</span><span class="token function">commit</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span> <span class="token punctuation">&#125;</span>
+<span class="token punctuation">&#125;</span>
+ps<span class="token punctuation">.</span><span class="token function">executeBatch</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span> conn<span class="token punctuation">.</span><span class="token function">commit</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="3-大结果集游标读取"><a href="#3-大结果集游标读取" class="headerlink" title="3. 大结果集游标读取"></a>3. 大结果集游标读取</h3><pre class="line-numbers language-java" data-language="java"><code class="language-java">conn<span class="token punctuation">.</span><span class="token function">setAutoCommit</span><span class="token punctuation">(</span><span class="token boolean">false</span><span class="token punctuation">)</span><span class="token punctuation">;</span>                 <span class="token comment">// 必须</span>
+<span class="token keyword">try</span> <span class="token punctuation">(</span><span class="token class-name">PreparedStatement</span> ps <span class="token operator">=</span> conn<span class="token punctuation">.</span><span class="token function">prepareStatement</span><span class="token punctuation">(</span>
+        <span class="token string">"select id, payload from events where created_at >= ?"</span><span class="token punctuation">)</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+    ps<span class="token punctuation">.</span><span class="token function">setFetchSize</span><span class="token punctuation">(</span><span class="token number">5000</span><span class="token punctuation">)</span><span class="token punctuation">;</span>                 <span class="token comment">// 分批取</span>
+    ps<span class="token punctuation">.</span><span class="token function">setFetchDirection</span><span class="token punctuation">(</span><span class="token class-name">ResultSet</span><span class="token punctuation">.</span><span class="token constant">FETCH_FORWARD</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token keyword">try</span> <span class="token punctuation">(</span><span class="token class-name">ResultSet</span> rs <span class="token operator">=</span> ps<span class="token punctuation">.</span><span class="token function">executeQuery</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span> <span class="token punctuation">.</span><span class="token punctuation">.</span><span class="token punctuation">.</span> <span class="token punctuation">&#125;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p><code>setFetchSize</code> 在 <code>autoCommit = true</code> 时被忽略，整表会一次读进内存 —— 这是 OOM 的高频原因。</p>
+<h3 id="4-会话级设置用-SET-LOCAL"><a href="#4-会话级设置用-SET-LOCAL" class="headerlink" title="4. 会话级设置用 SET LOCAL"></a>4. 会话级设置用 <code>SET LOCAL</code></h3><pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">try</span> <span class="token punctuation">(</span><span class="token class-name">Statement</span> st <span class="token operator">=</span> conn<span class="token punctuation">.</span><span class="token function">createStatement</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+    st<span class="token punctuation">.</span><span class="token function">execute</span><span class="token punctuation">(</span><span class="token string">"SET LOCAL statement_timeout = '5s'"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>   <span class="token comment">// 事务结束自动失效</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<p>用 <code>SET</code> 会留到连接归还后的下一个借用者身上（PG50 讲过状态污染）。</p>
+<h3 id="5-批量插入的性能开关"><a href="#5-批量插入的性能开关" class="headerlink" title="5. 批量插入的性能开关"></a>5. 批量插入的性能开关</h3><pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token comment">// 让驱动把 INSERT 合并成多值语句</span>
+props<span class="token punctuation">.</span><span class="token function">setProperty</span><span class="token punctuation">(</span><span class="token string">"reWriteBatchedInserts"</span><span class="token punctuation">,</span> <span class="token string">"true"</span><span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<p>这个参数由 pgjdbc 提供，能把 <code>addBatch</code> 的多条 <code>INSERT</code> 合并，显著减少往返。属于驱动行为，非 PG 服务端特性。</p>
+<h2 id="七、常见坑"><a href="#七、常见坑" class="headerlink" title="七、常见坑"></a>七、常见坑</h2><ol>
+<li><strong>忘了 <code>setAutoCommit(false)</code></strong>：以为有事务，其实是 N 个独立事务；</li>
+<li><strong>在 <code>autoCommit = true</code> 上 <code>setFetchSize</code></strong>：静默失效，OOM；</li>
+<li><strong>Dao 里 <code>commit</code></strong>：事务边界散落，Service 回滚不了；</li>
+<li><strong>跨库写用本地事务</strong>：没有原子性，一边成功一边失败；</li>
+<li><strong><code>SET</code> 污染连接池</strong>：下一个请求莫名其妙用了别人的 <code>search_path</code>；</li>
+<li><strong>长事务不提交</strong>：<code>idle in transaction</code> 压住 VACUUM；</li>
+<li><strong>异常吞掉不 <code>rollback</code></strong>：连接带着未结束事务归还，池里出现「脏连接」。</li>
+</ol>
+<h2 id="八、版本差异"><a href="#八、版本差异" class="headerlink" title="八、版本差异"></a>八、版本差异</h2><ul>
+<li><strong>pgjdbc 42.x</strong>：默认 <code>prepareThreshold = 5</code>，服务端预编译；改小可以更快进入预编译，但会增加 plan 缓存压力；</li>
+<li><strong>pgjdbc 42.3+</strong>：<code>reWriteBatchedInserts</code> 支持更完整的批量重写；</li>
+<li><strong>PG14 起</strong>：<code>idle_session_timeout</code> 可清理「空闲但未结束」的会话，与 <code>idle_in_transaction_session_timeout</code> 互补；</li>
+<li><strong>PG18</strong>：协议层对管道模式的支持增强，驱动批量执行的行为可能变化，升级驱动时要做回归。</li>
+</ul>
+<h2 id="九、课后小结"><a href="#九、课后小结" class="headerlink" title="九、课后小结"></a>九、课后小结</h2><ul>
+<li><code>autoCommit = true</code> 意味着每条语句一个事务，业务一致性无从谈起；</li>
+<li>事务边界画在 Service，Dao 不碰事务；</li>
+<li><code>setFetchSize</code> 要配 <code>autoCommit = false</code> 才走游标；</li>
+<li><code>SET LOCAL</code> 是连接池里的安全写法；</li>
+<li>归还连接前必须复位事务与语句。</li>
+</ul>
+<h2 id="十、思考题"><a href="#十、思考题" class="headerlink" title="十、思考题"></a>十、思考题</h2><ol>
+<li><p>为什么 <code>autoCommit = true</code> 下「先查再改」容易出并发问题？</p>
+<p><strong>参考回答</strong>：查与改分属两个事务，两次执行之间别的会话可以修改数据，查到的判断依据已经过期。要么在同一个事务里用 <code>FOR UPDATE</code> 锁住行，要么用单条带条件的 <code>UPDATE</code>（<code>WHERE status = &#39;CREATED&#39;</code>）让数据库原子判断。</p>
+</li>
+<li><p><code>setFetchSize(5000)</code> 为什么没生效？</p>
+<p><strong>参考回答</strong>：pgjdbc 只有在 <code>autoCommit = false</code> 且结果集为只进只读时才使用游标分批获取。<code>autoCommit = true</code> 时驱动会一次性把结果读完，<code>fetchSize</code> 被忽略，大结果集直接撑爆内存。</p>
+</li>
+<li><p>连接池里的连接为什么必须复位 <code>autoCommit</code>？</p>
+<p><strong>参考回答</strong>：池是复用的，连接上残留的 <code>autoCommit = false</code> 会让下一个借用者的每条语句都留在未提交事务里，直到连接被关闭或超时，表现为锁不释放、数据看不到。HikariCP 默认会复位，但自定义池不一定。</p>
+</li>
+<li><p>长事务为什么会影响 VACUUM？</p>
+<p><strong>参考回答</strong>：长事务持有老快照，<code>oldest xmin</code> 被压住，VACUUM 无法判定更晚产生的死元组「确实没人看得到」，只能保留。表与索引持续膨胀，最终影响性能甚至触发 xid 回卷风险。</p>
+</li>
+</ol>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>PostgreSQL JDBC 驱动文档：<a target="_blank" rel="noopener" href="https://jdbc.postgresql.org/documentation/">https://jdbc.postgresql.org/documentation/</a></li>
+<li>JDBC 规范（<code>Connection.setAutoCommit</code>）：<a target="_blank" rel="noopener" href="https://docs.oracle.com/javase/8/docs/api/java/sql/Connection.html">https://docs.oracle.com/javase/8/docs/api/java/sql/Connection.html</a></li>
+<li>PG30 MVCC 与隔离级别：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/mvcc.html">https://www.postgresql.org/docs/18/mvcc.html</a></li>
+<li><code>idle_in_transaction_session_timeout</code>：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/runtime-config-client.html">https://www.postgresql.org/docs/18/runtime-config-client.html</a></li>
+</ul>
+<p>上一篇：<a href="/2026/12/07/database/postgresql/pg-62-postgres-fdw/">PG62 postgres_fdw</a> ｜ 下一篇：<a href="/2026/12/08/database/postgresql/pg-64-retry-idempotency/">PG64 重试与幂等</a> ｜ <a href="/2026/11/14/database/postgresql/pg-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>
