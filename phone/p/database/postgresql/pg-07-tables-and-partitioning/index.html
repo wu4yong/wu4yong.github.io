@@ -1,0 +1,383 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>pg-07-建表与分区表 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-11-22</span>
+  </div>
+
+  <h1 class="mb-title">pg-07-建表与分区表</h1>
+  <div class="mb-sub">
+    分类：database · postgresql
+     ｜ 标签：PostgreSQL
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-postgresql"></div>
+
+<h1 id="建表与分区表：父表不存数据"><a href="#建表与分区表：父表不存数据" class="headerlink" title="建表与分区表：父表不存数据"></a>建表与分区表：父表不存数据</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/postgresql/pg-7-partition.svg" alt="父表 + 三个 range 分区 + 插入路由与查询剪枝"></p>
+<p><em>父表是「虚拟」的，行都在子分区里｜依据 PostgreSQL 18 文档 5.12 Table Partitioning 自绘</em></p>
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>会写一张「生产可用」的建表语句：带主键、带默认值、带注释、指定存储参数；</li>
+<li>讲清声明式分区的四种形态（range &#x2F; list &#x2F; hash，以及二级组合）与路由规则；</li>
+<li>理解「父表不存数据」这一条对 DDL、锁、索引、约束的连锁影响。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><p>读完 PG06，知道 schema 与 <code>search_path</code>。会看 <code>\d</code> 输出。</p>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><h3 id="1-建表"><a href="#1-建表" class="headerlink" title="1. 建表"></a>1. 建表</h3><p><code>CREATE TABLE</code> 的官方语法里，除了列定义与约束，还有几个常被忽略但生产必用的部分：</p>
+<ul>
+<li><code>WITH (fillfactor=...)</code>：页填充率，给 <code>UPDATE</code> 频繁的表留空间；</li>
+<li><code>TABLESPACE</code>：把表放到指定表空间（冷热分离）；</li>
+<li><code>UNLOGGED</code>：不写 WAL 的表，崩溃后会被清空，适合可重建的中间表；</li>
+<li><code>PARTITION BY</code>：声明式分区；</li>
+<li><code>COMMENT ON</code>：注释会进系统目录，<code>\d+</code> 能看到。</li>
+</ul>
+<h3 id="2-分区（官方-5-12）"><a href="#2-分区（官方-5-12）" class="headerlink" title="2. 分区（官方 5.12）"></a>2. 分区（官方 5.12）</h3><p>官方对声明式分区的定义有几条硬规则：</p>
+<ol>
+<li><strong>父表本身是「virtual」的，不存储任何行</strong>。查父表 &#x3D; 依次查所有子分区；</li>
+<li><strong>range 分区边界左闭右开</strong>：<code>FOR VALUES FROM (&#39;2026-01-01&#39;) TO (&#39;2026-02-01&#39;)</code> 只含 1 月，2 月 1 日零点属于下一个分区；</li>
+<li><strong>list 分区</strong>按离散值枚举；<strong>hash 分区</strong>用 <code>MODULUS</code> 与 <code>REMAINDER</code> 指定取模规则；</li>
+<li><strong>分区键必须参与唯一约束</strong>。父表上的主键&#x2F;唯一索引必须包含分区列，否则建不出来——因为唯一性只在单个分区内能保证；</li>
+<li><strong>更新分区键会搬运行</strong>：把一行从 1 月改到 2 月，PostgreSQL 实际执行的是「从旧分区删除 + 插入新分区」，代价接近一次 <code>DELETE</code> + <code>INSERT</code>；</li>
+<li><strong>剪枝（pruning）发生在两处</strong>：plan 期（常量条件下直接不扫无关分区）与执行期（参数化查询在运行时确定分区）；<code>constraint_exclusion</code> 是另一套机制，<strong>只在 plan 期生效且只对常量有效</strong>，默认值 <code>partition</code>。</li>
+</ol>
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-为什么父表不存数据很重要"><a href="#1-为什么父表不存数据很重要" class="headerlink" title="1. 为什么父表不存数据很重要"></a>1. 为什么父表不存数据很重要</h3><p>因为「父表」只是元数据：<code>\d+ parent</code> 显示的行数永远是 0。所有 DDL 操作在父表上是「级联到所有子分区」的，这意味着：</p>
+<ul>
+<li><code>ALTER TABLE parent ADD COLUMN</code> 要拿所有分区的锁；</li>
+<li><code>CREATE INDEX ON parent</code> 会在每个分区上建同名索引；</li>
+<li><code>TRUNCATE parent</code> 会清掉所有分区。</li>
+</ul>
+<h3 id="2-分区带来的三个真实收益"><a href="#2-分区带来的三个真实收益" class="headerlink" title="2. 分区带来的三个真实收益"></a>2. 分区带来的三个真实收益</h3><ol>
+<li><strong>扫描裁剪</strong>：按时间查一个月，只扫一个分区；</li>
+<li><strong>批量删除</strong>：<code>DROP TABLE old_partition</code> 是元数据操作，毫秒级，替代 <code>DELETE</code> + <code>VACUUM</code>；</li>
+<li><strong>冷热分层</strong>：老分区可以放到慢盘表空间，或直接归档。</li>
+</ol>
+<h3 id="3-分区的代价"><a href="#3-分区的代价" class="headerlink" title="3. 分区的代价"></a>3. 分区的代价</h3><ol>
+<li><strong>分区键必须进唯一索引</strong>，这会改变你的主键设计；</li>
+<li><strong>跨分区查询要逐个分区规划</strong>，分区数上千（比如按天分三年）时规划时间本身就很可观；</li>
+<li><strong>全局唯一性做不到</strong>，需要应用层或额外机制保证。</li>
+</ol>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ol>
+<li><strong>日志、订单、事件表</strong>：按时间 range 分区，按月或按周，保留 N 个月后 <code>DROP</code>；</li>
+<li><strong>多租户</strong>：按 <code>tenant_id</code> list 分区，租户少时最直观；</li>
+<li><strong>均匀打散</strong>：按 <code>hash</code> 分区，适合无明显时间维度的超大盘；</li>
+<li><strong>二级分区</strong>：先按时间 range，再按 <code>tenant_id</code> hash，适合既想按时间删又想按租户隔离的场景。</li>
+</ol>
+<h2 id="六、示例代码-实操步骤"><a href="#六、示例代码-实操步骤" class="headerlink" title="六、示例代码&#x2F;实操步骤"></a>六、示例代码&#x2F;实操步骤</h2><h3 id="1-一张生产可用的普通表"><a href="#1-一张生产可用的普通表" class="headerlink" title="1. 一张生产可用的普通表"></a>1. 一张生产可用的普通表</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">CREATE</span> <span class="token keyword">TABLE</span> app<span class="token punctuation">.</span>orders <span class="token punctuation">(</span>
+  id          <span class="token keyword">bigint</span> GENERATED ALWAYS <span class="token keyword">AS</span> <span class="token keyword">IDENTITY</span> <span class="token keyword">PRIMARY</span> <span class="token keyword">KEY</span><span class="token punctuation">,</span>
+  tenant_id   <span class="token keyword">bigint</span>       <span class="token operator">NOT</span> <span class="token boolean">NULL</span><span class="token punctuation">,</span>
+  amount      <span class="token keyword">numeric</span><span class="token punctuation">(</span><span class="token number">12</span><span class="token punctuation">,</span><span class="token number">2</span><span class="token punctuation">)</span> <span class="token operator">NOT</span> <span class="token boolean">NULL</span> <span class="token keyword">CHECK</span> <span class="token punctuation">(</span>amount <span class="token operator">></span> <span class="token number">0</span><span class="token punctuation">)</span><span class="token punctuation">,</span>
+  <span class="token keyword">status</span>      <span class="token keyword">text</span>         <span class="token operator">NOT</span> <span class="token boolean">NULL</span> <span class="token keyword">DEFAULT</span> <span class="token string">'new'</span><span class="token punctuation">,</span>
+  payload     jsonb        <span class="token operator">NOT</span> <span class="token boolean">NULL</span> <span class="token keyword">DEFAULT</span> <span class="token string">'&#123;&#125;'</span>::jsonb<span class="token punctuation">,</span>
+  created_at  timestamptz  <span class="token operator">NOT</span> <span class="token boolean">NULL</span> <span class="token keyword">DEFAULT</span> <span class="token function">now</span><span class="token punctuation">(</span><span class="token punctuation">)</span>
+<span class="token punctuation">)</span> <span class="token keyword">WITH</span> <span class="token punctuation">(</span><span class="token keyword">fillfactor</span> <span class="token operator">=</span> <span class="token number">90</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+
+<span class="token keyword">CREATE</span> <span class="token keyword">INDEX</span> idx_orders_tenant_created
+  <span class="token keyword">ON</span> app<span class="token punctuation">.</span>orders <span class="token punctuation">(</span>tenant_id<span class="token punctuation">,</span> created_at <span class="token keyword">DESC</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+
+<span class="token keyword">COMMENT</span> <span class="token keyword">ON</span> <span class="token keyword">TABLE</span>  app<span class="token punctuation">.</span>orders <span class="token operator">IS</span> <span class="token string">'订单主表'</span><span class="token punctuation">;</span>
+<span class="token keyword">COMMENT</span> <span class="token keyword">ON</span> <span class="token keyword">COLUMN</span> app<span class="token punctuation">.</span>orders<span class="token punctuation">.</span>amount <span class="token operator">IS</span> <span class="token string">'含税金额，精度到分'</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="2-按月-range-分区"><a href="#2-按月-range-分区" class="headerlink" title="2. 按月 range 分区"></a>2. 按月 range 分区</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">CREATE</span> <span class="token keyword">TABLE</span> app<span class="token punctuation">.</span>events <span class="token punctuation">(</span>
+  id          <span class="token keyword">bigint</span> GENERATED ALWAYS <span class="token keyword">AS</span> <span class="token keyword">IDENTITY</span><span class="token punctuation">,</span>
+  tenant_id   <span class="token keyword">bigint</span>      <span class="token operator">NOT</span> <span class="token boolean">NULL</span><span class="token punctuation">,</span>
+  created_at  timestamptz <span class="token operator">NOT</span> <span class="token boolean">NULL</span><span class="token punctuation">,</span>
+  kind        <span class="token keyword">text</span>        <span class="token operator">NOT</span> <span class="token boolean">NULL</span><span class="token punctuation">,</span>
+  <span class="token keyword">PRIMARY</span> <span class="token keyword">KEY</span> <span class="token punctuation">(</span>id<span class="token punctuation">,</span> created_at<span class="token punctuation">)</span>          <span class="token comment">-- 分区键必须进主键</span>
+<span class="token punctuation">)</span> <span class="token keyword">PARTITION</span> <span class="token keyword">BY</span> RANGE <span class="token punctuation">(</span>created_at<span class="token punctuation">)</span><span class="token punctuation">;</span>
+
+<span class="token keyword">CREATE</span> <span class="token keyword">TABLE</span> app<span class="token punctuation">.</span>events_2026_11 <span class="token keyword">PARTITION</span> <span class="token keyword">OF</span> app<span class="token punctuation">.</span>events
+  <span class="token keyword">FOR</span> <span class="token keyword">VALUES</span> <span class="token keyword">FROM</span> <span class="token punctuation">(</span><span class="token string">'2026-11-01'</span><span class="token punctuation">)</span> <span class="token keyword">TO</span> <span class="token punctuation">(</span><span class="token string">'2026-12-01'</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+
+<span class="token keyword">CREATE</span> <span class="token keyword">TABLE</span> app<span class="token punctuation">.</span>events_2026_12 <span class="token keyword">PARTITION</span> <span class="token keyword">OF</span> app<span class="token punctuation">.</span>events
+  <span class="token keyword">FOR</span> <span class="token keyword">VALUES</span> <span class="token keyword">FROM</span> <span class="token punctuation">(</span><span class="token string">'2026-12-01'</span><span class="token punctuation">)</span> <span class="token keyword">TO</span> <span class="token punctuation">(</span><span class="token string">'2027-01-01'</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+
+<span class="token comment">-- 兜底分区：建了 default 分区就不能随意 ATTACH，二者通常只选一个</span>
+<span class="token comment">-- CREATE TABLE app.events_default PARTITION OF app.events DEFAULT;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="3-验证路由与剪枝"><a href="#3-验证路由与剪枝" class="headerlink" title="3. 验证路由与剪枝"></a>3. 验证路由与剪枝</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">INSERT</span> <span class="token keyword">INTO</span> app<span class="token punctuation">.</span>events <span class="token punctuation">(</span>tenant_id<span class="token punctuation">,</span> created_at<span class="token punctuation">,</span> kind<span class="token punctuation">)</span>
+<span class="token keyword">VALUES</span> <span class="token punctuation">(</span><span class="token number">1</span><span class="token punctuation">,</span> <span class="token string">'2026-11-20 10:00:00+08'</span><span class="token punctuation">,</span> <span class="token string">'login'</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+
+<span class="token comment">-- 只扫一个分区</span>
+<span class="token keyword">EXPLAIN</span> <span class="token keyword">SELECT</span> <span class="token operator">*</span> <span class="token keyword">FROM</span> app<span class="token punctuation">.</span>events
+<span class="token keyword">WHERE</span> created_at <span class="token operator">>=</span> <span class="token string">'2026-11-01'</span> <span class="token operator">AND</span> created_at <span class="token operator">&lt;</span> <span class="token string">'2026-12-01'</span><span class="token punctuation">;</span>
+
+<span class="token comment">-- 不写分区键：要扫全部分区</span>
+<span class="token keyword">EXPLAIN</span> <span class="token keyword">SELECT</span> <span class="token operator">*</span> <span class="token keyword">FROM</span> app<span class="token punctuation">.</span>events <span class="token keyword">WHERE</span> tenant_id <span class="token operator">=</span> <span class="token number">1</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="4-按月滚动：新建与清理"><a href="#4-按月滚动：新建与清理" class="headerlink" title="4. 按月滚动：新建与清理"></a>4. 按月滚动：新建与清理</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 提前建下个月的分区（建议用 pg_partman 或自研定时任务）</span>
+<span class="token keyword">CREATE</span> <span class="token keyword">TABLE</span> app<span class="token punctuation">.</span>events_2027_01 <span class="token keyword">PARTITION</span> <span class="token keyword">OF</span> app<span class="token punctuation">.</span>events
+  <span class="token keyword">FOR</span> <span class="token keyword">VALUES</span> <span class="token keyword">FROM</span> <span class="token punctuation">(</span><span class="token string">'2027-01-01'</span><span class="token punctuation">)</span> <span class="token keyword">TO</span> <span class="token punctuation">(</span><span class="token string">'2027-02-01'</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+
+<span class="token comment">-- 归档旧数据：DROP 分区比 DELETE + VACUUM 快几个数量级</span>
+<span class="token keyword">DROP</span> <span class="token keyword">TABLE</span> app<span class="token punctuation">.</span>events_2025_01<span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="Java-侧怎么落地：分区表的三个约定"><a href="#Java-侧怎么落地：分区表的三个约定" class="headerlink" title="Java 侧怎么落地：分区表的三个约定"></a>Java 侧怎么落地：分区表的三个约定</h3><ol>
+<li><strong>插入永远写父表</strong>，不要直接写子分区——父表才有路由；</li>
+<li><strong>查询必须带分区键</strong>，ORM 生成的 SQL 要能拼上 <code>created_at</code> 条件，否则等于全分区扫描；</li>
+<li><strong>别依赖自增 ID 的全局顺序跨越分区</strong>：<code>IDENTITY</code> 在父表上是一条序列，全局递增没问题，但按 ID 查询仍会扫所有分区。</li>
+</ol>
+<h2 id="七、常见坑"><a href="#七、常见坑" class="headerlink" title="七、常见坑"></a>七、常见坑</h2><ol>
+<li><strong>父表 <code>count(*)</code> 以为很快</strong>：它要查所有分区，分区多时比单表还慢；</li>
+<li><strong>主键不含分区键</strong>：直接报错 <code>unique constraint on partitioned table must include all partitioning columns</code>；</li>
+<li><strong>给父表建唯一索引</strong>：同样要求包含分区键；</li>
+<li><strong>忘记建新分区</strong>：插入报 <code>no partition of relation ... found for row</code>；</li>
+<li><strong>同时用 default 分区与 <code>ATTACH PARTITION</code></strong>：附加时会去校验 default 分区里有没有冲突行，可能长时间持锁；</li>
+<li><strong><code>UPDATE</code> 分区键</strong>：看起来只改一行，实际是跨分区搬运，触发器与索引都会被触发两次。</li>
+</ol>
+<h2 id="八、版本差异"><a href="#八、版本差异" class="headerlink" title="八、版本差异"></a>八、版本差异</h2><ul>
+<li><strong>PG18</strong>：分区表的 <code>ATTACH PARTITION</code> 与统计信息处理继续优化；虚拟生成列成为默认（<code>VIRTUAL</code> 不必显式写）；</li>
+<li><strong>PG17</strong>：<code>pg_stat_progress_*</code> 增加了分区相关进度信息，长 DDL 可观察；表级 <code>VACUUM</code> 的内存管理重写；</li>
+<li><strong>PG16</strong>：<code>CREATE TABLE ... PARTITION OF</code> 支持继续带 <code>PARTITION BY</code>，形成二级分区；</li>
+<li><strong>PG14</strong>：<code>DETACH PARTITION CONCURRENTLY</code>，可以不阻塞查询地摘分区。</li>
+</ul>
+<h2 id="九、课后小结"><a href="#九、课后小结" class="headerlink" title="九、课后小结"></a>九、课后小结</h2><ul>
+<li>父表是 virtual 的，不存数据，行都在子分区；</li>
+<li>range 分区左闭右开，边界值归后一个分区；</li>
+<li>分区键必须进唯一约束与主键，这是硬性限制；</li>
+<li>剪枝分 plan 期与执行期，查询要带分区键才有收益；</li>
+<li><code>DROP</code> 分区是分区表最大的运维红利。</li>
+</ul>
+<h2 id="十、思考题"><a href="#十、思考题" class="headerlink" title="十、思考题"></a>十、思考题</h2><ol>
+<li><p>为什么分区表的主键必须包含分区键？</p>
+<p><strong>参考回答</strong>：唯一性约束在 PostgreSQL 里靠索引实现，而分区表的索引是「每个分区各一份」的本地索引，没有任何跨分区的全局索引。如果主键不含分区键，同一主键值可能落在不同分区里，数据库无法保证全局唯一，所以官方直接禁止这种定义。</p>
+</li>
+<li><p><code>constraint_exclusion</code> 和分区剪枝是一回事吗？</p>
+<p><strong>参考回答</strong>：不是。分区剪枝是分区表专用的优化，plan 期与执行期都会做，对参数化查询也有效；<code>constraint_exclusion</code> 是更一般的机制，靠表的 <code>CHECK</code> 约束排除整表，<strong>只在 plan 期生效且只对常量条件有效</strong>，默认值 <code>partition</code> 表示只对分区表启用。</p>
+</li>
+<li><p>为什么不建议每天都建一个分区？</p>
+<p><strong>参考回答</strong>：分区数增多会让规划时间、系统目录体积、锁管理成本线性上升，一次跨年查询可能要枚举上千个分区。经验上单表分区数控制在几十到一两百，按天分只适合超高频写入且保留期很短的场景。（工程结论，非官方原文）</p>
+</li>
+<li><p>想删掉三年前的数据，<code>DELETE</code> 与 <code>DROP PARTITION</code> 的差别在哪？</p>
+<p><strong>参考回答</strong>：<code>DELETE</code> 逐行标记删除，产生大量 WAL 与死元组，之后还要 <code>VACUUM</code> 才能真正回收空间，期间表和索引都会膨胀；<code>DROP TABLE partition</code> 只删元数据与文件，毫秒级完成，空间立刻释放。所以按时间分区最大的运维价值就在这里。</p>
+</li>
+</ol>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li><code>CREATE TABLE</code>：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/sql-createtable.html">https://www.postgresql.org/docs/18/sql-createtable.html</a></li>
+<li>5.12 Table Partitioning：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/ddl-partitioning.html">https://www.postgresql.org/docs/18/ddl-partitioning.html</a></li>
+<li>5.11 表空间：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/ddl-tablespace.html">https://www.postgresql.org/docs/18/ddl-tablespace.html</a></li>
+<li>规划器与 <code>constraint_exclusion</code>：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/runtime-config-query.html">https://www.postgresql.org/docs/18/runtime-config-query.html</a></li>
+</ul>
+<p>上一篇：<a href="/2026/11/21/database/postgresql/pg-06-database-schema-searchpath/">PG06 库、schema 与 search_path</a> ｜ 下一篇：<a href="/2026/11/23/database/postgresql/pg-08-data-types-basic/">PG08 数据类型（一）</a> ｜ <a href="/2026/11/14/database/postgresql/pg-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

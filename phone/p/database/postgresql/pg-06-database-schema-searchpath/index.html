@@ -1,0 +1,350 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>pg-06-库、schema 与 search_path - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-11-21</span>
+  </div>
+
+  <h1 class="mb-title">pg-06-库、schema 与 search_path</h1>
+  <div class="mb-sub">
+    分类：database · postgresql
+     ｜ 标签：PostgreSQL
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-postgresql"></div>
+
+<h1 id="库、schema-与-search-path：名字是怎么被解析的"><a href="#库、schema-与-search-path：名字是怎么被解析的" class="headerlink" title="库、schema 与 search_path：名字是怎么被解析的"></a>库、schema 与 search_path：名字是怎么被解析的</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/postgresql/pg-6-schema.svg" alt="search_path 解析链与三条硬规则"></p>
+<p><em>从 $user 到 public，第一个命中的就是它｜依据 PostgreSQL 18 文档 5.10 Schemas 自绘</em></p>
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>分清「实例 &#x2F; 数据库 &#x2F; schema &#x2F; 表」四级层次，知道 PostgreSQL 的库是物理隔离的；</li>
+<li>背下默认 <code>search_path</code> 是 <code>&quot;$user&quot;, public</code>，并能解释「第一个存在的 schema 才是新建对象的落点」；</li>
+<li>理解官方关于 <code>search_path</code> 的安全警告，知道它为什么是提权漏洞的高发区。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><p>读完 M1，会建库、会用 <code>psql</code> 的 <code>\dn</code> &#x2F; <code>\dt</code>。最好在本地跑过一个实例。</p>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>官方 <strong>Chapter 5.10 Schemas</strong> 定义了层次：一个实例里可以建多个数据库，<strong>数据库之间不能直接跨库查询</strong>（要靠 <code>postgres_fdw</code> 或 <code>dblink</code>）；每个数据库里可以建多个 schema，schema 里才是表、视图、函数这些对象。</p>
+<p><code>search_path</code> 的官方描述（5.10）：</p>
+<blockquote>
+<p>默认值是 <code>&quot;$user&quot;, public</code>。<code>$user</code> 指当前会话用户名同名的 schema。</p>
+</blockquote>
+<p>由此得到的解析规则：</p>
+<ol>
+<li>名字<strong>不带 schema 前缀</strong>时，按 <code>search_path</code> 里的顺序逐个查找；<strong>第一个命中即用，后面的不再看</strong>；</li>
+<li>全部找不到才报错 <code>relation &quot;x&quot; does not exist</code>；</li>
+<li><code>$user</code> 对应的 schema <strong>不存在时会被静默忽略</strong>，不报错；</li>
+<li><strong>创建新对象时</strong>，落在 <code>search_path</code> 里<strong>第一个存在的</strong> schema；</li>
+<li>类型名、函数名、操作符同样走 <code>search_path</code> 解析，操作符还能写 <code>OPERATOR(schema.op)</code> 强制限定。</li>
+</ol>
+<p>官方还有一条明确的安全提醒：把某个 schema 放进 <code>search_path</code>，等于<strong>信任所有对该 schema 有 <code>CREATE</code> 权限的用户</strong>——因为他们可以抢先建一个同名函数或表，劫持你的调用。</p>
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-为什么「第一个命中即用」会出问题"><a href="#1-为什么「第一个命中即用」会出问题" class="headerlink" title="1. 为什么「第一个命中即用」会出问题"></a>1. 为什么「第一个命中即用」会出问题</h3><p>假设 <code>search_path = app, public</code>，<code>app</code> 里没有 <code>orders</code>，<code>public</code> 里有。此时 <code>SELECT * FROM orders</code> 用的是 <code>public.orders</code>。某天有人在 <code>app</code> 里建了一个同名表，同一条 SQL 就换了目标，<strong>不报错、不告警</strong>。</p>
+<p>这就是「同名对象遮蔽」问题。解决办法不是记住顺序，而是<strong>关键 SQL 全部写全限定名</strong>。</p>
+<h3 id="2-为什么-public-在-PG15-之后不那么「公共」了"><a href="#2-为什么-public-在-PG15-之后不那么「公共」了" class="headerlink" title="2. 为什么 public 在 PG15 之后不那么「公共」了"></a>2. 为什么 public 在 PG15 之后不那么「公共」了</h3><p>PG15 起，新库的 <code>public</code> schema 不再默认给 <code>PUBLIC</code> 角色 <code>CREATE</code> 权限。也就是说普通用户能在 <code>public</code> 里读，不能随便建对象。这修掉了长期存在的提权面：以前任何用户都能在 <code>public</code> 里建函数来劫持别人的调用。</p>
+<h3 id="3-一个-schema-该放什么"><a href="#3-一个-schema-该放什么" class="headerlink" title="3. 一个 schema 该放什么"></a>3. 一个 schema 该放什么</h3><p>工程上常用的划分（工程结论，非官方原文）：</p>
+<ul>
+<li><code>public</code>：只放扩展对象和真正的公共对象，业务表不要放这里；</li>
+<li>每租户一个 schema：适合租户数少（几十个）、需要独立权限与独立备份的场景；</li>
+<li>单 schema + 租户列：租户数上千时的唯一现实选择，配合 RLS（PG13 讲）。</li>
+</ul>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ol>
+<li><strong>多环境隔离</strong>：不要建 <code>app_dev</code> &#x2F; <code>app_test</code> 这种「同库不同 schema」，用不同数据库更干净，权限、备份、恢复都能单独做；</li>
+<li><strong>多租户</strong>：租户少用 schema 隔离，租户多用行级安全；</li>
+<li><strong>扩展安装</strong>：<code>CREATE EXTENSION</code> 默认装到当前 <code>search_path</code> 的第一个 schema，生产建议显式 <code>SCHEMA</code> 指定；</li>
+<li><strong>迁移兼容</strong>：从 MySQL 迁过来没有 schema 概念，通常全部落 <code>public</code>，后续再按模块拆。</li>
+</ol>
+<h2 id="六、示例代码-实操步骤"><a href="#六、示例代码-实操步骤" class="headerlink" title="六、示例代码&#x2F;实操步骤"></a>六、示例代码&#x2F;实操步骤</h2><h3 id="1-看清当前解析顺序与对象归属"><a href="#1-看清当前解析顺序与对象归属" class="headerlink" title="1. 看清当前解析顺序与对象归属"></a>1. 看清当前解析顺序与对象归属</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">SHOW</span> search_path<span class="token punctuation">;</span>                       <span class="token comment">-- "$user", public</span>
+<span class="token keyword">SELECT</span> current_schema<span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>                <span class="token comment">-- 当前第一个存在的 schema</span>
+<span class="token keyword">SELECT</span> current_schemas<span class="token punctuation">(</span><span class="token boolean">true</span><span class="token punctuation">)</span><span class="token punctuation">;</span>           <span class="token comment">-- 展开 $user 后的实际列表</span>
+
+\dn                                     <span class="token comment">-- 所有 schema</span>
+\dt app<span class="token punctuation">.</span><span class="token operator">*</span>                               <span class="token comment">-- 只看 app 下的表</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="2-建-schema、授权、切换"><a href="#2-建-schema、授权、切换" class="headerlink" title="2. 建 schema、授权、切换"></a>2. 建 schema、授权、切换</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">CREATE</span> <span class="token keyword">SCHEMA</span> app <span class="token keyword">AUTHORIZATION</span> app_owner<span class="token punctuation">;</span>
+
+<span class="token comment">-- 让 app 用户默认在 app schema 里干活</span>
+<span class="token keyword">ALTER</span> ROLE app <span class="token keyword">SET</span> search_path <span class="token operator">=</span> app<span class="token punctuation">,</span> <span class="token keyword">public</span><span class="token punctuation">;</span>
+
+<span class="token comment">-- 收回 public 的建表权限（PG15 起新库默认已收回，老库需要手动）</span>
+<span class="token keyword">REVOKE</span> <span class="token keyword">CREATE</span> <span class="token keyword">ON</span> <span class="token keyword">SCHEMA</span> <span class="token keyword">public</span> <span class="token keyword">FROM</span> <span class="token keyword">PUBLIC</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="3-演示同名遮蔽"><a href="#3-演示同名遮蔽" class="headerlink" title="3. 演示同名遮蔽"></a>3. 演示同名遮蔽</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">CREATE</span> <span class="token keyword">SCHEMA</span> shadow<span class="token punctuation">;</span>
+<span class="token keyword">CREATE</span> <span class="token keyword">TABLE</span> <span class="token keyword">public</span><span class="token punctuation">.</span>t_demo <span class="token punctuation">(</span>id <span class="token keyword">int</span><span class="token punctuation">,</span> tag <span class="token keyword">text</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token keyword">INSERT</span> <span class="token keyword">INTO</span> <span class="token keyword">public</span><span class="token punctuation">.</span>t_demo <span class="token keyword">VALUES</span> <span class="token punctuation">(</span><span class="token number">1</span><span class="token punctuation">,</span> <span class="token string">'public'</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+
+<span class="token keyword">SET</span> search_path <span class="token operator">=</span> shadow<span class="token punctuation">,</span> <span class="token keyword">public</span><span class="token punctuation">;</span>
+<span class="token keyword">SELECT</span> <span class="token operator">*</span> <span class="token keyword">FROM</span> t_demo<span class="token punctuation">;</span>            <span class="token comment">-- 命中 public.t_demo</span>
+
+<span class="token keyword">CREATE</span> <span class="token keyword">TABLE</span> shadow<span class="token punctuation">.</span>t_demo <span class="token punctuation">(</span>id <span class="token keyword">int</span><span class="token punctuation">,</span> tag <span class="token keyword">text</span><span class="token punctuation">)</span><span class="token punctuation">;</span>   <span class="token comment">-- 抢先建同名表</span>
+<span class="token keyword">SELECT</span> <span class="token operator">*</span> <span class="token keyword">FROM</span> t_demo<span class="token punctuation">;</span>            <span class="token comment">-- 现在命中的是 shadow.t_demo，且不报错</span>
+
+RESET search_path<span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="Java-侧怎么落地：把-schema-写进连接串"><a href="#Java-侧怎么落地：把-schema-写进连接串" class="headerlink" title="Java 侧怎么落地：把 schema 写进连接串"></a>Java 侧怎么落地：把 schema 写进连接串</h3><ol>
+<li><strong>JDBC 用 <code>currentSchema=app</code></strong>，别在代码里执行 <code>SET search_path</code>——连接池复用连接时，<code>SET</code> 会污染下一个借用者；</li>
+<li><strong>SQL 里关键表写全限定名</strong>，尤其是 <code>INSERT</code>&#x2F;<code>UPDATE</code> 与函数调用；</li>
+<li><strong>Flyway &#x2F; Liquibase 的迁移脚本统一加 schema 前缀</strong>，否则不同环境的 <code>search_path</code> 不同会导致建错位置；</li>
+<li><strong>不要给业务账号 <code>CREATE</code> 权限</strong>，建表由迁移账号做，业务账号只有 DML。</li>
+</ol>
+<h2 id="七、常见坑"><a href="#七、常见坑" class="headerlink" title="七、常见坑"></a>七、常见坑</h2><ol>
+<li><strong>以为可以跨库 JOIN</strong>：PostgreSQL 不支持，必须 <code>postgres_fdw</code>、<code>dblink</code> 或应用层拼接；</li>
+<li><strong><code>search_path</code> 里放 <code>public</code> 又给所有人 <code>CREATE</code></strong>：这是官方点名的提权路径；</li>
+<li><strong><code>CREATE EXTENSION</code> 不指定 schema</strong>：装到了个人 schema 里，别的用户看不到；</li>
+<li><strong>在连接池里 <code>SET search_path</code></strong>：连接还回池子后设置仍然生效，下一个请求莫名跑到别的 schema；</li>
+<li><strong>升级到 15 后建表突然没权限</strong>：<code>public</code> 的默认 <code>CREATE</code> 被收回，需要显式 <code>GRANT</code>。</li>
+</ol>
+<h2 id="八、版本差异"><a href="#八、版本差异" class="headerlink" title="八、版本差异"></a>八、版本差异</h2><ul>
+<li><strong>PG15</strong>：<code>public</code> schema 默认不再对 <code>PUBLIC</code> 授予 <code>CREATE</code>；这是升级后最常见的权限变化；</li>
+<li><strong>PG14 及以前</strong>：任何人都能在 <code>public</code> 里建对象；</li>
+<li><strong>PG18</strong>：<code>search_path</code> 语义无变化，但 <code>pg_stat_activity</code> 等视图的可见性受角色属性影响更大，排查时注意。</li>
+</ul>
+<h2 id="九、课后小结"><a href="#九、课后小结" class="headerlink" title="九、课后小结"></a>九、课后小结</h2><ul>
+<li>层次是 实例 → 数据库 → schema → 对象，跨库不能直接 JOIN；</li>
+<li>默认 <code>search_path = &quot;$user&quot;, public</code>，第一个命中即用，找不到才报错；</li>
+<li>新建对象落在第一个<strong>存在</strong>的 schema，<code>$user</code> 不存在会被忽略；</li>
+<li>把 schema 放进 <code>search_path</code> 等于信任该 schema 的所有写入者，这是官方安全警告；</li>
+<li>PG15 起 <code>public</code> 不再默认开放 <code>CREATE</code>。</li>
+</ul>
+<h2 id="十、思考题"><a href="#十、思考题" class="headerlink" title="十、思考题"></a>十、思考题</h2><ol>
+<li><p><code>search_path = &quot;$user&quot;, public</code>，用户 <code>alice</code> 登录后建表，表会落在哪？</p>
+<p><strong>参考回答</strong>：先看是否存在名为 <code>alice</code> 的 schema。存在就落在 <code>alice</code>；不存在则忽略 <code>$user</code>，落到 <code>public</code>（前提是有 <code>CREATE</code> 权限）。注意「第一个存在的 schema」是判定条件，不是「第一个配置项」。</p>
+</li>
+<li><p>为什么官方说把 schema 放进 <code>search_path</code> 是一种「信任」？</p>
+<p><strong>参考回答</strong>：因为解析时不带前缀的名字会依次在这条链上找，谁先建出同名对象谁就被命中。如果某个 schema 对其他用户可写，对方就能用同名函数或表劫持你的查询与调用，而你完全不会收到提示。</p>
+</li>
+<li><p>多租户该选「一租户一 schema」还是「一列租户 ID + RLS」？</p>
+<p><strong>参考回答</strong>：看租户规模。几十个租户用 schema 隔离，权限、备份、删租户都干净；上千租户时 schema 数量会让系统目录与连接初始化成本失控，应改为单 schema + 租户列 + RLS，并强制每个连接设置租户上下文。</p>
+</li>
+<li><p><code>current_schema()</code> 和 <code>search_path</code> 有什么区别？</p>
+<p><strong>参考回答</strong>：<code>search_path</code> 是配置的候选列表（可能包含不存在的 <code>$user</code>）；<code>current_schema()</code> 返回列表中第一个<strong>实际存在</strong>的 schema，也就是新建对象真正会落到的位置。</p>
+</li>
+</ol>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>5.10 Schemas：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/ddl-schemas.html">https://www.postgresql.org/docs/18/ddl-schemas.html</a></li>
+<li><code>CREATE SCHEMA</code>：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/sql-createschema.html">https://www.postgresql.org/docs/18/sql-createschema.html</a></li>
+<li><code>CREATE DATABASE</code>：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/sql-createdatabase.html">https://www.postgresql.org/docs/18/sql-createdatabase.html</a></li>
+<li>权限与 <code>search_path</code> 安全说明：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/ddl-schemas.html#DDL-SCHEMAS-PATH">https://www.postgresql.org/docs/18/ddl-schemas.html#DDL-SCHEMAS-PATH</a></li>
+</ul>
+<p>上一篇：<a href="/2026/11/20/database/postgresql/pg-05-process-model/">PG05 进程模型</a> ｜ 下一篇：<a href="/2026/11/22/database/postgresql/pg-07-tables-and-partitioning/">PG07 建表与分区表</a> ｜ <a href="/2026/11/14/database/postgresql/pg-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

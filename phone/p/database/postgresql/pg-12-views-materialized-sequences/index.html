@@ -1,0 +1,385 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>pg-12-视图、物化视图、序列与 identity - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-11-27</span>
+  </div>
+
+  <h1 class="mb-title">pg-12-视图、物化视图、序列与 identity</h1>
+  <div class="mb-sub">
+    分类：database · postgresql
+     ｜ 标签：PostgreSQL
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-postgresql"></div>
+
+<h1 id="视图、物化视图、序列与-identity"><a href="#视图、物化视图、序列与-identity" class="headerlink" title="视图、物化视图、序列与 identity"></a>视图、物化视图、序列与 identity</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/postgresql/pg-12-views-seq.svg" alt="四种「看起来像表」的对象"></p>
+<p><em>名字相似、代价完全不同｜依据 PostgreSQL 18 文档 5.7、9.16 与 CREATE TABLE 参考页自绘</em></p>
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>分清普通视图、物化视图、序列、identity 四者的存储形态与代价；</li>
+<li>知道物化视图 <code>REFRESH ... CONCURRENTLY</code> 的前提条件，避免刷新时锁表；</li>
+<li>说清 <code>serial</code> 与 <code>identity</code> 的差别，为什么新项目一律用 <code>GENERATED ... AS IDENTITY</code>。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><p>读完 PG06、PG07、PG11。会用 <code>\d</code> 看对象。</p>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><h3 id="1-视图（5-7）"><a href="#1-视图（5-7）" class="headerlink" title="1. 视图（5.7）"></a>1. 视图（5.7）</h3><p><code>CREATE VIEW</code> 只存一条查询定义，<strong>不存数据</strong>。查询视图时，rewriter 把定义展开到查询树里（PG01 讲过）。所以视图的性能等于底表查询的性能。</p>
+<p>几个官方选项：</p>
+<ul>
+<li><code>WITH CHECK OPTION</code>：通过视图插入&#x2F;更新的行必须满足视图的 <code>WHERE</code>，否则报错；</li>
+<li><code>security_barrier</code>：阻止「通过视图的函数或操作符」绕过视图的过滤条件，用于安全视图；</li>
+<li>PG15 起 <code>security_invoker = true</code>：让视图以<strong>调用者</strong>权限执行，而不是视图属主。</li>
+</ul>
+<h3 id="2-物化视图（CREATE-MATERIALIZED-VIEW）"><a href="#2-物化视图（CREATE-MATERIALIZED-VIEW）" class="headerlink" title="2. 物化视图（CREATE MATERIALIZED VIEW）"></a>2. 物化视图（<code>CREATE MATERIALIZED VIEW</code>）</h3><p>真正落盘的视图，物理上就是一张表。官方要点：</p>
+<ul>
+<li><code>REFRESH MATERIALIZED VIEW</code> 默认<strong>整表重建并持 <code>ACCESS EXCLUSIVE</code> 锁</strong>，刷新期间该视图不可读；</li>
+<li><code>REFRESH ... CONCURRENTLY</code> 不阻塞读，但<strong>要求该物化视图上至少有一个 <code>UNIQUE</code> 索引</strong>，且刷新更慢；</li>
+<li>没有自动刷新机制，需要靠定时任务或触发器驱动。</li>
+</ul>
+<h3 id="3-序列（9-16）"><a href="#3-序列（9-16）" class="headerlink" title="3. 序列（9.16）"></a>3. 序列（9.16）</h3><p><code>CREATE SEQUENCE</code> 生成递增&#x2F;递减整数。关键语义：</p>
+<ul>
+<li><code>nextval()</code> <strong>不受事务回滚影响</strong>：事务回滚了，序号也不会退回，所以序列必然有空洞；</li>
+<li><code>currval()</code> 是<strong>会话级</strong>的，其他连接看不到；</li>
+<li><code>setval()</code> 可以直接改当前值，迁移时需要手工对齐；</li>
+<li>序列值缓存（<code>CACHE n</code>）会在崩溃后跳号，缓存越大跳得越多。</li>
+</ul>
+<h3 id="4-identity（CREATE-TABLE-参考页）"><a href="#4-identity（CREATE-TABLE-参考页）" class="headerlink" title="4. identity（CREATE TABLE 参考页）"></a>4. identity（<code>CREATE TABLE</code> 参考页）</h3><p>PG10 起支持标准 SQL 的 identity 列：</p>
+<pre class="line-numbers language-sql" data-language="sql"><code class="language-sql">id <span class="token keyword">bigint</span> GENERATED ALWAYS <span class="token keyword">AS</span> <span class="token keyword">IDENTITY</span>
+id <span class="token keyword">bigint</span> GENERATED <span class="token keyword">BY</span> <span class="token keyword">DEFAULT</span> <span class="token keyword">AS</span> <span class="token keyword">IDENTITY</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<p>官方说明：<strong>identity 内部仍然是一条序列</strong>，由表拥有，随表删除而删除；<code>ALWAYS</code> 禁止显式插入，除非 <code>OVERRIDING SYSTEM VALUE</code>；<code>BY DEFAULT</code> 允许显式插入。</p>
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-视图的权限陷阱"><a href="#1-视图的权限陷阱" class="headerlink" title="1. 视图的权限陷阱"></a>1. 视图的权限陷阱</h3><p>视图默认以<strong>属主权限</strong>执行。如果视图属主是超级用户，任何有视图 <code>SELECT</code> 权限的人就能看到全表数据——即使他对底表没有权限。这是「用视图做行级过滤」不安全的原因。</p>
+<p>PG15 的 <code>security_invoker = true</code> 让视图按调用者权限执行；更彻底的做法是视图 + 行级安全（PG13 讲）。</p>
+<h3 id="2-物化视图刷新的锁"><a href="#2-物化视图刷新的锁" class="headerlink" title="2. 物化视图刷新的锁"></a>2. 物化视图刷新的锁</h3><p>普通 <code>REFRESH</code> 会先 <code>TRUNCATE</code> 再重算，全程持排他锁，读请求排队。<code>CONCURRENTLY</code> 用「建临时表 → 比对差异 → 增量替换」的方式，因此要求唯一索引用于匹配行，且<strong>不能和其它刷新并发执行</strong>。</p>
+<h3 id="3-serial-的问题"><a href="#3-serial-的问题" class="headerlink" title="3. serial 的问题"></a>3. <code>serial</code> 的问题</h3><p><code>serial</code> 是「<code>integer</code> 列 + 序列 + <code>DEFAULT nextval(...)</code> + 表拥有序列」的宏。它的问题：</p>
+<ol>
+<li><strong>权限与属主容易错</strong>：序列属于建表人，迁移或改属主时序列常被漏掉；</li>
+<li><strong>不是 SQL 标准</strong>，跨库迁移要改；</li>
+<li><code>serial</code> 的 <code>NOT NULL</code> 语义在某些路径下不完整。</li>
+</ol>
+<p><code>identity</code> 由表拥有，<code>DROP TABLE</code> 时自动清理，语义更清晰。</p>
+<h3 id="4-为什么序列一定有空洞"><a href="#4-为什么序列一定有空洞" class="headerlink" title="4. 为什么序列一定有空洞"></a>4. 为什么序列一定有空洞</h3><p>因为 <code>nextval()</code> 立即提交（不参与事务），目的是避免「序号分配」成为并发瓶颈。代价是回滚、崩溃、缓存丢弃都会留下空洞。<strong>不要假设 ID 连续</strong>，业务上的「单号」应该另有生成规则。</p>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ol>
+<li><strong>视图</strong>：封装复杂 JOIN、对外暴露稳定字段集、做列级权限；</li>
+<li><strong>物化视图</strong>：报表、看板、跨库汇总这类「可容忍几分钟延迟」的聚合；</li>
+<li><strong>序列</strong>：需要独立于表的编号（如业务单号）、或多表共享一个号段；</li>
+<li><strong>identity</strong>：所有新表的主键。</li>
+</ol>
+<h2 id="六、示例代码-实操步骤"><a href="#六、示例代码-实操步骤" class="headerlink" title="六、示例代码&#x2F;实操步骤"></a>六、示例代码&#x2F;实操步骤</h2><h3 id="1-视图与-WITH-CHECK-OPTION"><a href="#1-视图与-WITH-CHECK-OPTION" class="headerlink" title="1. 视图与 WITH CHECK OPTION"></a>1. 视图与 <code>WITH CHECK OPTION</code></h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">CREATE</span> <span class="token keyword">VIEW</span> app<span class="token punctuation">.</span>active_accounts <span class="token keyword">AS</span>
+  <span class="token keyword">SELECT</span> id<span class="token punctuation">,</span> tenant_id<span class="token punctuation">,</span> email<span class="token punctuation">,</span> balance
+  <span class="token keyword">FROM</span> app<span class="token punctuation">.</span>accounts
+  <span class="token keyword">WHERE</span> <span class="token keyword">status</span> <span class="token operator">=</span> <span class="token string">'active'</span>
+  <span class="token keyword">WITH</span> <span class="token keyword">CHECK</span> <span class="token keyword">OPTION</span><span class="token punctuation">;</span>
+
+<span class="token comment">-- 通过视图插入 status 非 active 的行会被拒绝</span>
+<span class="token keyword">INSERT</span> <span class="token keyword">INTO</span> app<span class="token punctuation">.</span>active_accounts <span class="token punctuation">(</span>tenant_id<span class="token punctuation">,</span> email<span class="token punctuation">,</span> balance<span class="token punctuation">)</span>
+<span class="token keyword">VALUES</span> <span class="token punctuation">(</span><span class="token number">1</span><span class="token punctuation">,</span> <span class="token string">'a@example.com'</span><span class="token punctuation">,</span> <span class="token number">0</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token comment">-- 因为 status 不在视图列里，默认值 'active' 生效，所以能插入</span>
+
+<span class="token comment">-- 带 security_invoker 的视图（PG15+）</span>
+<span class="token keyword">CREATE</span> <span class="token keyword">VIEW</span> app<span class="token punctuation">.</span>my_orders <span class="token keyword">WITH</span> <span class="token punctuation">(</span>security_invoker <span class="token operator">=</span> <span class="token boolean">true</span><span class="token punctuation">)</span> <span class="token keyword">AS</span>
+  <span class="token keyword">SELECT</span> <span class="token operator">*</span> <span class="token keyword">FROM</span> app<span class="token punctuation">.</span>orders<span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="2-物化视图与并发刷新"><a href="#2-物化视图与并发刷新" class="headerlink" title="2. 物化视图与并发刷新"></a>2. 物化视图与并发刷新</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">CREATE</span> MATERIALIZED <span class="token keyword">VIEW</span> app<span class="token punctuation">.</span>mv_daily_amount <span class="token keyword">AS</span>
+  <span class="token keyword">SELECT</span> date_trunc<span class="token punctuation">(</span><span class="token string">'day'</span><span class="token punctuation">,</span> created_at<span class="token punctuation">)</span> <span class="token keyword">AS</span> d<span class="token punctuation">,</span>
+         tenant_id<span class="token punctuation">,</span>
+         <span class="token function">sum</span><span class="token punctuation">(</span>amount<span class="token punctuation">)</span> <span class="token keyword">AS</span> total
+  <span class="token keyword">FROM</span> app<span class="token punctuation">.</span>orders
+  <span class="token keyword">GROUP</span> <span class="token keyword">BY</span> <span class="token number">1</span><span class="token punctuation">,</span> <span class="token number">2</span>
+<span class="token keyword">WITH</span> <span class="token keyword">NO</span> <span class="token keyword">DATA</span><span class="token punctuation">;</span>
+
+<span class="token keyword">CREATE</span> <span class="token keyword">UNIQUE</span> <span class="token keyword">INDEX</span> uq_mv_daily <span class="token keyword">ON</span> app<span class="token punctuation">.</span>mv_daily_amount <span class="token punctuation">(</span>d<span class="token punctuation">,</span> tenant_id<span class="token punctuation">)</span><span class="token punctuation">;</span>
+
+REFRESH MATERIALIZED <span class="token keyword">VIEW</span> app<span class="token punctuation">.</span>mv_daily_amount<span class="token punctuation">;</span>              <span class="token comment">-- 首次</span>
+REFRESH MATERIALIZED <span class="token keyword">VIEW</span> CONCURRENTLY app<span class="token punctuation">.</span>mv_daily_amount<span class="token punctuation">;</span> <span class="token comment">-- 之后可并发刷新</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="3-序列与-identity-的对比"><a href="#3-序列与-identity-的对比" class="headerlink" title="3. 序列与 identity 的对比"></a>3. 序列与 identity 的对比</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 老写法</span>
+<span class="token keyword">CREATE</span> <span class="token keyword">TABLE</span> t_serial <span class="token punctuation">(</span>id <span class="token keyword">serial</span> <span class="token keyword">PRIMARY</span> <span class="token keyword">KEY</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token comment">-- 新写法</span>
+<span class="token keyword">CREATE</span> <span class="token keyword">TABLE</span> t_identity <span class="token punctuation">(</span>
+  id <span class="token keyword">bigint</span> GENERATED ALWAYS <span class="token keyword">AS</span> <span class="token keyword">IDENTITY</span> <span class="token keyword">PRIMARY</span> <span class="token keyword">KEY</span>
+<span class="token punctuation">)</span><span class="token punctuation">;</span>
+
+<span class="token keyword">INSERT</span> <span class="token keyword">INTO</span> t_identity <span class="token keyword">DEFAULT</span> <span class="token keyword">VALUES</span><span class="token punctuation">;</span>
+<span class="token keyword">INSERT</span> <span class="token keyword">INTO</span> t_identity OVERRIDING SYSTEM <span class="token keyword">VALUE</span> <span class="token keyword">VALUES</span> <span class="token punctuation">(</span><span class="token number">100</span><span class="token punctuation">)</span><span class="token punctuation">;</span>  <span class="token comment">-- 显式插值需 OVERRIDING</span>
+
+<span class="token comment">-- 序列的当前值与空洞</span>
+<span class="token keyword">SELECT</span> nextval<span class="token punctuation">(</span><span class="token string">'t_serial_id_seq'</span><span class="token punctuation">)</span><span class="token punctuation">;</span>   <span class="token comment">-- 1</span>
+<span class="token keyword">SELECT</span> nextval<span class="token punctuation">(</span><span class="token string">'t_serial_id_seq'</span><span class="token punctuation">)</span><span class="token punctuation">;</span>   <span class="token comment">-- 2</span>
+<span class="token keyword">ROLLBACK</span><span class="token punctuation">;</span>                            <span class="token comment">-- 序列不回退</span>
+<span class="token keyword">SELECT</span> nextval<span class="token punctuation">(</span><span class="token string">'t_serial_id_seq'</span><span class="token punctuation">)</span><span class="token punctuation">;</span>   <span class="token comment">-- 3</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="4-迁移时对齐序列"><a href="#4-迁移时对齐序列" class="headerlink" title="4. 迁移时对齐序列"></a>4. 迁移时对齐序列</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 数据导入后，把序列推到 max(id) 之后，否则插入冲突</span>
+<span class="token keyword">SELECT</span> setval<span class="token punctuation">(</span><span class="token string">'t_serial_id_seq'</span><span class="token punctuation">,</span> <span class="token punctuation">(</span><span class="token keyword">SELECT</span> <span class="token function">max</span><span class="token punctuation">(</span>id<span class="token punctuation">)</span> <span class="token keyword">FROM</span> t_serial<span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<h3 id="Java-侧怎么落地：主键的取用方式"><a href="#Java-侧怎么落地：主键的取用方式" class="headerlink" title="Java 侧怎么落地：主键的取用方式"></a>Java 侧怎么落地：主键的取用方式</h3><ol>
+<li><strong><code>GENERATED ALWAYS</code> + <code>RETURNING id</code></strong>：JDBC 用 <code>getGeneratedKeys()</code> 或 <code>INSERT ... RETURNING id</code>；</li>
+<li><strong>不要自己 <code>SELECT nextval()</code> 再插</strong>：多一次往返，且事务回滚后号段浪费；</li>
+<li><strong>批量插入用 <code>multi-row INSERT ... RETURNING</code></strong>，顺序与输入一致；</li>
+<li><strong>物化视图不要给应用当实时表用</strong>：延迟不可控，接口语义应明确「准实时」。</li>
+</ol>
+<h2 id="七、常见坑"><a href="#七、常见坑" class="headerlink" title="七、常见坑"></a>七、常见坑</h2><ol>
+<li><strong>以为视图能提速</strong>：它不存数据，只是语法糖；</li>
+<li><strong>物化视图直接 <code>REFRESH</code></strong>：高峰期锁表，读请求全部排队；</li>
+<li><strong><code>CONCURRENTLY</code> 没有唯一索引</strong>：直接报错，必须先建；</li>
+<li><strong>把序列当「无空洞编号」</strong>：回滚、崩溃、缓存都会跳号；</li>
+<li><strong><code>serial</code> 迁移时漏掉序列属主</strong>：新环境插入报权限错误；</li>
+<li><strong>视图做权限隔离却不设 <code>security_invoker</code></strong>：等于把属主权限借给所有人。</li>
+</ol>
+<h2 id="八、版本差异"><a href="#八、版本差异" class="headerlink" title="八、版本差异"></a>八、版本差异</h2><ul>
+<li><strong>PG18</strong>：虚拟生成列成为默认（<code>GENERATED ... AS (expr) VIRTUAL</code>）；<code>RETURNING</code> 支持 <code>OLD</code> &#x2F; <code>NEW</code>；</li>
+<li><strong>PG17</strong>：物化视图与 <code>pg_dump</code> 的依赖顺序处理改进；</li>
+<li><strong>PG15</strong>：视图支持 <code>security_invoker</code>；</li>
+<li><strong>PG10</strong>：引入 identity 列（<code>GENERATED ... AS IDENTITY</code>）。</li>
+</ul>
+<h2 id="九、课后小结"><a href="#九、课后小结" class="headerlink" title="九、课后小结"></a>九、课后小结</h2><ul>
+<li>视图只存定义，性能等于底表；<code>security_invoker</code> 才能做到真正的权限隔离；</li>
+<li>物化视图落盘，<code>CONCURRENTLY</code> 刷新需要唯一索引，且不能不阻塞地无限用；</li>
+<li>序列的 <code>nextval</code> 不参与事务，必然有空洞；</li>
+<li>identity 内部是序列，但归表所有，语义与运维都更干净；</li>
+<li>新表主键一律 <code>bigint GENERATED ALWAYS AS IDENTITY</code>。</li>
+</ul>
+<h2 id="十、思考题"><a href="#十、思考题" class="headerlink" title="十、思考题"></a>十、思考题</h2><ol>
+<li><p>视图能不能提升查询性能？</p>
+<p><strong>参考回答</strong>：不能。视图在 rewriter 阶段被展开成底表查询，执行的是同一套计划。它带来的是封装与权限，不带来性能。真正的性能收益要靠物化视图（换存储）或索引。</p>
+</li>
+<li><p><code>REFRESH MATERIALIZED VIEW CONCURRENTLY</code> 为什么必须有唯一索引？</p>
+<p><strong>参考回答</strong>：并发刷新不是重建整表，而是把新算出的结果与旧数据按行比对，插入新增、更新变化、删除消失的行。要做这种行级比对，必须有一个能唯一标识行的键，所以官方要求至少一个 <code>UNIQUE</code> 索引。</p>
+</li>
+<li><p>为什么 <code>nextval()</code> 不随事务回滚？</p>
+<p><strong>参考回答</strong>：序列的分配如果参与事务，多个并发事务就要互相等待同一个计数器，成为写热点。让 <code>nextval</code> 立即生效、不回退，换来的是无锁的高并发分配；代价是必然产生空洞，所以 ID 只能保证唯一，不能保证连续。</p>
+</li>
+<li><p><code>GENERATED ALWAYS</code> 与 <code>GENERATED BY DEFAULT</code> 该选哪个？</p>
+<p><strong>参考回答</strong>：业务表用 <code>ALWAYS</code>，杜绝应用误插 ID 造成的序列不同步；需要导入历史数据或做数据修复时，<code>ALWAYS</code> 需显式加 <code>OVERRIDING SYSTEM VALUE</code>，这层「麻烦」正是保护。只有确实需要应用指定 ID 的场景（如外部系统主键对齐）才用 <code>BY DEFAULT</code>。</p>
+</li>
+</ol>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>5.7 Views：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/ddl-views.html">https://www.postgresql.org/docs/18/ddl-views.html</a></li>
+<li><code>CREATE MATERIALIZED VIEW</code>：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/sql-creatematerializedview.html">https://www.postgresql.org/docs/18/sql-creatematerializedview.html</a></li>
+<li>9.16 Sequence Functions：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/functions-sequence.html">https://www.postgresql.org/docs/18/functions-sequence.html</a></li>
+<li><code>CREATE TABLE</code> identity 语法：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/sql-createtable.html">https://www.postgresql.org/docs/18/sql-createtable.html</a></li>
+</ul>
+<p>上一篇：<a href="/2026/11/26/database/postgresql/pg-11-constraints/">PG11 约束与排他约束</a> ｜ 下一篇：<a href="/2026/11/28/database/postgresql/pg-13-row-level-security/">PG13 行级安全与权限骨架</a> ｜ <a href="/2026/11/14/database/postgresql/pg-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

@@ -1,0 +1,356 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>pg-10-类型转换 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-11-25</span>
+  </div>
+
+  <h1 class="mb-title">pg-10-类型转换</h1>
+  <div class="mb-sub">
+    分类：database · postgresql
+     ｜ 标签：PostgreSQL
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-postgresql"></div>
+
+<h1 id="类型转换：隐式、赋值与显式三种上下文"><a href="#类型转换：隐式、赋值与显式三种上下文" class="headerlink" title="类型转换：隐式、赋值与显式三种上下文"></a>类型转换：隐式、赋值与显式三种上下文</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/postgresql/pg-10-cast.svg" alt="三种转换上下文与 unknown 字面量"></p>
+<p><em>同名操作符报错、索引失效、隐式转换丢精度，根源都在这一节｜依据 PostgreSQL 18 文档 Chapter 10 自绘</em></p>
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>分清<strong>隐式（implicit）</strong>、<strong>赋值（assignment）</strong>、**显式（explicit）**三种转换上下文；</li>
+<li>解释 <code>operator does not exist: text = bigint</code> 这类报错到底在说什么；</li>
+<li>知道为什么「字段上套函数」会导致索引失效，并能用显式转换写出走索引的等价条件。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><p>读完 PG08、PG09，对类型有基本判断。最好已经在实际项目里被类型转换坑过一次。</p>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>官方 <strong>Chapter 10 Type Conversion</strong> 把转换分成三种上下文：</p>
+<div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">上下文</div><div class="grid-cell">何时允许</div><div class="grid-cell">例子</div></div><div class="grid-row"><div class="grid-cell">隐式 implicit</div><div class="grid-cell">任何地方都能自动做，不丢信息</div><div class="grid-cell"><code>int</code> → <code>bigint</code>、<code>varchar</code> → <code>text</code></div></div><div class="grid-row"><div class="grid-cell">赋值 assignment</div><div class="grid-cell">只在「赋值给某类型列」时自动做</div><div class="grid-cell"><code>bigint</code> → <code>int</code>（可能溢出）</div></div><div class="grid-row"><div class="grid-cell">显式 explicit</div><div class="grid-cell">必须写 <code>CAST</code> 或 <code>::</code></div><div class="grid-cell"><code>text</code> → <code>int</code>、<code>timestamptz</code> → <code>date</code></div></div></div>
+
+<p>关键点：</p>
+<ol>
+<li><strong>函数与操作符解析依赖隐式转换</strong>。写 <code>WHERE id = &#39;42&#39;</code>，<code>&#39;42&#39;</code> 是 <code>unknown</code> 字面量，会被推断为 <code>id</code> 的类型，所以能匹配；</li>
+<li><strong><code>unknown</code> 是字面量专有类型</strong>，只存在于解析阶段，最终必须被赋予一个具体类型；</li>
+<li><strong>自定义转换用 <code>CREATE CAST</code></strong>，可以指定它的上下文，这决定了它「自动不自动」；</li>
+<li>官方提醒：给两个类型之间加隐式转换是<strong>危险操作</strong>，会让原本报错的表达式默默通过，产生意料之外的重载解析结果。</li>
+</ol>
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-为什么-text-bigint-会直接报错"><a href="#1-为什么-text-bigint-会直接报错" class="headerlink" title="1. 为什么 text = bigint 会直接报错"></a>1. 为什么 <code>text = bigint</code> 会直接报错</h3><p><code>text</code> 与 <code>bigint</code> 之间没有隐式转换（官方只允许显式），所以 <code>WHERE bigint_col = &#39;123&#39;::text</code> 找不到 <code>=</code> 操作符，报：</p>
+<pre class="line-numbers language-none"><code class="language-none">ERROR: operator does not exist: bigint &#x3D; text
+HINT:  No operator matches the given name and argument types.<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<p>而 <code>WHERE bigint_col = &#39;123&#39;</code> 不会报错——因为 <code>&#39;123&#39;</code> 是 <code>unknown</code>，会被推断成 <code>bigint</code>。</p>
+<h3 id="2-为什么字段套函数会让索引失效"><a href="#2-为什么字段套函数会让索引失效" class="headerlink" title="2. 为什么字段套函数会让索引失效"></a>2. 为什么字段套函数会让索引失效</h3><p>索引是按<strong>列的原始值</strong>建的。写 <code>WHERE to_char(created_at, &#39;YYYY-MM-DD&#39;) = &#39;2026-11-20&#39;</code> 时，左边是一个函数结果，B-tree 索引无法直接用于定位，只能全表扫（除非你建了同表达式的函数索引）。</p>
+<p>正确写法是把它改写成范围条件：</p>
+<pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">WHERE</span> created_at <span class="token operator">>=</span> <span class="token string">'2026-11-20 00:00+08'</span>
+  <span class="token operator">AND</span> created_at <span class="token operator">&lt;</span>  <span class="token string">'2026-11-21 00:00+08'</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<h3 id="3-隐式转换的精度陷阱"><a href="#3-隐式转换的精度陷阱" class="headerlink" title="3. 隐式转换的精度陷阱"></a>3. 隐式转换的精度陷阱</h3><p><code>numeric</code> → <code>double</code> 是隐式还是赋值？官方对 <code>numeric</code> 到浮点的转换是 <strong>implicit</strong>，这意味着 <code>WHERE numeric_col = 1.1</code> 里的 <code>1.1</code> 可能被当作 <code>numeric</code>（首选），但一旦参与 <code>double</code> 运算就会丢精度。金额与浮点混算时，务必显式写成 <code>1.1::numeric</code>。</p>
+<h3 id="4-转换链与「首选类型」"><a href="#4-转换链与「首选类型」" class="headerlink" title="4. 转换链与「首选类型」"></a>4. 转换链与「首选类型」</h3><p>当 <code>unknown</code> 字面量参与解析时，PostgreSQL 会按「首选类型」规则推断：数值类里优先 <code>numeric</code>，字符类优先 <code>text</code>，日期时间优先 <code>timestamptz</code>。这解释了为什么 <code>SELECT &#39;2026-11-20&#39;</code> 返回的是 <code>date</code> 而不是 <code>text</code>。</p>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ol>
+<li><strong>从 MySQL 迁移</strong>：MySQL 的隐式转换极其宽松（<code>&#39;123abc&#39; = 123</code> 为真），PostgreSQL 会直接报错，这是迁移期最常见的改造成本；</li>
+<li><strong>JSON 取值</strong>：<code>jsonb</code> 取出来都是 <code>jsonb</code>，要比较必须显式 <code>::numeric</code> 或 <code>::bigint</code>；</li>
+<li><strong>分区表查询</strong>：分区键类型与常量类型不一致时，剪枝可能失效，务必显式转换；</li>
+<li><strong>报表导出</strong>：<code>to_char</code> &#x2F; <code>to_number</code> 属于格式化函数，不参与索引，只在结果层用。</li>
+</ol>
+<h2 id="六、示例代码-实操步骤"><a href="#六、示例代码-实操步骤" class="headerlink" title="六、示例代码&#x2F;实操步骤"></a>六、示例代码&#x2F;实操步骤</h2><h3 id="1-三种上下文各来一次"><a href="#1-三种上下文各来一次" class="headerlink" title="1. 三种上下文各来一次"></a>1. 三种上下文各来一次</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 隐式：int 自动升 bigint，不丢信息</span>
+<span class="token keyword">SELECT</span> <span class="token number">1</span>::<span class="token keyword">integer</span> <span class="token operator">+</span> <span class="token number">1</span>::<span class="token keyword">bigint</span><span class="token punctuation">;</span>      <span class="token comment">-- bigint</span>
+
+<span class="token comment">-- 赋值：只在写列时自动</span>
+<span class="token keyword">CREATE</span> <span class="token keyword">TABLE</span> t_num <span class="token punctuation">(</span>n <span class="token keyword">integer</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token keyword">INSERT</span> <span class="token keyword">INTO</span> t_num <span class="token keyword">VALUES</span> <span class="token punctuation">(</span><span class="token number">2147483647</span>::<span class="token keyword">bigint</span> <span class="token operator">+</span> <span class="token number">1</span><span class="token punctuation">)</span><span class="token punctuation">;</span>  <span class="token comment">-- 超出 int 范围，报错</span>
+<span class="token comment">-- ERROR: integer out of range</span>
+
+<span class="token comment">-- 显式：必须写 ::</span>
+<span class="token keyword">SELECT</span> <span class="token string">'42'</span>::<span class="token keyword">integer</span><span class="token punctuation">;</span>
+<span class="token keyword">SELECT</span> CAST<span class="token punctuation">(</span><span class="token string">'2026-11-20'</span> <span class="token keyword">AS</span> <span class="token keyword">date</span><span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="2-复现并修掉索引失效"><a href="#2-复现并修掉索引失效" class="headerlink" title="2. 复现并修掉索引失效"></a>2. 复现并修掉索引失效</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">CREATE</span> <span class="token keyword">TABLE</span> app<span class="token punctuation">.</span>logs <span class="token punctuation">(</span>
+  id         <span class="token keyword">bigint</span> GENERATED ALWAYS <span class="token keyword">AS</span> <span class="token keyword">IDENTITY</span> <span class="token keyword">PRIMARY</span> <span class="token keyword">KEY</span><span class="token punctuation">,</span>
+  created_at timestamptz <span class="token operator">NOT</span> <span class="token boolean">NULL</span> <span class="token keyword">DEFAULT</span> <span class="token function">now</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">,</span>
+  msg        <span class="token keyword">text</span>
+<span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token keyword">CREATE</span> <span class="token keyword">INDEX</span> idx_logs_created <span class="token keyword">ON</span> app<span class="token punctuation">.</span>logs <span class="token punctuation">(</span>created_at<span class="token punctuation">)</span><span class="token punctuation">;</span>
+
+<span class="token comment">-- 坏写法：函数包住列，索引用不上</span>
+<span class="token keyword">EXPLAIN</span> <span class="token keyword">SELECT</span> <span class="token operator">*</span> <span class="token keyword">FROM</span> app<span class="token punctuation">.</span>logs
+<span class="token keyword">WHERE</span> to_char<span class="token punctuation">(</span>created_at<span class="token punctuation">,</span> <span class="token string">'YYYY-MM-DD'</span><span class="token punctuation">)</span> <span class="token operator">=</span> <span class="token string">'2026-11-20'</span><span class="token punctuation">;</span>
+
+<span class="token comment">-- 好写法：范围条件，走索引</span>
+<span class="token keyword">EXPLAIN</span> <span class="token keyword">SELECT</span> <span class="token operator">*</span> <span class="token keyword">FROM</span> app<span class="token punctuation">.</span>logs
+<span class="token keyword">WHERE</span> created_at <span class="token operator">>=</span> <span class="token string">'2026-11-20 00:00+08'</span>
+  <span class="token operator">AND</span> created_at <span class="token operator">&lt;</span>  <span class="token string">'2026-11-21 00:00+08'</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="3-自定义转换（谨慎）"><a href="#3-自定义转换（谨慎）" class="headerlink" title="3. 自定义转换（谨慎）"></a>3. 自定义转换（谨慎）</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">CREATE</span> DOMAIN app<span class="token punctuation">.</span>email <span class="token keyword">AS</span> <span class="token keyword">text</span> <span class="token keyword">CHECK</span> <span class="token punctuation">(</span><span class="token keyword">VALUE</span> <span class="token operator">~</span> <span class="token string">'^[^@]+@[^@]+\.[^@]+$'</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+
+<span class="token comment">-- 让 email 与 text 之间可以显式互转（默认就是显式，写出来便于审计）</span>
+<span class="token keyword">CREATE</span> CAST <span class="token punctuation">(</span>app<span class="token punctuation">.</span>email <span class="token keyword">AS</span> <span class="token keyword">text</span><span class="token punctuation">)</span> WITHOUT <span class="token keyword">FUNCTION</span> <span class="token keyword">AS</span> ASSIGNMENT<span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="Java-侧怎么落地：别把转换丢给数据库"><a href="#Java-侧怎么落地：别把转换丢给数据库" class="headerlink" title="Java 侧怎么落地：别把转换丢给数据库"></a>Java 侧怎么落地：别把转换丢给数据库</h3><ol>
+<li><strong>参数一律用强类型绑定</strong>：<code>setLong</code>、<code>setBigDecimal</code>、<code>setObject(OffsetDateTime)</code>，不要 <code>setString(&quot;42&quot;)</code> 让数据库去猜；</li>
+<li><strong>JDBC 的 <code>stringtype=unspecified</code> 要慎用</strong>：它让字符串参数以 <code>unknown</code> 发送，能救活一些旧 SQL，但也会让隐式转换问题藏起来；</li>
+<li><strong>枚举与状态字段</strong>用 <code>text</code> 传，别传 <code>int</code> 再在库里转换；</li>
+<li><strong>日期比较在 Java 侧算好范围</strong>，SQL 里只写 <code>&gt;= ? AND &lt; ?</code>。</li>
+</ol>
+<h2 id="七、常见坑"><a href="#七、常见坑" class="headerlink" title="七、常见坑"></a>七、常见坑</h2><ol>
+<li><strong><code>WHERE int_col = &#39;1&#39;</code> 在某些驱动下报错</strong>：驱动把参数发成 <code>text</code> 而非 <code>unknown</code>；</li>
+<li><strong><code>to_char</code> &#x2F; <code>date()</code> 包住索引列</strong>：全表扫，且不易察觉；</li>
+<li><strong><code>numeric</code> 与 <code>double</code> 混算</strong>：结果变浮点，金额误差回来了；</li>
+<li><strong><code>::int</code> 转超范围字符串</strong>：报 <code>invalid input syntax</code> 或溢出；</li>
+<li><strong>给类型加重载函数后隐式转换改变了解析结果</strong>：加了 <code>CREATE CAST ... AS IMPLICIT</code> 之后，原本调 A 函数的语句可能改调 B；</li>
+<li><strong><code>timestamptz::date</code> 依赖会话时区</strong>：跨时区跑批会在日期边界出错，应该先 <code>AT TIME ZONE</code> 再取日期。</li>
+</ol>
+<h2 id="八、版本差异"><a href="#八、版本差异" class="headerlink" title="八、版本差异"></a>八、版本差异</h2><ul>
+<li><strong>PG18</strong>：<code>uuidv4()</code> &#x2F; <code>uuidv7()</code> 引入新的转换路径，<code>uuid</code> 与 <code>text</code> 仍只允许显式转换；</li>
+<li><strong>PG16</strong>：加强了对「未知类型字面量在函数调用中推断」的边界处理，个别旧写法需要补显式转换；</li>
+<li><strong>PG12 起</strong>：<code>CREATE CAST</code> 的 <code>AS ASSIGNMENT</code> &#x2F; <code>AS IMPLICIT</code> 行为未变，但官方文档对「隐式转换危险」的提示更明确。</li>
+</ul>
+<h2 id="九、课后小结"><a href="#九、课后小结" class="headerlink" title="九、课后小结"></a>九、课后小结</h2><ul>
+<li>三种上下文：隐式（处处可自动）、赋值（仅赋值时）、显式（必须写 <code>::</code>）；</li>
+<li><code>unknown</code> 字面量会被推断成对端类型，所以 <code>= &#39;42&#39;</code> 常常能跑；</li>
+<li>字段上套函数 &#x3D; 索引失效，改写为范围条件；</li>
+<li>隐式转换是双刃剑，加之前想清楚会不会改变现有语句的解析；</li>
+<li>参数绑定用强类型，比在 SQL 里 <code>::</code> 更可靠。</li>
+</ul>
+<h2 id="十、思考题"><a href="#十、思考题" class="headerlink" title="十、思考题"></a>十、思考题</h2><ol>
+<li><p>为什么 <code>SELECT &#39;1&#39; + 1</code> 不报错，<code>SELECT &#39;1&#39;::text + 1</code> 报错？</p>
+<p><strong>参考回答</strong>：前者 <code>&#39;1&#39;</code> 是 <code>unknown</code> 字面量，解析时被推断为 <code>integer</code>，于是走整数加法；后者被显式定为 <code>text</code>，<code>text + integer</code> 没有对应操作符，直接报错。差别就在「字面量的类型是推断的，还是你钉死的」。</p>
+</li>
+<li><p>已经给列建了索引，为什么 <code>WHERE created_at::date = &#39;2026-11-20&#39;</code> 还是慢？</p>
+<p><strong>参考回答</strong>：因为 <code>created_at::date</code> 是对列做的表达式，B-tree 索引存的是原始 <code>timestamptz</code> 值，无法用于定位这个表达式的结果。要么改写成范围条件，要么显式建 <code>CREATE INDEX ON t ((created_at::date))</code> 表达式索引。</p>
+</li>
+<li><p><code>CREATE CAST ... AS IMPLICIT</code> 有什么风险？</p>
+<p><strong>参考回答</strong>：它会让原本类型不匹配、应当报错的表达式悄悄通过，并且可能改变重载函数的解析结果——同一句 SQL 在加转换前后可能调用不同的函数实现，属于「静默行为变更」。所以官方建议尽量只用显式转换。</p>
+</li>
+<li><p>跨时区跑批，用 <code>created_at::date = current_date</code> 有什么问题？</p>
+<p><strong>参考回答</strong>：<code>timestamptz::date</code> 按会话时区换算，而 <code>current_date</code> 也依赖会话时区，两者同时漂移，服务器时区或会话时区一变，统计口径就变了。稳妥写法是先 <code>created_at AT TIME ZONE &#39;Asia/Shanghai&#39;</code> 固定业务时区，再取日期或范围。</p>
+</li>
+</ol>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>Chapter 10 Type Conversion：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/typeconv.html">https://www.postgresql.org/docs/18/typeconv.html</a></li>
+<li><code>CREATE CAST</code>：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/sql-createcast.html">https://www.postgresql.org/docs/18/sql-createcast.html</a></li>
+<li>函数与操作符解析：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/typeconv-func.html">https://www.postgresql.org/docs/18/typeconv-func.html</a></li>
+<li>值表达式与类型转换语法：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/sql-expressions.html">https://www.postgresql.org/docs/18/sql-expressions.html</a></li>
+</ul>
+<p>上一篇：<a href="/2026/11/24/database/postgresql/pg-09-data-types-advanced/">PG09 数据类型（二）</a> ｜ 下一篇：<a href="/2026/11/26/database/postgresql/pg-11-constraints/">PG11 约束与排他约束</a> ｜ <a href="/2026/11/14/database/postgresql/pg-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>
