@@ -1,0 +1,328 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>IN55 并发查询与 Parquet cache：内存是怎么被分掉的 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-12-25</span>
+  </div>
+
+  <h1 class="mb-title">IN55 并发查询与 Parquet cache：内存是怎么被分掉的</h1>
+  <div class="mb-sub">
+    分类：database · influxdb
+     ｜ 标签：InfluxDB
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-influxdb"></div>
+
+<h1 id="IN55-并发查询与-Parquet-cache：内存是怎么被分掉的"><a href="#IN55-并发查询与-Parquet-cache：内存是怎么被分掉的" class="headerlink" title="IN55 并发查询与 Parquet cache：内存是怎么被分掉的"></a>IN55 并发查询与 Parquet cache：内存是怎么被分掉的</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/influxdb/in-55-concurrency-cache.svg" alt="并发与缓存"></p>
+<p><em>四个内存账户，一个总量｜依据官方文档自绘</em></p>
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ul>
+<li>说清 <code>--max-concurrent-queries</code> 的默认值怎么算，以及 3.12 的行为变化；</li>
+<li>分清「查询内存池」与「文件缓存」是两笔独立的钱；</li>
+<li>会算一台机器的内存预算，不再凭感觉调参数。</li>
+</ul>
+<p><strong>前置知识</strong>：IN28（Parquet）、IN29（WAL）、IN31（compaction）、IN22（查询性能）。</p>
+<h2 id="二、理论讲解：四条参数，四个账户"><a href="#二、理论讲解：四条参数，四个账户" class="headerlink" title="二、理论讲解：四条参数，四个账户"></a>二、理论讲解：四条参数，四个账户</h2><p>Core 的内存不是一个池子，而是至少四个账户。官方配置文档给出的默认值如下：</p>
+<div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">参数</div><div class="grid-cell">管什么</div><div class="grid-cell">默认值</div></div><div class="grid-row"><div class="grid-cell"><hr></div><div class="grid-cell"><hr></div><div class="grid-cell"><hr></div></div><div class="grid-row"><div class="grid-cell"><code>--max-concurrent-queries</code></div><div class="grid-cell">同时跑多少查询</div><div class="grid-cell"><code>max(50, 4 × P)</code></div></div><div class="grid-row"><div class="grid-cell"><code>--num-datafusion-threads</code></div><div class="grid-cell">查询&#x2F;快照的线程池大小</div><div class="grid-cell">全部 CPU 核</div></div><div class="grid-row"><div class="grid-cell"><code>--exec-mem-pool-size</code></div><div class="grid-cell">查询与内部数据处理的内存池</div><div class="grid-cell"><code>20%</code></div></div><div class="grid-row"><div class="grid-cell"><code>--force-snapshot-mem-size</code></div><div class="grid-cell">触发强制快照的内存阈值</div><div class="grid-cell"><code>50%</code></div></div></div>
+
+<p>其中 <code>P</code> 是「有效查询并行度」：<strong>CPU 核数与 <code>--num-datafusion-threads</code> 取小</strong>。</p>
+<p>举个具体的：16 核、<code>--num-datafusion-threads</code> 未设（&#x3D;16），则 <code>P = 16</code>，<code>--max-concurrent-queries</code> 默认 <code>max(50, 64) = 64</code>。也就是说，<strong>一台 16 核机器默认允许 64 个查询同时在跑</strong>，每个查询再各自从 20% 的内存池里申请内存。</p>
+<h3 id="3-12-的两个变化"><a href="#3-12-的两个变化" class="headerlink" title="3.12 的两个变化"></a>3.12 的两个变化</h3><p>官方在两个参数下都加了醒目标注，这是升级时最容易踩到的：</p>
+<ol>
+<li><code>--max-concurrent-queries</code> <strong>从「实际无限」变成有限默认值</strong>，并且超限查询<strong>排队等待</strong>，而不是立即执行；</li>
+<li>如果把值设得低于 <code>max(16, P)</code>，服务启动时会打印警告，提示你调高——因为这个量级基本等于把查询串行化，只适合测试。</li>
+</ol>
+<p>第 1 条的含义很深：以前「并发数」这个概念在 Core 里形同虚设，3.12 之后它变成了真实的背压点。<strong>排队是好事</strong>（保护内存），但客户端会看到延迟上升，需要区分「慢了」和「排队了」。</p>
+<h2 id="三、原理拆解：两笔钱不能混着花"><a href="#三、原理拆解：两笔钱不能混着花" class="headerlink" title="三、原理拆解：两笔钱不能混着花"></a>三、原理拆解：两笔钱不能混着花</h2><p>很多事故来自一个误解：以为 <code>--exec-mem-pool-size</code> 已经把内存管住了。实际上它只管<strong>查询执行</strong>这一笔，另外还有：</p>
+<div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">账户</div><div class="grid-cell">参数</div><div class="grid-cell">说明</div></div><div class="grid-row"><div class="grid-cell"><hr></div><div class="grid-cell"><hr></div><div class="grid-cell"><hr></div></div><div class="grid-row"><div class="grid-cell">查询执行池</div><div class="grid-cell"><code>--exec-mem-pool-size</code>（默认 20%）</div><div class="grid-cell">排序、聚合、JOIN 的算子内存</div></div><div class="grid-row"><div class="grid-cell">文件缓存</div><div class="grid-cell"><code>--file-cache-size</code> &#x2F; <code>--file-cache-recency</code></div><div class="grid-cell">把热 Parquet 文件页留在内存</div></div><div class="grid-row"><div class="grid-cell">写入缓冲</div><div class="grid-cell"><code>--wal-max-buffered-writes</code></div><div class="grid-cell">待 flush 的写请求数（3.12 起超限返回 429）</div></div><div class="grid-row"><div class="grid-cell">快照阈值</div><div class="grid-cell"><code>--force-snapshot-mem-size</code>（默认 50%）</div><div class="grid-cell">到达阈值强制落 Parquet</div></div></div>
+
+<p>注意 <code>--force-snapshot-mem-size</code> 是<strong>百分比</strong>语义：它说的是「内部内存缓冲达到可用内存的这个比例就强制快照」。它不是查询内存，是写入侧的内存。把两个百分比当成一件事，就会得出「20% + 50% &#x3D; 70%，还有 30% 富余」这种错误结论——文件缓存还要吃一块，OS page cache 还要吃一块，剩下的才是你的余量。</p>
+<h3 id="文件缓存的时间窗口"><a href="#文件缓存的时间窗口" class="headerlink" title="文件缓存的时间窗口"></a>文件缓存的时间窗口</h3><p><code>--file-cache-recency</code>（3.11 前叫 <code>--parquet-mem-cache-query-path-duration</code>）默认 <code>5h</code>，语义很具体：</p>
+<blockquote>
+<p>只有当文件里的数据时间落在 <code>now</code> 到 <code>now - duration</code> 之间时，查询访问它才会被缓存。</p>
+</blockquote>
+<p>官方文档举的例子正好说明边界：当前时间 <code>2024-06-10 15:00</code>、窗口 5 小时，那么查 <code>2024-06-10 14:00</code> 的数据会进缓存，查 <code>2024-06-09</code> 的数据<strong>不进缓存</strong>。</p>
+<p>这条设计的意图很清楚：<strong>时序查询的局部性在「最近」这一侧</strong>。你查昨天、上周的冷数据，本来就不该占用宝贵的内存。反过来说，如果你的业务是「频繁回溯历史」，默认窗口会让缓存命中率接近零——这时该考虑的往往不是调大窗口，而是把历史查询迁到别的存储（IN40）。</p>
+<h2 id="四、场景说明：按业务形态选参数"><a href="#四、场景说明：按业务形态选参数" class="headerlink" title="四、场景说明：按业务形态选参数"></a>四、场景说明：按业务形态选参数</h2><h3 id="形态-A：写入为主，查询很少"><a href="#形态-A：写入为主，查询很少" class="headerlink" title="形态 A：写入为主，查询很少"></a>形态 A：写入为主，查询很少</h3><pre class="line-numbers language-bash" data-language="bash"><code class="language-bash">influxdb3 serve <span class="token punctuation">\</span>
+  --node-id node0 --object-store <span class="token function">file</span> --data-dir /var/lib/influxdb3 <span class="token punctuation">\</span>
+  --exec-mem-pool-size <span class="token number">10</span>% <span class="token punctuation">\</span>
+  --force-snapshot-mem-size <span class="token number">40</span>% <span class="token punctuation">\</span>
+  --file-cache-size 512mb<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>写入侧要给快照留够空间，查询侧可以压缩。注意 <code>--force-snapshot-mem-size</code> 调低会让快照更频繁——<strong>每次快照都是 CPU 与 IO 的尖峰</strong>，不是越低越好。</p>
+<h3 id="形态-B：看板为主，查询并发高"><a href="#形态-B：看板为主，查询并发高" class="headerlink" title="形态 B：看板为主，查询并发高"></a>形态 B：看板为主，查询并发高</h3><pre class="line-numbers language-bash" data-language="bash"><code class="language-bash">influxdb3 serve <span class="token punctuation">\</span>
+  --node-id node0 --object-store <span class="token function">file</span> --data-dir /var/lib/influxdb3 <span class="token punctuation">\</span>
+  --max-concurrent-queries <span class="token number">32</span> <span class="token punctuation">\</span>
+  --exec-mem-pool-size <span class="token number">40</span>% <span class="token punctuation">\</span>
+  --file-cache-size 4gb <span class="token punctuation">\</span>
+  --file-cache-recency 24h<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>看板查询集中在最近 24 小时，窗口调到 <code>24h</code> 能显著提高命中；并发数明确设成 32 而不是靠默认 64，是为了让排队发生在「可预期的位置」。</p>
+<h3 id="形态-C：单机混跑，什么都有一点"><a href="#形态-C：单机混跑，什么都有一点" class="headerlink" title="形态 C：单机混跑，什么都有一点"></a>形态 C：单机混跑，什么都有一点</h3><p>不要试图把每个参数都调到最优。<strong>先固定 <code>--max-concurrent-queries</code>，再给内存池，最后用文件缓存吃余量</strong>——顺序反了就会出现「缓存把内存吃满、查询申请不到内存」的死法。</p>
+<h2 id="五、示例：内存预算表"><a href="#五、示例：内存预算表" class="headerlink" title="五、示例：内存预算表"></a>五、示例：内存预算表</h2><p>一台 32 GB 的机器，按官方默认值算一遍（工程结论，非官方原文，仅示范算法）：</p>
+<pre class="line-numbers language-text" data-language="text"><code class="language-text">可用内存                      32 GB
+├─ 查询执行池  20%            ~6.4 GB
+├─ 快照阈值    50%            ~16 GB（写入侧峰值上限，不是常驻）
+├─ 文件缓存    --file-cache-size  默认按可用内存比例，需显式设定
+└─ OS page cache + 进程自身     剩余<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>问题立刻暴露：<code>20% + 50%</code> 已经是 70%，再叠加文件缓存，32 GB 很容易被打穿。所以<strong>生产上必须显式设定 <code>--file-cache-size</code></strong>，不要让它按默认比例自由生长，也不要指望「反正有 swap」——数据库进程被 OOM killer 干掉时，swap 只会让恢复更慢。</p>
+<p>一条可直接用的验算命令：</p>
+<pre class="line-numbers language-bash" data-language="bash"><code class="language-bash"><span class="token comment"># 观察常驻内存与上限的关系（Linux）</span>
+<span class="token function">ps</span> <span class="token parameter variable">-o</span> <span class="token assign-left variable">rss</span><span class="token operator">=</span> <span class="token parameter variable">-p</span> <span class="token variable"><span class="token variable">$(</span>pgrep <span class="token parameter variable">-f</span> <span class="token string">'influxdb3 serve'</span><span class="token variable">)</span></span> <span class="token operator">|</span> <span class="token function">awk</span> <span class="token string">'&#123;printf "RSS: %.2f GB\n", $1/1024/1024&#125;'</span>
+<span class="token function">free</span> <span class="token parameter variable">-g</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<h2 id="六、常见坑"><a href="#六、常见坑" class="headerlink" title="六、常见坑"></a>六、常见坑</h2><ol>
+<li><strong>只调并发不调内存</strong>：并发 64 + 小内存池 &#x3D; 每个查询分不到内存，报错比排队更糟；</li>
+<li><strong>把 <code>--exec-mem-pool-size</code> 当成总内存上限</strong>：它不含文件缓存与写入缓冲；</li>
+<li><strong><code>--file-cache-recency</code> 调到 30 天</strong>：内存被冷数据占满，热数据反而被挤掉；</li>
+<li><strong><code>--disable-file-cache</code> 后又抱怨慢</strong>：对象存储场景下每次查询都要 GET，官方文档专门提示过这会带来大量请求；</li>
+<li><strong>用旧参数名升级后无感</strong>：3.11 改名，旧名是弃用别名，能跑但启动日志有 warning，别当成无害；</li>
+<li><strong>忽略 429</strong>：3.12 起 WAL 缓冲满会明确拒绝写入，客户端必须实现退避重试（IN14）。</li>
+</ol>
+<h2 id="七、版本差异"><a href="#七、版本差异" class="headerlink" title="七、版本差异"></a>七、版本差异</h2><div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">旧名（3.11 前）</div><div class="grid-cell">新名（3.11+）</div></div><div class="grid-row"><div class="grid-cell"><hr></div><div class="grid-cell"><hr></div></div><div class="grid-row"><div class="grid-cell"><code>--exec-mem-pool-bytes</code></div><div class="grid-cell"><code>--exec-mem-pool-size</code></div></div><div class="grid-row"><div class="grid-cell"><code>--force-snapshot-mem-threshold</code></div><div class="grid-cell"><code>--force-snapshot-mem-size</code></div></div><div class="grid-row"><div class="grid-cell"><code>--parquet-mem-cache-size</code></div><div class="grid-cell"><code>--file-cache-size</code></div></div><div class="grid-row"><div class="grid-cell"><code>--parquet-mem-cache-query-path-duration</code></div><div class="grid-cell"><code>--file-cache-recency</code></div></div><div class="grid-row"><div class="grid-cell"><code>--disable-parquet-mem-cache</code></div><div class="grid-cell"><code>--disable-file-cache</code></div></div><div class="grid-row"><div class="grid-cell"><code>--wal-max-write-buffer-size</code></div><div class="grid-cell"><code>--wal-max-buffered-writes</code></div></div></div>
+
+<p>另外两点：3.11.0 起<strong>尺寸类参数必须带单位</strong>（<code>10mb</code>、<code>8gb</code>），裸数字会被拒绝——这是为了避免「有的参数裸数字是 MB、有的是字节」这种历史歧义；旧名作为弃用别名时仍接受旧的裸数字语义，并打印警告。</p>
+<h2 id="八、课后小结"><a href="#八、课后小结" class="headerlink" title="八、课后小结"></a>八、课后小结</h2><ol>
+<li>四个内存账户：查询池、文件缓存、写入缓冲、快照阈值；</li>
+<li><code>--max-concurrent-queries</code> 默认 <code>max(50, 4P)</code>，3.12 起有排队；</li>
+<li><code>--file-cache-recency</code> 决定「多新的数据才配进缓存」，默认 5h；</li>
+<li>百分比不能相加当预算，必须显式设定 <code>--file-cache-size</code>；</li>
+<li>3.11 改名 + 强制单位，升级前先扫一遍启动参数。</li>
+</ol>
+<h2 id="九、思考题"><a href="#九、思考题" class="headerlink" title="九、思考题"></a>九、思考题</h2><p><strong>Q1：为什么文件缓存要有「时间窗口」，而不是纯粹按 LRU 淘汰？</strong></p>
+<p>参考回答：时序数据的时间局部性极强，最近的数据被反复查询、老数据几乎不被碰。用时间窗口做粗粒度准入，比纯 LRU 更省决策开销，也避免「一次历史全表扫描把热数据全部挤掉」这种缓存污染。</p>
+<p><strong>Q2：<code>--max-concurrent-queries</code> 设小了会怎样？</strong></p>
+<p>参考回答：3.12 起超限查询排队，表现为延迟上升而不是报错。设到低于 <code>max(16, P)</code> 时官方会警告，因为这时查询基本被串行化，吞吐会随并发线性下降。测试环境可以这么干，生产不建议。</p>
+<p><strong>Q3：为什么 3.12 要把并发默认值改成有限的？</strong></p>
+<p>参考回答：无限并发在内存有限时不是「更快」，而是「一起变慢直到 OOM」。有限并发 + 排队把不确定性从「随机失败」变成「可观测的等待」，同时让 <code>/metrics</code> 里的排队指标有意义。</p>
+<h2 id="十、官方资料"><a href="#十、官方资料" class="headerlink" title="十、官方资料"></a>十、官方资料</h2><ul>
+<li>配置项（Memory &#x2F; Resource Limits）：<a target="_blank" rel="noopener" href="https://docs.influxdata.com/influxdb3/core/reference/config-options/">https://docs.influxdata.com/influxdb3/core/reference/config-options/</a></li>
+<li>Parquet 与 compaction：<a target="_blank" rel="noopener" href="https://docs.influxdata.com/influxdb3/core/reference/internals/">https://docs.influxdata.com/influxdb3/core/reference/internals/</a></li>
+<li>写入缓冲与 429：<a target="_blank" rel="noopener" href="https://docs.influxdata.com/influxdb3/core/write-data/">https://docs.influxdata.com/influxdb3/core/write-data/</a></li>
+</ul>
+<p>上一篇：<a href="/2026/12/25/database/influxdb/in-54-system-tables/">IN54 system 表</a> ｜ 下一篇：<a href="/2026/12/25/database/influxdb/in-56-capacity/">IN56 容量规划</a> ｜ <a href="/2026/12/19/database/influxdb/in-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>
