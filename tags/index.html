@@ -34816,6 +34816,15 @@ window.StarmapReader = (function () {
     -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 12px, #000 calc(100% - 14px), transparent 100%);
     mask-image: linear-gradient(to bottom, transparent 0, #000 12px, #000 calc(100% - 14px), transparent 100%);
   }
+  /* 域标题点击后就地折叠该域（左栏只做导航，不跳页） */
+  .tags-main .left-panel .coord-group.is-folded .coord-item { display: none; }
+  .tags-main .left-panel .coord-group.is-folded .coord-group-label { opacity: .55; }
+  /* 行可以键盘聚焦了，补一个焦点环，否则看不见当前停在哪个分类上 */
+  .tags-main .left-panel .coord-item:focus-visible {
+    outline: 1px solid #00eeff;
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
   .tags-main .starmap-center {
     min-height: 0;
     height: auto;
@@ -35033,9 +35042,16 @@ document.addEventListener('DOMContentLoaded', function () {
     if (coordGrid) {
       coordGrid.querySelectorAll('.coord-children').forEach(function (c) { c.remove(); });
     }
-    document.querySelectorAll('.coord-item.is-expanded').forEach(function (n) { n.classList.remove('is-expanded'); });
+    document.querySelectorAll('.coord-item.is-expanded').forEach(function (n) {
+      n.classList.remove('is-expanded');
+      n.setAttribute('aria-expanded', 'false');
+    });
     document.querySelectorAll('.stargate-node.is-reading').forEach(function (n) { n.classList.remove('is-reading'); });
     openTagName = '';
+    /* 收起时把地址栏的 #标签 一并清掉，展开态和 URL 保持一致 */
+    if (location.hash && window.history && history.replaceState) {
+      history.replaceState(null, '', location.pathname + location.search);
+    }
   }
 
   function expandTag(row, name) {
@@ -35089,7 +35105,12 @@ document.addEventListener('DOMContentLoaded', function () {
     row.insertAdjacentElement('afterend', panel);
     if (window.StarryBlinds) window.StarryBlinds.reveal(panel);
     row.classList.add('is-expanded');
+    row.setAttribute('aria-expanded', 'true');
     openTagName = name;
+    /* 展开态写回地址栏：可分享、可收藏，刷新回来还是这一行展开 */
+    if (window.history && history.replaceState) {
+      history.replaceState(null, '', '#' + encodeURIComponent(name));
+    }
 
     var radarNode = document.querySelector('.stargate-node[data-tag-name="' + name.replace(/"/g, '\\"') + '"]');
     if (radarNode) radarNode.classList.add('is-reading');
@@ -35120,31 +35141,116 @@ document.addEventListener('DOMContentLoaded', function () {
     }
   }
 
-  function toggleTag(name) {
-    var row = rowOf(name);
+  function toggleTag(row) {
     if (!row) return;
+    var name = row.dataset.tagName;
     if (openTagName === name) { collapseAll(); } else { expandTag(row, name); }
   }
 
-  document.querySelectorAll('.coord-item[data-tag-name]').forEach(function (el) {
-    el.addEventListener('click', function (e) {
+  /* 事件委托：绑在矩阵容器上，不绑每一行。
+     tag-swap.js 会把 .coord-grid 的 innerHTML 整块换掉再恢复，逐行绑的监听会跟着
+     DOM 一起消失——「点侧栏标签 → 返回矩阵」之后点行没反应就是这个原因。
+     委托挂在容器上，重建多少次都还在。 */
+  /* 判断这次 click 是不是键盘回车产生的：键盘回车会先派发 keydown(Enter)，随后浏览器
+     补一个 click。用 keydown 打标记而不是 e.detail/pointer 判断——detail 在不同设备、
+     自动化里取值不一致，pointerdown 也不一定先到。 */
+  var keyEnterAt = 0;
+  if (coordGrid) {
+    coordGrid.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' && e.target && e.target.tagName === 'A') keyEnterAt = Date.now();
+    }, true);
+  }
+  function byKeyboardEnter() { return Date.now() - keyEnterAt < 1000; }
+
+  if (coordGrid) {
+    coordGrid.addEventListener('click', function (e) {
+      if (!e.target || !e.target.closest) return;
+      /* 键盘回车在行内链接上：放行原生跳转，不抢成展开/折叠 */
+      if (byKeyboardEnter()) { keyEnterAt = 0; return; }
+
+      /* 域标题（DATABASE 390）：左栏是导航源，鼠标点击就地折叠该域，不该整页跳走；
+         ctrl/cmd/中键仍走原生链接去 /categories/xxx/ */
+      var label = e.target.closest('.coord-group-label');
+      if (label && coordGrid.contains(label)) {
+        /* href 在初始化时被收进 data-label-href：默认跳转彻底关掉，
+           普通点击一律就地折叠；想进分类页用 ctrl/cmd/中键，或键盘 Enter */
+        e.preventDefault();
+        var href = label.getAttribute('data-label-href') || '';
+        if (e.button === 1 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) {
+          if (href) window.location.href = href;
+          return;
+        }
+        var group = label.closest('.coord-group');
+        if (!group) return;
+        var folded = group.classList.toggle('is-folded');
+        label.setAttribute('aria-expanded', String(!folded));
+        return;
+      }
+
+      var row = e.target.closest('.coord-item');
+      if (!row || !coordGrid.contains(row)) return;
       if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
       e.preventDefault();
-      toggleTag(el.dataset.tagName);
-    });
+      toggleTag(row);
+    }, false);
+
+    /* 行本身可聚焦（tabindex=0）：空格/回车切换展开。
+       焦点落在行内链接上时不接管，交给原生跳转。 */
+    coordGrid.addEventListener('keydown', function (e) {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      var el = document.activeElement;
+      if (!el || !el.classList) return;
+      /* 域标题拿到焦点时：Enter 按语义进分类页，空格才是折叠 */
+      if (el.classList.contains('coord-group-label')) {
+        e.preventDefault();
+        if (e.key === 'Enter') {
+          var hf = el.getAttribute('data-label-href');
+          if (hf) window.location.href = hf;
+          return;
+        }
+        var g = el.closest('.coord-group');
+        if (!g) return;
+        var f = g.classList.toggle('is-folded');
+        el.setAttribute('aria-expanded', String(!f));
+        return;
+      }
+      var row = el;
+      if (!row.classList.contains('coord-item')) return;
+      e.preventDefault();
+      toggleTag(row);
+    }, false);
+  }
+
+  /* 行与域标题补齐可访问性属性：之前是纯 div，键盘 Tab 不到，也没有展开状态 */
+  document.querySelectorAll('.coord-item[data-tag-name]').forEach(function (el) {
+    el.setAttribute('role', 'button');
+    el.setAttribute('tabindex', '0');
+    if (!el.hasAttribute('aria-expanded')) el.setAttribute('aria-expanded', 'false');
+  });
+  document.querySelectorAll('.coord-group-label').forEach(function (el) {
+    if (!el.hasAttribute('aria-expanded')) el.setAttribute('aria-expanded', 'true');
+    /* 收走 href：留作 data-label-href 给 ctrl/cmd/中键和 Enter 用，
+       否则浏览器默认跳转会盖过「就地折叠」 */
+    var hf = el.getAttribute('href');
+    if (hf) el.setAttribute('data-label-href', hf);
+    el.removeAttribute('href');
+    el.setAttribute('role', 'link');
+    el.setAttribute('tabindex', '0');
   });
 
-  /* 雷达上的标签节点：展开左栏对应的标签行，并滚到可见处 */
-  document.querySelectorAll('.stargate-node[data-tag-name]').forEach(function (el) {
-    el.addEventListener('click', function (e) {
-      if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-      e.preventDefault();
-      var name = el.dataset.tagName;
-      if (openTagName !== name) expandTag(rowOf(name), name);
-      var row = rowOf(name);
-      if (row && typeof row.scrollIntoView === 'function') row.scrollIntoView({ block: 'nearest' });
-    });
-  });
+  /* 雷达上的标签节点：展开左栏对应的标签行，并滚到可见处。
+     用委托 + 空值保护：矩阵里没有对应行时直接返回，避免 null.insertAdjacentElement */
+  document.addEventListener('click', function (e) {
+    if (!e.target || !e.target.closest) return;
+    var node = e.target.closest('.stargate-node[data-tag-name]');
+    if (!node) return;
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.detail === 0) return;
+    e.preventDefault();
+    var row = rowOf(node.dataset.tagName);
+    if (!row) return;
+    if (openTagName !== node.dataset.tagName) expandTag(row, node.dataset.tagName);
+    if (typeof row.scrollIntoView === 'function') row.scrollIntoView({ block: 'nearest' });
+  }, false);
 
   /* 从侧栏热榜 / 星云标签跳进来（/tags/#标签名）：直接展开该标签并滚到可见处，
      这样无论在乐园、传书还是文章页点标签，落点都跟在这里点一次完全一致 */
