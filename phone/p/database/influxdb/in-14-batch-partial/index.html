@@ -1,0 +1,345 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>IN14 批量写入、gzip 与部分成功 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-12-20</span>
+  </div>
+
+  <h1 class="mb-title">IN14 批量写入、gzip 与部分成功</h1>
+  <div class="mb-sub">
+    分类：database · influxdb
+     ｜ 标签：InfluxDB
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-influxdb"></div>
+
+<h1 id="IN14-批量写入、gzip-与部分成功"><a href="#IN14-批量写入、gzip-与部分成功" class="headerlink" title="IN14 批量写入、gzip 与部分成功"></a>IN14 批量写入、gzip 与部分成功</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/influxdb/in-14-batch-partial.svg" alt="批量写入策略"></p>
+<p><em>批大小、压缩与失败处理的决策路径｜依据官方文档自绘</em></p>
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ul>
+<li>掌握批量的拼装规则与推荐参数；</li>
+<li>会说清 gzip 的正确用法与收益；</li>
+<li>能设计「部分成功」下的失败处理流程。</li>
+</ul>
+<p><strong>前置知识</strong>：读完 IN10。</p>
+<h2 id="二、理论讲解：批量就是「多行-body」"><a href="#二、理论讲解：批量就是「多行-body」" class="headerlink" title="二、理论讲解：批量就是「多行 body」"></a>二、理论讲解：批量就是「多行 body」</h2><p>批量写不是新接口，就是<strong>同一个 <code>/api/v3/write_lp</code>，body 里放多行</strong>：</p>
+<pre class="line-numbers language-text" data-language="text"><code class="language-text">cpu,host=a usage=0.42
+cpu,host=b usage=0.51
+mem,host=a used=1024i<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<p>三条规则：</p>
+<ol>
+<li>行之间用 <code>\n</code> 分隔（不要 <code>\r\n</code>，见 IN07）；</li>
+<li><strong>末尾不需要也不能多一个空行</strong>（空行会被当非法行）；</li>
+<li>一批可以混多个 measurement、多张表。</li>
+</ol>
+<h2 id="三、原理拆解：三个可调旋钮"><a href="#三、原理拆解：三个可调旋钮" class="headerlink" title="三、原理拆解：三个可调旋钮"></a>三、原理拆解：三个可调旋钮</h2><h3 id="3-1-批大小（行数与字节数）"><a href="#3-1-批大小（行数与字节数）" class="headerlink" title="3.1 批大小（行数与字节数）"></a>3.1 批大小（行数与字节数）</h3><div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">量级</div><div class="grid-cell">效果</div></div><div class="grid-row"><div class="grid-cell"><hr></div><div class="grid-cell"><hr></div></div><div class="grid-row"><div class="grid-cell">10 行 &#x2F; 1 KB</div><div class="grid-cell">请求开销占主导，吞吐极低</div></div><div class="grid-row"><div class="grid-cell">5,000 行 &#x2F; 1 MB</div><div class="grid-cell">吞吐与失败粒度平衡，推荐起点</div></div><div class="grid-row"><div class="grid-cell">100,000 行 &#x2F; 50 MB</div><div class="grid-cell">吞吐高，但失败重放代价大，且可能触 413</div></div></div>
+
+<blockquote>
+<p><strong>工程结论，非官方原文</strong>：先按「5000 行或 1 MB，谁先到算谁」切批，压测后按实际延迟调整。不要一上来追求极致大批量，失败重放的雪崩更难处理。</p>
+</blockquote>
+<h3 id="3-2-gzip-压缩"><a href="#3-2-gzip-压缩" class="headerlink" title="3.2 gzip 压缩"></a>3.2 gzip 压缩</h3><pre class="line-numbers language-text" data-language="text"><code class="language-text">Content-Encoding: gzip<span aria-hidden="true" class="line-numbers-rows"><span></span></span></code></pre>
+
+<p>line protocol 是文本，<strong>压缩比通常在 5:1 到 10:1</strong>。带宽敏感（跨机房、公网上云）时收益巨大，CPU 成本很低。</p>
+<p>注意：压缩的是 body，<code>Content-Type</code> 仍是 <code>text/plain</code>。</p>
+<h3 id="3-3-部分成功（accept-partial）"><a href="#3-3-部分成功（accept-partial）" class="headerlink" title="3.3 部分成功（accept_partial）"></a>3.3 部分成功（<code>accept_partial</code>）</h3><p>默认 <code>false</code>：整批原子。一批 5000 行里有一行非法，5000 行全不进。</p>
+<p>设 <code>true</code>：合法行进、非法行跳过，响应体给出拒绝信息。</p>
+<p><strong>关键</strong>：<code>accept_partial=true</code> 时 HTTP 状态可能仍是 2xx（部分成功），你必须解析响应体才能知道丢了哪些行。</p>
+<h2 id="四、场景说明：三种失败处理策略"><a href="#四、场景说明：三种失败处理策略" class="headerlink" title="四、场景说明：三种失败处理策略"></a>四、场景说明：三种失败处理策略</h2><h3 id="策略-A：全批重试（accept-partial-false）"><a href="#策略-A：全批重试（accept-partial-false）" class="headerlink" title="策略 A：全批重试（accept_partial=false）"></a>策略 A：全批重试（<code>accept_partial=false</code>）</h3><pre class="line-numbers language-text" data-language="text"><code class="language-text">失败 → 整批进重试队列 → 退避后重发<span aria-hidden="true" class="line-numbers-rows"><span></span></span></code></pre>
+
+<p>优点：逻辑简单、不丢数据。<br>缺点：一行脏数据导致整批永远失败，重试队列堵死。</p>
+<p>适合：数据质量可控（自产数据、已做校验）。</p>
+<h3 id="策略-B：降级拆分（accept-partial-false-二分）"><a href="#策略-B：降级拆分（accept-partial-false-二分）" class="headerlink" title="策略 B：降级拆分（accept_partial=false + 二分）"></a>策略 B：降级拆分（<code>accept_partial=false</code> + 二分）</h3><pre class="line-numbers language-text" data-language="text"><code class="language-text">整批失败 → 拆成两半分别写 → 仍失败继续拆 → 单行仍失败则进死信<span aria-hidden="true" class="line-numbers-rows"><span></span></span></code></pre>
+
+<p>优点：能自动隔离脏数据，其余数据正常入库。<br>缺点：实现复杂，高峰期拆分放大请求数。</p>
+<p>适合：数据来源不可控（第三方上报、设备直连）。</p>
+<h3 id="策略-C：部分成功-统计（accept-partial-true）"><a href="#策略-C：部分成功-统计（accept-partial-true）" class="headerlink" title="策略 C：部分成功 + 统计（accept_partial=true）"></a>策略 C：部分成功 + 统计（<code>accept_partial=true</code>）</h3><pre class="line-numbers language-text" data-language="text"><code class="language-text">一批写入 → 读响应体 → 记录被拒行数与原因 → 达阈值告警<span aria-hidden="true" class="line-numbers-rows"><span></span></span></code></pre>
+
+<p>优点：吞吐不受单行影响。<br>缺点：脏数据静默丢弃，需要监控兜底。</p>
+<p>适合：高吞吐、可容忍少量丢失的遥测场景。</p>
+<h2 id="五、示例：一个完整的批量写入器（伪代码）"><a href="#五、示例：一个完整的批量写入器（伪代码）" class="headerlink" title="五、示例：一个完整的批量写入器（伪代码）"></a>五、示例：一个完整的批量写入器（伪代码）</h2><pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token class-name">List</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token class-name">String</span><span class="token punctuation">></span></span> batch <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">ArrayList</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token punctuation">></span></span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token keyword">int</span> bytes <span class="token operator">=</span> <span class="token number">0</span><span class="token punctuation">;</span>
+
+<span class="token keyword">for</span> <span class="token punctuation">(</span><span class="token class-name">Point</span> p <span class="token operator">:</span> stream<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+    <span class="token class-name">String</span> line <span class="token operator">=</span> <span class="token function">toLineProtocol</span><span class="token punctuation">(</span>p<span class="token punctuation">)</span><span class="token punctuation">;</span>
+    batch<span class="token punctuation">.</span><span class="token function">add</span><span class="token punctuation">(</span>line<span class="token punctuation">)</span><span class="token punctuation">;</span>
+    bytes <span class="token operator">+=</span> line<span class="token punctuation">.</span><span class="token function">length</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+
+    <span class="token keyword">if</span> <span class="token punctuation">(</span>batch<span class="token punctuation">.</span><span class="token function">size</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">>=</span> <span class="token number">5000</span> <span class="token operator">||</span> bytes <span class="token operator">>=</span> <span class="token number">1_000_000</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+        <span class="token function">flush</span><span class="token punctuation">(</span>batch<span class="token punctuation">)</span><span class="token punctuation">;</span>          <span class="token comment">// 见下</span>
+        batch<span class="token punctuation">.</span><span class="token function">clear</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        bytes <span class="token operator">=</span> <span class="token number">0</span><span class="token punctuation">;</span>
+    <span class="token punctuation">&#125;</span>
+<span class="token punctuation">&#125;</span>
+
+<span class="token keyword">void</span> <span class="token function">flush</span><span class="token punctuation">(</span><span class="token class-name">List</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token class-name">String</span><span class="token punctuation">></span></span> batch<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+    <span class="token keyword">byte</span><span class="token punctuation">[</span><span class="token punctuation">]</span> raw <span class="token operator">=</span> <span class="token class-name">String</span><span class="token punctuation">.</span><span class="token function">join</span><span class="token punctuation">(</span><span class="token string">"\n"</span><span class="token punctuation">,</span> batch<span class="token punctuation">)</span><span class="token punctuation">.</span><span class="token function">getBytes</span><span class="token punctuation">(</span><span class="token constant">UTF_8</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token keyword">byte</span><span class="token punctuation">[</span><span class="token punctuation">]</span> gz <span class="token operator">=</span> <span class="token function">gzip</span><span class="token punctuation">(</span>raw<span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token comment">// POST /api/v3/write_lp?db=iot&amp;precision=ns</span>
+    <span class="token comment">// headers: Authorization, Content-Encoding: gzip, Content-Type: text/plain</span>
+    <span class="token comment">// 失败按策略 A/B 处理</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>三个细节：</p>
+<ol>
+<li><strong><code>String.join(&quot;\n&quot;, ...)</code></strong>，不要用平台换行符；</li>
+<li><strong>按字节数而不是字符数</strong>控制批量（中文会膨胀）；</li>
+<li><strong>gzip 后的 body 长度</strong>才是 <code>Content-Length</code>。</li>
+</ol>
+<h2 id="六、常见坑"><a href="#六、常见坑" class="headerlink" title="六、常见坑"></a>六、常见坑</h2><ol>
+<li><strong>末尾多一个 <code>\n</code></strong> 导致最后出现空行，整批 422；</li>
+<li><strong>Windows 客户端拼出 <code>\r\n</code></strong>，<code>\r</code> 混进 field value，解析失败或值带脏字符；</li>
+<li><strong>gzip 后忘记设 <code>Content-Encoding</code></strong>，服务端把二进制当文本，全批失败；</li>
+<li><strong><code>accept_partial=true</code> 但只看 HTTP 状态码</strong>，以为全成功；</li>
+<li><strong>批太大触发 413</strong>，却误以为是网络问题一直重试；</li>
+<li><strong>并发写同一批数据</strong>（多线程重试），同 timestamp 覆盖，看不出问题但负载翻倍。</li>
+</ol>
+<h2 id="七、性能要点"><a href="#七、性能要点" class="headerlink" title="七、性能要点"></a>七、性能要点</h2><div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">做法</div><div class="grid-cell">影响</div></div><div class="grid-row"><div class="grid-cell"><hr></div><div class="grid-cell"><hr></div></div><div class="grid-row"><div class="grid-cell">多线程并发写（4~8 连接）</div><div class="grid-cell">吞吐线性提升，直到服务端成为瓶颈</div></div><div class="grid-row"><div class="grid-cell">单连接串行大批量</div><div class="grid-cell">延迟高、吞吐一般</div></div><div class="grid-row"><div class="grid-cell">gzip</div><div class="grid-cell">带宽降 80%+，CPU 略增</div></div><div class="grid-row"><div class="grid-cell"><code>no_sync=true</code></div><div class="grid-cell">吞吐再提升，牺牲持久性（见 IN10）</div></div></div>
+
+<h2 id="八、版本差异"><a href="#八、版本差异" class="headerlink" title="八、版本差异"></a>八、版本差异</h2><ul>
+<li><code>accept_partial</code> 是较晚加入的参数，早期版本只能整批失败；</li>
+<li>早期版本对 <code>\r\n</code> 更宽容&#x2F;更严格的行为有变化，统一用 <code>\n</code> 最安全；</li>
+<li>各类大小上限（413 的阈值）随版本调整，以实际报错与文档为准。</li>
+</ul>
+<h2 id="九、课后小结"><a href="#九、课后小结" class="headerlink" title="九、课后小结"></a>九、课后小结</h2><ol>
+<li>批量 &#x3D; 多行 body，<code>\n</code> 分隔，末尾不能有空行；</li>
+<li>三个旋钮：批大小、gzip、<code>accept_partial</code>；</li>
+<li>三种失败策略：全批重试、二分拆分、部分成功 + 监控；</li>
+<li>gzip 收益大、成本低，跨网络必开；</li>
+<li>重发是幂等的（同 tag set + timestamp 覆盖），可放心重试。</li>
+</ol>
+<h2 id="十、思考题"><a href="#十、思考题" class="headerlink" title="十、思考题"></a>十、思考题</h2><p><strong>Q1：为什么「同一批数据重发」是安全的？</strong></p>
+<p>参考回答：因为去重键是 measurement + tag set + timestamp，重发会覆盖同一行而非插入新行。前提是时间戳在行内显式给定——若依赖服务端补时间，重发会产生两份不同时间的数据。</p>
+<p><strong>Q2：<code>accept_partial=true</code> 时 HTTP 返回 204，能不能认为全部成功？</strong></p>
+<p>参考回答：不能。部分成功场景下可能返回 2xx 但响应体里带被拒行的统计。必须解析响应体（或至少记录其存在）才能判断是否有数据被丢弃。</p>
+<p><strong>Q3：为什么推荐「5000 行或 1 MB 谁先到」而不是固定行数？</strong></p>
+<p>参考回答：行长度差异很大（一行可能 50 字节也可能 5 KB），固定行数会让 body 大小剧烈波动。按字节上限兜底能保证单请求的处理时间与内存占用稳定。</p>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>写入最佳实践（批量与压缩）：<a target="_blank" rel="noopener" href="https://docs.influxdata.com/influxdb3/core/write-data/best-practices/">https://docs.influxdata.com/influxdb3/core/write-data/best-practices/</a></li>
+<li>HTTP API 写入接口：<a target="_blank" rel="noopener" href="https://docs.influxdata.com/influxdb3/core/reference/http-api/">https://docs.influxdata.com/influxdb3/core/reference/http-api/</a></li>
+</ul>
+<p>上一篇：<a href="/2026/12/20/database/influxdb/in-13-cardinality/">IN13 基数问题</a> ｜ 下一篇：M3 SQL 查询（待发布） ｜ <a href="/2026/12/19/database/influxdb/in-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>
