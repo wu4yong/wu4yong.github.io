@@ -1,0 +1,322 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>IN22 查询性能：谓词下推与列裁剪 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-12-21</span>
+  </div>
+
+  <h1 class="mb-title">IN22 查询性能：谓词下推与列裁剪</h1>
+  <div class="mb-sub">
+    分类：database · influxdb
+     ｜ 标签：InfluxDB
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-influxdb"></div>
+
+<h1 id="IN22-查询性能：谓词下推与列裁剪"><a href="#IN22-查询性能：谓词下推与列裁剪" class="headerlink" title="IN22 查询性能：谓词下推与列裁剪"></a>IN22 查询性能：谓词下推与列裁剪</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/influxdb/in-22-query-perf.svg" alt="两道裁剪"></p>
+<p><em>文件裁剪 → 列裁剪 → 谓词下推，三层省下多少 IO｜依据官方文档自绘</em></p>
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ul>
+<li>说清列式引擎的三层裁剪：文件、列、行组；</li>
+<li>掌握六条能立刻生效的查询优化手段；</li>
+<li>知道哪些写法会静默废掉裁剪。</li>
+</ul>
+<p><strong>前置知识</strong>：读完 IN16、IN20、IN21。</p>
+<h2 id="二、理论讲解：三层裁剪"><a href="#二、理论讲解：三层裁剪" class="headerlink" title="二、理论讲解：三层裁剪"></a>二、理论讲解：三层裁剪</h2><h3 id="第一层：文件裁剪（file-pruning）"><a href="#第一层：文件裁剪（file-pruning）" class="headerlink" title="第一层：文件裁剪（file pruning）"></a>第一层：文件裁剪（file pruning）</h3><p>Parquet 文件带每列的统计信息（min&#x2F;max）。查询时用 <code>WHERE time</code> 的区间去比对文件的时间范围，不相交的文件直接不打开。</p>
+<p>这是收益最大的一层：省略的是整个文件的 IO。</p>
+<h3 id="第二层：列裁剪（projection-pushdown）"><a href="#第二层：列裁剪（projection-pushdown）" class="headerlink" title="第二层：列裁剪（projection pushdown）"></a>第二层：列裁剪（projection pushdown）</h3><p>只读 SELECT 里出现过的列。你有 30 列但只查 3 列，IO 只有 1&#x2F;10。</p>
+<p>这是「不要写 <code>SELECT *</code>」在列存里的真正原因——不是习惯问题，是 IO 问题。</p>
+<h3 id="第三层：行组过滤与谓词下推（predicate-pushdown）"><a href="#第三层：行组过滤与谓词下推（predicate-pushdown）" class="headerlink" title="第三层：行组过滤与谓词下推（predicate pushdown）"></a>第三层：行组过滤与谓词下推（predicate pushdown）</h3><p>Parquet 文件内部按 row group 分组，每组也有统计信息。谓词能下推到扫描层时，可以跳过不满足的 row group；tag 列的字典还能做等值快速匹配。</p>
+<h2 id="三、原理拆解：一张对照表"><a href="#三、原理拆解：一张对照表" class="headerlink" title="三、原理拆解：一张对照表"></a>三、原理拆解：一张对照表</h2><div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">写法</div><div class="grid-cell">文件裁剪</div><div class="grid-cell">列裁剪</div><div class="grid-cell">谓词下推</div></div><div class="grid-row"><div class="grid-cell"><hr></div><div class="grid-cell"><hr></div><div class="grid-cell"><hr></div><div class="grid-cell"><hr></div></div><div class="grid-row"><div class="grid-cell"><code>WHERE time &gt; now() - 1h</code></div><div class="grid-cell">✅</div><div class="grid-cell">—</div><div class="grid-cell">✅</div></div><div class="grid-row"><div class="grid-cell"><code>SELECT time, usage</code></div><div class="grid-cell">—</div><div class="grid-cell">✅</div><div class="grid-cell">—</div></div><div class="grid-row"><div class="grid-cell"><code>WHERE host = &#39;web01&#39;</code></div><div class="grid-cell">—</div><div class="grid-cell">—</div><div class="grid-cell">✅（字典）</div></div><div class="grid-row"><div class="grid-cell"><code>SELECT *</code></div><div class="grid-cell">—</div><div class="grid-cell">❌</div><div class="grid-cell">—</div></div><div class="grid-row"><div class="grid-cell"><code>WHERE date_trunc(&#39;hour&#39;, time) = X</code></div><div class="grid-cell">❌</div><div class="grid-cell">—</div><div class="grid-cell">❌</div></div><div class="grid-row"><div class="grid-cell">时间条件写在外层子查询</div><div class="grid-cell">❌</div><div class="grid-cell">—</div><div class="grid-cell">可能 ❌</div></div></div>
+
+<h2 id="四、六条优化手段"><a href="#四、六条优化手段" class="headerlink" title="四、六条优化手段"></a>四、六条优化手段</h2><ol>
+<li><strong>永远带时间范围</strong>。这是前置条件，不是优化选项；</li>
+<li><strong>只 SELECT 需要的列</strong>。列存下 <code>SELECT *</code> 的代价是真实 IO；</li>
+<li><strong>不要用函数包裹 time 列</strong>。用范围条件替代 <code>date_trunc</code> 比较；</li>
+<li><strong>先聚后 join</strong>。大表先压到桶级（IN19）；</li>
+<li><strong>桶宽别太细</strong>。1 秒桶查一天 &#x3D; 86400 行结果，网络与序列化成本高；</li>
+<li><strong>限制返回行数</strong>。看板只需要几百点，用 <code>LIMIT</code> 或降采样（<code>date_bin</code> 加大桶宽）。</li>
+</ol>
+<h2 id="五、场景说明：看板的降采样"><a href="#五、场景说明：看板的降采样" class="headerlink" title="五、场景说明：看板的降采样"></a>五、场景说明：看板的降采样</h2><p><strong>错误做法</strong>：查 7 天原始数据，前端画图。</p>
+<pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 7 天 × 每秒 1 条 = 60 万行，前端画不下也画不动</span>
+<span class="token keyword">SELECT</span> <span class="token keyword">time</span><span class="token punctuation">,</span> <span class="token keyword">usage</span> <span class="token keyword">FROM</span> cpu <span class="token keyword">WHERE</span> <span class="token keyword">time</span> <span class="token operator">></span> <span class="token function">now</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">-</span> <span class="token keyword">INTERVAL</span> <span class="token string">'7 days'</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<p><strong>正确做法</strong>：按屏幕像素数决定桶宽。</p>
+<pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 1440 个点（每 7 分钟一个桶），图表足够平滑</span>
+<span class="token keyword">SELECT</span> date_bin<span class="token punctuation">(</span><span class="token keyword">INTERVAL</span> <span class="token string">'7 minutes'</span><span class="token punctuation">,</span> <span class="token keyword">time</span><span class="token punctuation">,</span> <span class="token keyword">TIMESTAMP</span> <span class="token string">'1970-01-01'</span><span class="token punctuation">)</span> <span class="token keyword">AS</span> b<span class="token punctuation">,</span>
+       <span class="token function">avg</span><span class="token punctuation">(</span><span class="token keyword">usage</span><span class="token punctuation">)</span> <span class="token keyword">AS</span> v<span class="token punctuation">,</span> <span class="token function">max</span><span class="token punctuation">(</span><span class="token keyword">usage</span><span class="token punctuation">)</span> <span class="token keyword">AS</span> mx
+<span class="token keyword">FROM</span> cpu
+<span class="token keyword">WHERE</span> <span class="token keyword">time</span> <span class="token operator">></span> <span class="token function">now</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">-</span> <span class="token keyword">INTERVAL</span> <span class="token string">'7 days'</span>
+<span class="token keyword">GROUP</span> <span class="token keyword">BY</span> b <span class="token keyword">ORDER</span> <span class="token keyword">BY</span> b<span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<blockquote>
+<p><strong>工程结论，非官方原文</strong>：图表点数控制在「像素宽度 ÷ 2」以内，多余的点只是浪费。带上 <code>avg</code> 与 <code>max</code> 两条线，比只看均值更能发现问题。</p>
+</blockquote>
+<h2 id="六、示例：量化裁剪收益"><a href="#六、示例：量化裁剪收益" class="headerlink" title="六、示例：量化裁剪收益"></a>六、示例：量化裁剪收益</h2><pre class="line-numbers language-bash" data-language="bash"><code class="language-bash"><span class="token comment"># 全表</span>
+influxdb3 query <span class="token parameter variable">--database</span> iot <span class="token string">"EXPLAIN ANALYZE SELECT count(*) FROM cpu"</span>
+
+<span class="token comment"># 带时间</span>
+influxdb3 query <span class="token parameter variable">--database</span> iot <span class="token string">"EXPLAIN ANALYZE SELECT count(*) FROM cpu WHERE time > now() - INTERVAL '10 minutes'"</span>
+
+<span class="token comment"># 只取两列</span>
+influxdb3 query <span class="token parameter variable">--database</span> iot <span class="token string">"EXPLAIN ANALYZE SELECT time, usage FROM cpu WHERE time > now() - INTERVAL '10 minutes'"</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>三条的 <code>elapsed</code> 与扫描行数对比，就能看出每一层省了多少。</p>
+<h2 id="七、并发与资源"><a href="#七、并发与资源" class="headerlink" title="七、并发与资源"></a>七、并发与资源</h2><p>查询是独立进程内任务，受这些因素限制：</p>
+<div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">因素</div><div class="grid-cell">影响</div></div><div class="grid-row"><div class="grid-cell"><hr></div><div class="grid-cell"><hr></div></div><div class="grid-row"><div class="grid-cell">并发查询数</div><div class="grid-cell">超过限制会排队或拒绝（IN55）</div></div><div class="grid-row"><div class="grid-cell">单查询内存</div><div class="grid-cell">大聚合&#x2F;大排序会吃内存，必要时落盘</div></div><div class="grid-row"><div class="grid-cell">Parquet 缓存</div><div class="grid-cell">命中缓存可省 IO（IN55）</div></div><div class="grid-row"><div class="grid-cell">文件数</div><div class="grid-cell">小文件太多会拖慢打开与规划</div></div></div>
+
+<p>所以「性能」不只取决于 SQL，还取决于写入侧的文件组织（compaction，IN31）与运维配置。</p>
+<h2 id="八、常见坑"><a href="#八、常见坑" class="headerlink" title="八、常见坑"></a>八、常见坑</h2><ol>
+<li><strong><code>SELECT *</code> 后又只用一个字段</strong>：白读几十列；</li>
+<li><strong><code>ORDER BY time DESC</code> + 大 LIMIT 无时间条件</strong>：全量排序；</li>
+<li><strong><code>count(*)</code> 当「有多少数据」的日常手段</strong>：大表上很贵，改用系统表或近似统计；</li>
+<li><strong>反复查同一份数据</strong>：看板每 5 秒刷一次全量，应该降采样 + 缓存；</li>
+<li><strong>用 <code>DISTINCT</code> 去重高基数列</strong>：等价于全量哈希，代价极高。</li>
+</ol>
+<h2 id="九、版本差异"><a href="#九、版本差异" class="headerlink" title="九、版本差异"></a>九、版本差异</h2><ul>
+<li>谓词下推的覆盖范围随 DataFusion 版本扩大，升级常能白拿收益；</li>
+<li>Parquet 缓存与查询并发限制的默认值随版本调整，以 <code>serve --help</code> 为准；</li>
+<li>早期版本的 <code>EXPLAIN ANALYZE</code> 指标较少，不易定位。</li>
+</ul>
+<h2 id="十、课后小结"><a href="#十、课后小结" class="headerlink" title="十、课后小结"></a>十、课后小结</h2><ol>
+<li>三层裁剪：文件（时间）→ 列（SELECT 列）→ 行组&#x2F;谓词；</li>
+<li>六大手段：带时间、选列、不包函数、先聚后 join、桶别太细、限行数；</li>
+<li><code>SELECT *</code> 在列存里是真金白银的 IO；</li>
+<li>看板要降采样，点数 ≤ 像素宽 ÷ 2；</li>
+<li>性能还取决于写入侧文件组织与运维配置。</li>
+</ol>
+<h2 id="十一、思考题"><a href="#十一、思考题" class="headerlink" title="十一、思考题"></a>十一、思考题</h2><p><strong>Q1：为什么「列裁剪」对宽表收益特别大？</strong></p>
+<p>参考回答：列存把每列独立存储并压缩，读取时只加载需要的列。30 列的表只查 3 列，IO 约为 1&#x2F;10，且解压与反序列化的工作量同步下降。行存则必须整行读取，宽表劣势明显。</p>
+<p><strong>Q2：<code>count(*)</code> 为什么在时序库上很贵？</strong></p>
+<p>参考回答：列存没有「行数计数器」这种 B 树元数据（不像 InnoDB），<code>count(*)</code> 需要扫描（至少扫描某列的编码数据或统计信息）。大范围 count 会触及大量文件。日常「有多少数据」应看系统表或按时间分桶估算。</p>
+<p><strong>Q3：降采样会不会掩盖尖刺？</strong></p>
+<p>参考回答：均值会。所以要同时输出 <code>max</code>（甚至 <code>min</code> 与分位数）。工程实践：主图用 avg 看趋势，副线用 max 看尖刺，告警用原始粒度的阈值判断。</p>
+<h2 id="十二、官方资料"><a href="#十二、官方资料" class="headerlink" title="十二、官方资料"></a>十二、官方资料</h2><ul>
+<li>查询性能与最佳实践：<a target="_blank" rel="noopener" href="https://docs.influxdata.com/influxdb3/core/query-data/sql/">https://docs.influxdata.com/influxdb3/core/query-data/sql/</a></li>
+<li>配置项（查询并发与缓存）：<a target="_blank" rel="noopener" href="https://docs.influxdata.com/influxdb3/core/reference/config-options/">https://docs.influxdata.com/influxdb3/core/reference/config-options/</a></li>
+</ul>
+<p>上一篇：<a href="/2026/12/21/database/influxdb/in-21-query-api/">IN21 查询 API</a> ｜ 下一篇：<a href="/2026/12/21/database/influxdb/in-23-influxql-scope/">IN23 InfluxQL 支持范围</a> ｜ <a href="/2026/12/19/database/influxdb/in-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>
