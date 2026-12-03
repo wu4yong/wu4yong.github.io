@@ -264,14 +264,23 @@
   /* 自适应降级：帧耗时长期偏高就把细尘隔一粒画一粒（肉眼几乎看不出），
      先把帧率保住，别让这块背景拖慢整页 */
   var frameEma = 0.016, dustSkip = 1;
+  /* 帧率封顶 60fps：144Hz 屏上 rAF 一秒回 144 次，星尘这种匀速慢飘的画面
+     60fps 与 144fps 肉眼无差，但每帧都重画整块 621×428 画布，CPU 差 2.4 倍 */
+  var FRAME_MS = 1000 / 60;
 
   function frame(ts) {
     requestAnimationFrame(frame);
+    if (ts - lastDrawn < FRAME_MS - 1) return;
+    lastDrawn = ts;
     step(ts);
   }
 
   function step(ts) {
     if (document.hidden || !onScreen) { last = 0; return; }
+    /* 阅读器打开时 InplaceReader 只是把 .radar-view 设成 visibility:hidden：
+       尺寸还在、IntersectionObserver 也仍判为可见，不挡这一下就会在你读文章时
+       继续满速重绘（实测常驻 1.3 个核） */
+    if (root.style.visibility === 'hidden' || !root.getClientRects().length) { last = 0; return; }
     /* 首帧时机不巧（父级 grid 还没量出高度）时画布会是 0 尺寸，这里先等一等，
        等 ResizeObserver 报出真实尺寸再动 */
     if (W <= 2 || H <= 2) { if (!measure()) return; }
