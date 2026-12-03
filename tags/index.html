@@ -21177,6 +21177,14 @@ if (typeof particlesJS === "undefined") {
               <span class="panel-icon">●</span>
               <span>索引坐标矩阵 / INDEX MATRIX</span>
             </div>
+            
+            <div class="coord-filter">
+              <span class="coord-filter-icon" aria-hidden="true">⌕</span>
+              <input type="search" id="coordFilter" class="coord-filter-input"
+                     placeholder="过滤节点 / FILTER" autocomplete="off" spellcheck="false"
+                     aria-label="过滤索引矩阵节点">
+              <span class="coord-filter-count" id="coordFilterCount" aria-live="polite"></span>
+            </div>
             <div class="coord-grid" data-tag-swap data-manual-order="1">
               
               
@@ -34819,6 +34827,55 @@ window.StarmapReader = (function () {
   /* 域标题点击后就地折叠该域（左栏只做导航，不跳页） */
   .tags-main .left-panel .coord-group.is-folded .coord-item { display: none; }
   .tags-main .left-panel .coord-group.is-folded .coord-group-label { opacity: .55; }
+
+  /* ----- 过滤条：57 行靠肉眼扫太慢，给一条即时过滤 ----- */
+  .tags-main .left-panel .coord-filter {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0 0 8px;
+    padding: 0 8px;
+    height: 28px;
+    border: 1px solid rgba(0, 238, 255, .22);
+    border-radius: 8px;
+    background: rgba(0, 40, 80, .32);
+    transition: border-color .2s ease, box-shadow .2s ease;
+  }
+  .tags-main .left-panel .coord-filter:focus-within {
+    border-color: rgba(0, 238, 255, .55);
+    box-shadow: 0 0 8px rgba(0, 238, 255, .18);
+  }
+  .tags-main .left-panel .coord-filter-icon {
+    font-size: 13px;
+    color: #00eeff99;
+    line-height: 1;
+  }
+  .tags-main .left-panel .coord-filter-input {
+    flex: 1;
+    min-width: 0;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    color: #cfe2f2;
+    font-size: 11.5px;
+    letter-spacing: .04em;
+  }
+  .tags-main .left-panel .coord-filter-input::placeholder { color: #6f8fa3; }
+  .tags-main .left-panel .coord-filter-input::-webkit-search-cancel-button { display: none; }
+  .tags-main .left-panel .coord-filter-count {
+    font-size: 10px;
+    color: #00eeffcc;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .tags-main .left-panel .coord-filter-count.is-empty { color: #ff6b81; }
+  /* 过滤时：不匹配的行/域整块收掉；折叠态也临时展开，否则命中行藏在折叠域里看不见 */
+  .tags-main .left-panel .coord-item.is-filtered-out { display: none !important; }
+  .tags-main .left-panel .coord-group.is-filtered-out { display: none !important; }
+  .tags-main .left-panel .coord-grid.is-filtering .coord-group.is-folded .coord-item:not(.is-filtered-out) {
+    display: block !important;
+  }
+
   /* 行可以键盘聚焦了，补一个焦点环，否则看不见当前停在哪个分类上 */
   .tags-main .left-panel .coord-item:focus-visible {
     outline: 1px solid #00eeff;
@@ -35221,22 +35278,73 @@ document.addEventListener('DOMContentLoaded', function () {
     }, false);
   }
 
-  /* 行与域标题补齐可访问性属性：之前是纯 div，键盘 Tab 不到，也没有展开状态 */
-  document.querySelectorAll('.coord-item[data-tag-name]').forEach(function (el) {
-    el.setAttribute('role', 'button');
-    el.setAttribute('tabindex', '0');
-    if (!el.hasAttribute('aria-expanded')) el.setAttribute('aria-expanded', 'false');
+  /* ----- 矩阵过滤：57 行靠肉眼扫太慢，给一条即时过滤 ----- */
+  var filterInput = document.getElementById('coordFilter');
+  var filterCountEl = document.getElementById('coordFilterCount');
+
+  /* 行与域标题补齐可访问性属性：之前是纯 div，键盘 Tab 不到，也没有展开状态。
+     抽成函数是因为 tag-swap.js 换回来的 innerHTML 是原始模板，属性得重挂一遍 */
+  function syncRowA11y() {
+    if (!coordGrid) return;
+    coordGrid.querySelectorAll('.coord-item[data-tag-name]').forEach(function (el) {
+      el.setAttribute('role', 'button');
+      if (!el.hasAttribute('tabindex')) el.setAttribute('tabindex', '0');
+      if (!el.hasAttribute('aria-expanded')) el.setAttribute('aria-expanded', 'false');
+    });
+    coordGrid.querySelectorAll('.coord-group-label').forEach(function (el) {
+      if (!el.hasAttribute('aria-expanded')) el.setAttribute('aria-expanded', 'true');
+      /* 收走 href：留作 data-label-href 给 ctrl/cmd/中键和 Enter 用，
+         否则浏览器默认跳转会盖过「就地折叠」 */
+      var hf = el.getAttribute('href');
+      if (hf) el.setAttribute('data-label-href', hf);
+      el.removeAttribute('href');
+      el.setAttribute('role', 'link');
+      if (!el.hasAttribute('tabindex')) el.setAttribute('tabindex', '0');
+    });
+  }
+
+  function applyFilter() {
+    if (!coordGrid || !filterInput) return;
+    var q = (filterInput.value || '').trim().toLowerCase();
+    var rows = coordGrid.querySelectorAll('.coord-item[data-tag-name]');
+    var hit = 0;
+    Array.prototype.forEach.call(rows, function (row) {
+      var name = (row.getAttribute('data-tag-name') || '').toLowerCase();
+      var link = row.querySelector('a');
+      var text = link ? link.textContent.toLowerCase() : '';
+      var ok = !q || name.indexOf(q) >= 0 || text.indexOf(q) >= 0;
+      row.classList.toggle('is-filtered-out', !ok);
+      if (ok) hit++;
+    });
+    Array.prototype.forEach.call(coordGrid.querySelectorAll('.coord-group'), function (g) {
+      var any = g.querySelector('.coord-item[data-tag-name]:not(.is-filtered-out)');
+      g.classList.toggle('is-filtered-out', !!q && !any);
+    });
+    coordGrid.classList.toggle('is-filtering', !!q);
+    if (filterCountEl) {
+      filterCountEl.textContent = q ? hit + '/' + rows.length : '';
+      filterCountEl.classList.toggle('is-empty', !!q && hit === 0);
+    }
+  }
+
+  if (filterInput) {
+    filterInput.addEventListener('input', applyFilter);
+    filterInput.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') {
+        filterInput.value = '';
+        applyFilter();
+        filterInput.blur();
+      }
+    });
+  }
+
+  /* 侧栏「返回矩阵」把 grid 的 innerHTML 换回来之后：行属性、过滤状态都要重挂 */
+  document.addEventListener('starmap:tagswap-reset', function () {
+    syncRowA11y();
+    applyFilter();
   });
-  document.querySelectorAll('.coord-group-label').forEach(function (el) {
-    if (!el.hasAttribute('aria-expanded')) el.setAttribute('aria-expanded', 'true');
-    /* 收走 href：留作 data-label-href 给 ctrl/cmd/中键和 Enter 用，
-       否则浏览器默认跳转会盖过「就地折叠」 */
-    var hf = el.getAttribute('href');
-    if (hf) el.setAttribute('data-label-href', hf);
-    el.removeAttribute('href');
-    el.setAttribute('role', 'link');
-    el.setAttribute('tabindex', '0');
-  });
+
+  syncRowA11y();
 
   /* 雷达上的标签节点：展开左栏对应的标签行，并滚到可见处。
      用委托 + 空值保护：矩阵里没有对应行时直接返回，避免 null.insertAdjacentElement */
