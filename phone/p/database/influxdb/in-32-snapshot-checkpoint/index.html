@@ -1,0 +1,310 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>IN32 snapshot 与 checkpoint：数据怎么落地 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-12-22</span>
+  </div>
+
+  <h1 class="mb-title">IN32 snapshot 与 checkpoint：数据怎么落地</h1>
+  <div class="mb-sub">
+    分类：database · influxdb
+     ｜ 标签：InfluxDB
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-influxdb"></div>
+
+<h1 id="IN32-snapshot-与-checkpoint：数据怎么落地"><a href="#IN32-snapshot-与-checkpoint：数据怎么落地" class="headerlink" title="IN32 snapshot 与 checkpoint：数据怎么落地"></a>IN32 snapshot 与 checkpoint：数据怎么落地</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/influxdb/in-32-snapshot-checkpoint.svg" alt="落地链路"></p>
+<p><em>WAL → 内存 → Parquet 文件 → catalog 登记的四步｜依据官方文档自绘</em></p>
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ul>
+<li>说清「数据落地」这条链路的每一步做什么；</li>
+<li>分清 snapshot（写文件）与 checkpoint（更新元数据&#x2F;裁剪日志）的职责；</li>
+<li>知道落地延迟大时该怎么判断卡在哪。</li>
+</ul>
+<p><strong>前置知识</strong>：读完 IN29、IN30、IN31。</p>
+<h2 id="二、理论讲解：两个词的含义"><a href="#二、理论讲解：两个词的含义" class="headerlink" title="二、理论讲解：两个词的含义"></a>二、理论讲解：两个词的含义</h2><p>在 InfluxDB 3 的语境里：</p>
+<div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">概念</div><div class="grid-cell">做什么</div><div class="grid-cell">类比</div></div><div class="grid-row"><div class="grid-cell"><hr></div><div class="grid-cell"><hr></div><div class="grid-cell"><hr></div></div><div class="grid-row"><div class="grid-cell">snapshot（快照&#x2F;持久化）</div><div class="grid-cell">把 WAL 中的一批数据写成 Parquet 文件</div><div class="grid-cell">把草稿誊抄成正式文稿</div></div><div class="grid-row"><div class="grid-cell">checkpoint（检查点）</div><div class="grid-cell">记录「截至某位置的数据已落地」，并可回收对应 WAL</div><div class="grid-cell">在账本上盖章：这段已结清</div></div></div>
+
+<p>两者是先后关系：<strong>先 snapshot 出文件，再 checkpoint 标记可回收</strong>。顺序颠倒会丢数据。</p>
+<h2 id="三、原理拆解：四步落地"><a href="#三、原理拆解：四步落地" class="headerlink" title="三、原理拆解：四步落地"></a>三、原理拆解：四步落地</h2><p><img src="https://wu4yong.github.io/starry-images/assets/img/influxdb/in-32-snapshot-checkpoint.svg" alt="落地链路"></p>
+<h3 id="第一步：选窗口"><a href="#第一步：选窗口" class="headerlink" title="第一步：选窗口"></a>第一步：选窗口</h3><p>后台任务周期性挑一批「已进入 WAL、且时间上已经稳定」的数据。窗口太短会生成大量小文件，太长会让内存驻留过多数据。</p>
+<h3 id="第二步：写成-Parquet"><a href="#第二步：写成-Parquet" class="headerlink" title="第二步：写成 Parquet"></a>第二步：写成 Parquet</h3><p>按表、按列组织，生成文件并写入对象存储（或本地目录）。这一步是 CPU + IO 密集型。</p>
+<h3 id="第三步：登记-catalog"><a href="#第三步：登记-catalog" class="headerlink" title="第三步：登记 catalog"></a>第三步：登记 catalog</h3><p>新文件写入成功后才登记到 catalog。<strong>先写文件、后登记</strong>，保证「catalog 里的文件一定存在」；反过来会出现指向不存在文件的记录。</p>
+<h3 id="第四步：checkpoint-与回收"><a href="#第四步：checkpoint-与回收" class="headerlink" title="第四步：checkpoint 与回收"></a>第四步：checkpoint 与回收</h3><p>更新「已落地到哪个位置」，据此删除对应 WAL 段。此时：</p>
+<ul>
+<li>查询不再需要扫这部分内存&#x2F;WAL；</li>
+<li>内存占用下降；</li>
+<li>WAL 目录变小。</li>
+</ul>
+<h2 id="四、为什么这三步的顺序不能乱"><a href="#四、为什么这三步的顺序不能乱" class="headerlink" title="四、为什么这三步的顺序不能乱"></a>四、为什么这三步的顺序不能乱</h2><div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">顺序错误</div><div class="grid-cell">后果</div></div><div class="grid-row"><div class="grid-cell"><hr></div><div class="grid-cell"><hr></div></div><div class="grid-row"><div class="grid-cell">先删 WAL、后写文件</div><div class="grid-cell">数据永久丢失</div></div><div class="grid-row"><div class="grid-cell">先登记 catalog、后写文件</div><div class="grid-cell">查询指向不存在的文件，直接报错</div></div><div class="grid-row"><div class="grid-cell">先删 WAL、后 checkpoint</div><div class="grid-cell">重启后无法判断哪些数据已落地，可能重复回放或漏回放</div></div></div>
+
+<p>这三条是「崩溃一致性」的核心，也是为什么第 2、3、4 步都有严格顺序。</p>
+<h2 id="五、场景说明：三类「落地慢」的表现"><a href="#五、场景说明：三类「落地慢」的表现" class="headerlink" title="五、场景说明：三类「落地慢」的表现"></a>五、场景说明：三类「落地慢」的表现</h2><h3 id="表现一：内存持续上涨、查询变慢"><a href="#表现一：内存持续上涨、查询变慢" class="headerlink" title="表现一：内存持续上涨、查询变慢"></a>表现一：内存持续上涨、查询变慢</h3><p>snapshot 跟不上写入。原因：CPU 不足、对象存储慢、文件太大压缩耗时。</p>
+<h3 id="表现二：WAL-目录只涨不降"><a href="#表现二：WAL-目录只涨不降" class="headerlink" title="表现二：WAL 目录只涨不降"></a>表现二：WAL 目录只涨不降</h3><p>checkpoint 没推进。原因：snapshot 失败反复重试、catalog 写失败。</p>
+<h3 id="表现三：文件数爆涨、磁盘占用高"><a href="#表现三：文件数爆涨、磁盘占用高" class="headerlink" title="表现三：文件数爆涨、磁盘占用高"></a>表现三：文件数爆涨、磁盘占用高</h3><p>snapshot 窗口太短 + compaction 追不上（IN31）。</p>
+<p>三者要区分开看：<strong>内存看 snapshot，WAL 看 checkpoint，文件数看 compaction。</strong></p>
+<h2 id="六、示例：观察落地节奏"><a href="#六、示例：观察落地节奏" class="headerlink" title="六、示例：观察落地节奏"></a>六、示例：观察落地节奏</h2><pre class="line-numbers language-bash" data-language="bash"><code class="language-bash"><span class="token comment"># 连续采样三组指标</span>
+<span class="token keyword">while</span> <span class="token punctuation">(</span><span class="token variable">$true</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+  <span class="token variable">$wal</span> <span class="token operator">=</span> <span class="token punctuation">(</span>Get-ChildItem <span class="token string">"<span class="token variable">$env</span>:USERPROFILE\.influxdbv3\wal"</span> <span class="token parameter variable">-Recurse</span> <span class="token parameter variable">-File</span> <span class="token operator">|</span> Measure-Object Length -Sum<span class="token punctuation">)</span>.Sum
+  <span class="token variable">$pq</span>  <span class="token operator">=</span> <span class="token punctuation">(</span>Get-ChildItem <span class="token string">"<span class="token variable">$env</span>:USERPROFILE\.influxdbv3"</span> <span class="token parameter variable">-Recurse</span> <span class="token parameter variable">-Filter</span> *.parquet <span class="token operator">|</span> Measure-Object Length -Sum<span class="token punctuation">)</span>.Sum
+  <span class="token variable">$cnt</span> <span class="token operator">=</span> <span class="token punctuation">(</span>Get-ChildItem <span class="token string">"<span class="token variable">$env</span>:USERPROFILE\.influxdbv3"</span> <span class="token parameter variable">-Recurse</span> <span class="token parameter variable">-Filter</span> *.parquet <span class="token operator">|</span> Measure-Object<span class="token punctuation">)</span>.Count
+  <span class="token string">"<span class="token variable"><span class="token variable">$(</span>Get-Date <span class="token parameter variable">-Format</span> HH:mm:ss<span class="token variable">)</span></span> wal=<span class="token variable"><span class="token variable">$(</span><span class="token punctuation">[</span>math<span class="token punctuation">]</span>::Round<span class="token punctuation">(</span>$wal/1MB,1<span class="token punctuation">)</span><span class="token variable">)</span></span>MB parquet=<span class="token variable"><span class="token variable">$(</span><span class="token punctuation">[</span>math<span class="token punctuation">]</span>::Round<span class="token punctuation">(</span>$pq/1MB,1<span class="token punctuation">)</span><span class="token variable">)</span></span>MB files=<span class="token variable">$cnt</span>"</span>
+  Start-Sleep <span class="token parameter variable">-Seconds</span> <span class="token number">30</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>正常情况下：写入期间 WAL 涨，随后回落；parquet 体积阶梯上升；文件数上涨后被 compaction 拉平。</p>
+<h2 id="七、Windows-用户的特别注意"><a href="#七、Windows-用户的特别注意" class="headerlink" title="七、Windows 用户的特别注意"></a>七、Windows 用户的特别注意</h2><p>官方不提供 Windows 原生二进制，Windows 上通过 Docker&#x2F;WSL 运行。上面脚本里的路径要换成容器内路径，或在 WSL 里用 <code>du</code>。<strong>不要在 Windows 宿主机上直接监控容器内路径</strong>，那会得到空结果。</p>
+<h2 id="八、常见坑"><a href="#八、常见坑" class="headerlink" title="八、常见坑"></a>八、常见坑</h2><ol>
+<li><strong>把 snapshot 当备份</strong>：它只是落地机制，不是备份手段（IN57）；</li>
+<li><strong>认为「写入成功就能查到历史文件」</strong>：刚写的在内存&#x2F;WAL 里，不在 Parquet 里；</li>
+<li><strong>调大落地窗口企图减少文件</strong>：内存占用同时上升，可能 OOM；</li>
+<li><strong>对象存储延迟高却没调优</strong>：snapshot 每次 PUT 都慢，checkpoint 滞后；</li>
+<li><strong>只监控 CPU 不监控 WAL 增长率</strong>：故障被发现得太晚。</li>
+</ol>
+<h2 id="九、版本差异"><a href="#九、版本差异" class="headerlink" title="九、版本差异"></a>九、版本差异</h2><ul>
+<li>落地窗口与批大小的参数名随版本变化，以 <code>serve --help</code> 为准；</li>
+<li>早期版本的 checkpoint 粒度更粗，重启回放时间更长；</li>
+<li>企业版支持分离部署，落地&#x2F;compaction 可以独占资源。</li>
+</ul>
+<h2 id="十、课后小结"><a href="#十、课后小结" class="headerlink" title="十、课后小结"></a>十、课后小结</h2><ol>
+<li>snapshot &#x3D; 写 Parquet；checkpoint &#x3D; 标记可回收并推进 WAL 位置；</li>
+<li>四步顺序：选窗口 → 写文件 → 登记 catalog → checkpoint 回收；</li>
+<li>顺序颠倒会导致丢数据或查询报错；</li>
+<li>三类症状对应三个环节：内存&#x2F;snapshot、WAL&#x2F;checkpoint、文件数&#x2F;compaction；</li>
+<li>snapshot 不是备份。</li>
+</ol>
+<h2 id="十一、思考题"><a href="#十一、思考题" class="headerlink" title="十一、思考题"></a>十一、思考题</h2><p><strong>Q1：为什么必须先写文件再登记 catalog？</strong></p>
+<p>参考回答：catalog 是查询的入口，登记即代表「可被查询」。若先登记后写文件，中间崩溃就会留下「catalog 有、文件无」的悬空记录，查询必然报错且难以自动修复。</p>
+<p><strong>Q2：checkpoint 落后会带来哪些连锁反应？</strong></p>
+<p>参考回答：WAL 段不能回收 → 磁盘涨、重启回放时间长、内存中可查数据多导致查询慢。极端情况下磁盘写满，写入直接失败。</p>
+<p><strong>Q3：为什么落地窗口不能无限拉长以减少文件数？</strong></p>
+<p>参考回答：窗口内数据必须驻留内存且保持可查，窗口越长内存压力越大；同时单次写出的文件更大，失败重试代价更高。文件数问题应通过 compaction 收敛，而不是靠拉长窗口硬扛。</p>
+<h2 id="十二、官方资料"><a href="#十二、官方资料" class="headerlink" title="十二、官方资料"></a>十二、官方资料</h2><ul>
+<li>写入与持久化链路：<a target="_blank" rel="noopener" href="https://docs.influxdata.com/influxdb3/core/reference/internals/">https://docs.influxdata.com/influxdb3/core/reference/internals/</a></li>
+<li>配置项：<a target="_blank" rel="noopener" href="https://docs.influxdata.com/influxdb3/core/reference/config-options/">https://docs.influxdata.com/influxdb3/core/reference/config-options/</a></li>
+</ul>
+<p>上一篇：<a href="/2026/12/22/database/influxdb/in-31-compaction/">IN31 compaction</a> ｜ 下一篇：<a href="/2026/12/22/database/influxdb/in-33-object-store/">IN33 对象存储后端</a> ｜ <a href="/2026/12/19/database/influxdb/in-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

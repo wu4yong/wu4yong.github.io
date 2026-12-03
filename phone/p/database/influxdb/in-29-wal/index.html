@@ -1,0 +1,323 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>IN29 WAL：写入缓冲与崩溃恢复 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-12-22</span>
+  </div>
+
+  <h1 class="mb-title">IN29 WAL：写入缓冲与崩溃恢复</h1>
+  <div class="mb-sub">
+    分类：database · influxdb
+     ｜ 标签：InfluxDB
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-influxdb"></div>
+
+<h1 id="IN29-WAL：写入缓冲与崩溃恢复"><a href="#IN29-WAL：写入缓冲与崩溃恢复" class="headerlink" title="IN29 WAL：写入缓冲与崩溃恢复"></a>IN29 WAL：写入缓冲与崩溃恢复</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/influxdb/in-29-wal.svg" alt="WAL 生命周期"></p>
+<p><em>从写入到回放、再到被清理的完整生命周期｜依据官方文档自绘</em></p>
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ul>
+<li>说清 WAL 在写入路径上的确切位置与作用；</li>
+<li>理解「重启不丢数据」与「重启看起来丢数据」的两种情形；</li>
+<li>知道哪些操作会绕过 WAL。</li>
+</ul>
+<p><strong>前置知识</strong>：读完 IN02、IN06。</p>
+<h2 id="二、理论讲解：WAL-是什么"><a href="#二、理论讲解：WAL-是什么" class="headerlink" title="二、理论讲解：WAL 是什么"></a>二、理论讲解：WAL 是什么</h2><p><strong>WAL（Write-Ahead Log）</strong>：在把数据整理成最终格式（这里是 Parquet）之前，先把原始写入记录顺序追加到日志文件里。</p>
+<p>两个作用：</p>
+<ol>
+<li><strong>持久性</strong>：落盘即可返回成功，进程崩了也能从日志恢复；</li>
+<li><strong>缓冲</strong>：把「随机&#x2F;高频小批量写入」转成「顺序追加」，大幅降低写入成本。</li>
+</ol>
+<p>官方对 Core 的描述是：写入先进入 WAL，WAL 中的数据可被查询，后台服务再把它们转成 Parquet 文件。</p>
+<h2 id="三、原理拆解：五个阶段"><a href="#三、原理拆解：五个阶段" class="headerlink" title="三、原理拆解：五个阶段"></a>三、原理拆解：五个阶段</h2><p><img src="https://wu4yong.github.io/starry-images/assets/img/influxdb/in-29-wal.svg" alt="WAL 生命周期"></p>
+<h3 id="阶段一：追加（append）"><a href="#阶段一：追加（append）" class="headerlink" title="阶段一：追加（append）"></a>阶段一：追加（append）</h3><p>line protocol 解析通过后，按表追加到当前 WAL 段文件。追加是顺序 IO，代价低。</p>
+<h3 id="阶段二：刷盘（fsync）"><a href="#阶段二：刷盘（fsync）" class="headerlink" title="阶段二：刷盘（fsync）"></a>阶段二：刷盘（fsync）</h3><p>默认写入会等待 WAL 落盘后才返回 2xx。这一步决定了持久性边界：<strong>返回成功 &#x3D; 数据在盘上</strong>。</p>
+<p><code>no_sync=true</code> 会跳过这一步（IN10），吞吐提升、持久性下降。</p>
+<h3 id="阶段三：可查（queryable）"><a href="#阶段三：可查（queryable）" class="headerlink" title="阶段三：可查（queryable）"></a>阶段三：可查（queryable）</h3><p>WAL 里的数据同时进内存缓冲，查询会同时扫「内存中的 WAL 数据 + 已落地的 Parquet」，所以写入后立刻能查到（IN02）。</p>
+<h3 id="阶段四：转-Parquet（persist-snapshot）"><a href="#阶段四：转-Parquet（persist-snapshot）" class="headerlink" title="阶段四：转 Parquet（persist &#x2F; snapshot）"></a>阶段四：转 Parquet（persist &#x2F; snapshot）</h3><p>后台任务按时间窗口把 WAL 数据写成 Parquet 文件，写成功后更新 catalog，然后<strong>标记该 WAL 段可回收</strong>。</p>
+<h3 id="阶段五：清理（prune）"><a href="#阶段五：清理（prune）" class="headerlink" title="阶段五：清理（prune）"></a>阶段五：清理（prune）</h3><p>已持久化的 WAL 段被删除。所以 WAL 目录的大小反映的是「最近还有多少数据没落地」，不是总数据量。</p>
+<h2 id="四、崩溃恢复过程"><a href="#四、崩溃恢复过程" class="headerlink" title="四、崩溃恢复过程"></a>四、崩溃恢复过程</h2><pre class="line-numbers language-text" data-language="text"><code class="language-text">进程启动
+  → 扫描 wal/&lt;node-id>/ 下未持久化的段
+  → 回放：重新解析、重新写入内存缓冲与 catalog
+  → 恢复完成，继续接受写入<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p><strong>关键前提：<code>--node-id</code> 必须与崩溃前一致。</strong> 因为 WAL 目录按 node id 组织，换 id 后新进程只扫自己的目录，旧段不会被回放——数据文件还在，但没有进程把它转成 Parquet，等于丢失。</p>
+<p>这是 IN03 里那条「node-id 必须稳定」的底层原因。</p>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><h3 id="场景一：进程被-kill-9"><a href="#场景一：进程被-kill-9" class="headerlink" title="场景一：进程被 kill -9"></a>场景一：进程被 kill -9</h3><p>重启后回放未持久化的 WAL 段，数据不丢（前提：已 fsync 的部分）。</p>
+<h3 id="场景二：机器断电"><a href="#场景二：机器断电" class="headerlink" title="场景二：机器断电"></a>场景二：机器断电</h3><p>已 fsync 的数据安全；<code>no_sync=true</code> 期间未落盘的部分丢失。</p>
+<h3 id="场景三：WAL-目录被手工删了"><a href="#场景三：WAL-目录被手工删了" class="headerlink" title="场景三：WAL 目录被手工删了"></a>场景三：WAL 目录被手工删了</h3><p>直接丢数据。而且 catalog 与内存状态可能不一致，属于「不可恢复」级别的事故。</p>
+<h3 id="场景四：磁盘写满"><a href="#场景四：磁盘写满" class="headerlink" title="场景四：磁盘写满"></a>场景四：磁盘写满</h3><p>WAL 追加失败 → 写入报 500 → 数据进不来。此时旧数据仍可查（只读可用）。处理是扩容或清理，不是重启。</p>
+<h2 id="六、示例：观察-WAL-行为"><a href="#六、示例：观察-WAL-行为" class="headerlink" title="六、示例：观察 WAL 行为"></a>六、示例：观察 WAL 行为</h2><pre class="line-numbers language-bash" data-language="bash"><code class="language-bash"><span class="token comment"># 看 WAL 目录与体积</span>
+<span class="token function">ls</span> <span class="token parameter variable">-l</span> ~/.influxdbv3/wal/
+<span class="token function">du</span> <span class="token parameter variable">-sh</span> ~/.influxdbv3/wal/
+
+<span class="token comment"># 写入一批后立刻观察体积变化</span>
+influxdb3 <span class="token function">write</span> <span class="token parameter variable">--database</span> iot <span class="token string">'cpu,host=w1 usage=0.4'</span>
+<span class="token function">du</span> <span class="token parameter variable">-sh</span> ~/.influxdbv3/wal/
+
+<span class="token comment"># 等一段时间（持久化跑过）再看，体积应回落</span>
+<span class="token function">sleep</span> <span class="token number">120</span><span class="token punctuation">;</span> <span class="token function">du</span> <span class="token parameter variable">-sh</span> ~/.influxdbv3/wal/<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>体积先涨后落，就是「写入 → WAL 增长 → 转 Parquet → 清理」的完整循环。</p>
+<h2 id="七、与查询的关系"><a href="#七、与查询的关系" class="headerlink" title="七、与查询的关系"></a>七、与查询的关系</h2><p>WAL 中的数据必须能被查询，否则「刚写完查不到」会让人误以为丢数据。代价是：</p>
+<ul>
+<li>查询要同时扫内存与文件，<strong>近期数据的查询开销与内存占用更高</strong>；</li>
+<li>大量未持久化的数据会推高内存，因此持久化任务的健康度直接影响查询性能。</li>
+</ul>
+<blockquote>
+<p><strong>工程结论，非官方原文</strong>：如果发现「最近一小时查询特别慢、内存一直涨」，先查持久化&#x2F;compaction 是否卡住，而不是去优化 SQL。</p>
+</blockquote>
+<h2 id="八、常见坑"><a href="#八、常见坑" class="headerlink" title="八、常见坑"></a>八、常见坑</h2><ol>
+<li><strong>换 node-id 后以为数据损坏</strong>：实际是旧 WAL 没被回放；</li>
+<li><strong>把 WAL 目录纳入「定期清理脚本」</strong>：直接丢数据；</li>
+<li><strong><code>no_sync=true</code> 全局打开</strong>，然后抱怨断电丢数据；</li>
+<li><strong>WAL 与数据目录放在同一块慢盘</strong>：写入延迟被磁盘拖死；</li>
+<li><strong>多进程指向同一个 data-dir</strong>：两个进程同时写 WAL，目录结构直接损坏。</li>
+</ol>
+<h2 id="九、版本差异"><a href="#九、版本差异" class="headerlink" title="九、版本差异"></a>九、版本差异</h2><ul>
+<li>WAL 的段大小、刷盘策略等参数名与默认值随版本变化，以 <code>influxdb3 serve --help</code> 为准；</li>
+<li>早期 3.x 的 WAL 回放对异常段更脆弱，升级后健壮性提升；</li>
+<li>企业版支持把 WAL 与对象存储结合得更好（多节点场景），Core 只有本地 WAL。</li>
+</ul>
+<h2 id="十、课后小结"><a href="#十、课后小结" class="headerlink" title="十、课后小结"></a>十、课后小结</h2><ol>
+<li>WAL 是持久化与缓冲的双重机制；</li>
+<li>五个阶段：追加 → fsync → 可查 → 转 Parquet → 清理；</li>
+<li>返回成功 &#x3D; 已 fsync（除非 no_sync）；</li>
+<li>崩溃恢复依赖 node-id 稳定；</li>
+<li>WAL 体积涨不停 &#x3D; 持久化链路故障。</li>
+</ol>
+<h2 id="十一、思考题"><a href="#十一、思考题" class="headerlink" title="十一、思考题"></a>十一、思考题</h2><p><strong>Q1：为什么 WAL 能提升写入吞吐，而不是仅仅提高安全性？</strong></p>
+<p>参考回答：因为它把「随机写 + 格式整理 + 压缩」这些昂贵操作挪到后台，写入路径只做顺序追加。顺序 IO 的吞吐远高于随机 IO，且不需要等 Parquet 文件写完才返回。</p>
+<p><strong>Q2：WAL 里的数据被查询时，会不会与已持久化的数据重复？</strong></p>
+<p>参考回答：不会。持久化完成后，对应 WAL 段被标记回收，查询的「内存部分」与「文件部分」是按时间&#x2F;段划分的互补集合，不存在同一批数据两边都算。</p>
+<p><strong>Q3：如果持久化任务持续失败，最终会发生什么？</strong></p>
+<p>参考回答：WAL 段不断累积，磁盘被写满 → 新写入失败。同时内存中未持久化数据增多，查询变慢甚至 OOM。此时服务进入「只读可用、写入不可用」的状态，必须先修持久化（磁盘&#x2F;对象存储&#x2F;配置）。</p>
+<h2 id="十二、官方资料"><a href="#十二、官方资料" class="headerlink" title="十二、官方资料"></a>十二、官方资料</h2><ul>
+<li>写入路径与 WAL：<a target="_blank" rel="noopener" href="https://docs.influxdata.com/influxdb3/core/reference/internals/">https://docs.influxdata.com/influxdb3/core/reference/internals/</a></li>
+<li>配置项（WAL 相关）：<a target="_blank" rel="noopener" href="https://docs.influxdata.com/influxdb3/core/reference/config-options/">https://docs.influxdata.com/influxdb3/core/reference/config-options/</a></li>
+</ul>
+<p>上一篇：<a href="/2026/12/22/database/influxdb/in-28-parquet/">IN28 为什么是 Parquet</a> ｜ 下一篇：<a href="/2026/12/22/database/influxdb/in-30-catalog/">IN30 catalog</a> ｜ <a href="/2026/12/19/database/influxdb/in-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>
