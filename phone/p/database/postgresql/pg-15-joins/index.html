@@ -1,0 +1,362 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>pg-15-JOIN 与三种连接算法 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-11-30</span>
+  </div>
+
+  <h1 class="mb-title">pg-15-JOIN 与三种连接算法</h1>
+  <div class="mb-sub">
+    分类：database · postgresql
+     ｜ 标签：PostgreSQL
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-postgresql"></div>
+
+<h1 id="JOIN：三种连接算法与它们的适用边界"><a href="#JOIN：三种连接算法与它们的适用边界" class="headerlink" title="JOIN：三种连接算法与它们的适用边界"></a>JOIN：三种连接算法与它们的适用边界</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/postgresql/pg-15-joins.svg" alt="三种连接算法"></p>
+<p><em>Nested Loop &#x2F; Hash Join &#x2F; Merge Join 的代价条件与读计划方法｜依据 PostgreSQL 18 文档 7.2.1.1 与 19.7 规划器参数自绘</em></p>
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>说清 <code>Nested Loop</code>、<code>Hash Join</code>、<code>Merge Join</code> 各自的代价前提与失效场景；</li>
+<li>会从 <code>EXPLAIN</code> 输出里判断规划器选了哪个连接、为什么选它；</li>
+<li>知道 <code>join_collapse_limit</code>、<code>enable_*join</code> 这类参数在做什么，以及为什么不该在生产里关掉某类连接。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><p>PG14（逻辑顺序）、PG01（执行计划基础）。知道 <code>work_mem</code> 是什么。</p>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>官方 <strong>7.2.1.1 Join Types</strong> 把 SQL 层面的连接分成：</p>
+<div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">写法</div><div class="grid-cell">语义</div><div class="grid-cell">说明</div></div><div class="grid-row"><div class="grid-cell"><code>a JOIN b ON ...</code></div><div class="grid-cell">内连接</div><div class="grid-cell"><code>INNER</code> 可省略</div></div><div class="grid-row"><div class="grid-cell"><code>a LEFT JOIN b ON ...</code></div><div class="grid-cell">左外连接</div><div class="grid-cell">左表行全保留，右表无匹配补 <code>NULL</code></div></div><div class="grid-row"><div class="grid-cell"><code>a RIGHT JOIN b ON ...</code></div><div class="grid-cell">右外连接</div><div class="grid-cell">等价于交换左右后的 <code>LEFT JOIN</code></div></div><div class="grid-row"><div class="grid-cell"><code>a FULL JOIN b ON ...</code></div><div class="grid-cell">全外连接</div><div class="grid-cell">两边都保留</div></div><div class="grid-row"><div class="grid-cell"><code>a CROSS JOIN b</code></div><div class="grid-cell">笛卡尔积</div><div class="grid-cell">等价于 <code>INNER JOIN ... ON true</code></div></div></div>
+
+<p>实现层面，官方在 <strong>19.7 Query Planning &#x2F; Planner Method Configuration</strong> 与 <code>EXPLAIN</code> 文档中描述了三种连接<strong>算法</strong>：</p>
+<ol>
+<li><strong>Nested Loop</strong>：外层每取一行，去内层找匹配行。内层若有索引，代价是 <code>外层行数 × 索引查找代价</code>；内层无索引则退化成 <code>O(N×M)</code>。</li>
+<li><strong>Hash Join</strong>：先扫较小的一侧，按连接键建哈希表；再扫另一侧探测。<strong>只支持等值连接</strong>，哈希表放不下时溢写到磁盘分批处理。</li>
+<li><strong>Merge Join</strong>：两侧都按连接键排序，然后归并。支持 <code>=</code>、<code>&lt;</code>、<code>&lt;=</code>、<code>&gt;</code>、<code>&gt;=</code> 等，排序已有索引提供时几乎免费。</li>
+</ol>
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-Nested-Loop-什么时候最优"><a href="#1-Nested-Loop-什么时候最优" class="headerlink" title="1. Nested Loop 什么时候最优"></a>1. Nested Loop 什么时候最优</h3><p>小结果集 + 内层有索引。典型：按主键批量查明细。</p>
+<pre class="line-numbers language-none"><code class="language-none">Nested Loop
+  -&gt;  Index Scan on orders (customer_id &#x3D; 42)      -- 外层，10 行
+  -&gt;  Index Scan using customers_pkey on customers  -- 内层，每次 1 行<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<p>代价约等于 10 次索引查找，飞快。但如果外层是 100 万行、内层每行都要扫一遍大表，就是灾难。</p>
+<h3 id="2-Hash-Join-的边界"><a href="#2-Hash-Join-的边界" class="headerlink" title="2. Hash Join 的边界"></a>2. Hash Join 的边界</h3><ul>
+<li>只能等值；</li>
+<li>哈希表大小受 <code>work_mem</code> 限制，超出会切成多批落盘（<code>Batches &gt; 1</code>），性能骤降；</li>
+<li>大表连大表、无索引可用时通常是最优解。</li>
+</ul>
+<h3 id="3-Merge-Join-的边界"><a href="#3-Merge-Join-的边界" class="headerlink" title="3. Merge Join 的边界"></a>3. Merge Join 的边界</h3><p>要求两侧按连接键有序。如果排序能从索引直接拿到（<code>Index Scan</code>&#x2F;<code>Index Only Scan</code> 已按该键排序），几乎零额外代价；否则要先 <code>Sort</code>，代价就上来了。</p>
+<h3 id="4-规划器怎么选"><a href="#4-规划器怎么选" class="headerlink" title="4. 规划器怎么选"></a>4. 规划器怎么选</h3><p>基于代价模型估算三种算法的启动代价与总代价，选总代价最低的。<code>join_collapse_limit</code>、<code>from_collapse_limit</code> 决定它能把多少层的连接重排平铺，值越大搜索空间越大、规划时间越长。</p>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ol>
+<li><strong>主键&#x2F;外键点查</strong>：Nested Loop；</li>
+<li><strong>两张事实表宽连接</strong>：Hash Join；</li>
+<li><strong>两张大表都已按时间索引有序</strong>：Merge Join；</li>
+<li><strong><code>LEFT JOIN</code> 后再 <code>WHERE</code> 过滤右表</strong>：注意这会退化成内连接（见坑 1）。</li>
+</ol>
+<h2 id="六、示例代码-实操步骤"><a href="#六、示例代码-实操步骤" class="headerlink" title="六、示例代码&#x2F;实操步骤"></a>六、示例代码&#x2F;实操步骤</h2><h3 id="1-造数据"><a href="#1-造数据" class="headerlink" title="1. 造数据"></a>1. 造数据</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">CREATE</span> <span class="token keyword">TABLE</span> app<span class="token punctuation">.</span>customers <span class="token punctuation">(</span>
+  id <span class="token keyword">bigint</span> GENERATED ALWAYS <span class="token keyword">AS</span> <span class="token keyword">IDENTITY</span> <span class="token keyword">PRIMARY</span> <span class="token keyword">KEY</span><span class="token punctuation">,</span>
+  name <span class="token keyword">text</span> <span class="token operator">NOT</span> <span class="token boolean">NULL</span><span class="token punctuation">,</span>
+  city <span class="token keyword">text</span> <span class="token operator">NOT</span> <span class="token boolean">NULL</span>
+<span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token keyword">CREATE</span> <span class="token keyword">TABLE</span> app<span class="token punctuation">.</span>orders <span class="token punctuation">(</span>
+  id <span class="token keyword">bigint</span> GENERATED ALWAYS <span class="token keyword">AS</span> <span class="token keyword">IDENTITY</span> <span class="token keyword">PRIMARY</span> <span class="token keyword">KEY</span><span class="token punctuation">,</span>
+  customer_id <span class="token keyword">bigint</span> <span class="token operator">NOT</span> <span class="token boolean">NULL</span> <span class="token keyword">REFERENCES</span> app<span class="token punctuation">.</span>customers<span class="token punctuation">(</span>id<span class="token punctuation">)</span><span class="token punctuation">,</span>
+  amount <span class="token keyword">numeric</span><span class="token punctuation">(</span><span class="token number">12</span><span class="token punctuation">,</span><span class="token number">2</span><span class="token punctuation">)</span> <span class="token operator">NOT</span> <span class="token boolean">NULL</span><span class="token punctuation">,</span>
+  created_at timestamptz <span class="token operator">NOT</span> <span class="token boolean">NULL</span> <span class="token keyword">DEFAULT</span> <span class="token function">now</span><span class="token punctuation">(</span><span class="token punctuation">)</span>
+<span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token keyword">INSERT</span> <span class="token keyword">INTO</span> app<span class="token punctuation">.</span>customers <span class="token punctuation">(</span>name<span class="token punctuation">,</span> city<span class="token punctuation">)</span>
+<span class="token keyword">SELECT</span> <span class="token string">'c'</span> <span class="token operator">||</span> g<span class="token punctuation">,</span> <span class="token punctuation">(</span>ARRAY<span class="token punctuation">[</span><span class="token string">'北京'</span><span class="token punctuation">,</span><span class="token string">'上海'</span><span class="token punctuation">,</span><span class="token string">'成都'</span><span class="token punctuation">,</span><span class="token string">'乐山'</span><span class="token punctuation">]</span><span class="token punctuation">)</span><span class="token punctuation">[</span><span class="token number">1</span> <span class="token operator">+</span> g <span class="token operator">%</span> <span class="token number">4</span><span class="token punctuation">]</span>
+<span class="token keyword">FROM</span> generate_series<span class="token punctuation">(</span><span class="token number">1</span><span class="token punctuation">,</span> <span class="token number">20000</span><span class="token punctuation">)</span> g<span class="token punctuation">;</span>
+<span class="token keyword">INSERT</span> <span class="token keyword">INTO</span> app<span class="token punctuation">.</span>orders <span class="token punctuation">(</span>customer_id<span class="token punctuation">,</span> amount<span class="token punctuation">,</span> created_at<span class="token punctuation">)</span>
+<span class="token keyword">SELECT</span> <span class="token number">1</span> <span class="token operator">+</span> <span class="token punctuation">(</span>random<span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">*</span> <span class="token number">19999</span><span class="token punctuation">)</span>::<span class="token keyword">int</span><span class="token punctuation">,</span> <span class="token punctuation">(</span>random<span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">*</span> <span class="token number">1000</span><span class="token punctuation">)</span>::<span class="token keyword">numeric</span><span class="token punctuation">(</span><span class="token number">12</span><span class="token punctuation">,</span><span class="token number">2</span><span class="token punctuation">)</span><span class="token punctuation">,</span> <span class="token function">now</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">-</span> <span class="token punctuation">(</span>g <span class="token operator">||</span> <span class="token string">' minutes'</span><span class="token punctuation">)</span>::<span class="token keyword">interval</span>
+<span class="token keyword">FROM</span> generate_series<span class="token punctuation">(</span><span class="token number">1</span><span class="token punctuation">,</span> <span class="token number">500000</span><span class="token punctuation">)</span> g<span class="token punctuation">;</span>
+<span class="token keyword">CREATE</span> <span class="token keyword">INDEX</span> idx_orders_customer <span class="token keyword">ON</span> app<span class="token punctuation">.</span>orders <span class="token punctuation">(</span>customer_id<span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token keyword">ANALYZE</span> app<span class="token punctuation">.</span>customers<span class="token punctuation">,</span> app<span class="token punctuation">.</span>orders<span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="2-观察三种算法"><a href="#2-观察三种算法" class="headerlink" title="2. 观察三种算法"></a>2. 观察三种算法</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- 小结果集：Nested Loop</span>
+<span class="token keyword">EXPLAIN</span> <span class="token punctuation">(</span><span class="token keyword">ANALYZE</span><span class="token punctuation">,</span> BUFFERS<span class="token punctuation">)</span>
+<span class="token keyword">SELECT</span> c<span class="token punctuation">.</span>name<span class="token punctuation">,</span> o<span class="token punctuation">.</span>amount <span class="token keyword">FROM</span> app<span class="token punctuation">.</span>customers c <span class="token keyword">JOIN</span> app<span class="token punctuation">.</span>orders o <span class="token keyword">ON</span> o<span class="token punctuation">.</span>customer_id <span class="token operator">=</span> c<span class="token punctuation">.</span>id
+<span class="token keyword">WHERE</span> c<span class="token punctuation">.</span>id <span class="token operator">=</span> <span class="token number">42</span><span class="token punctuation">;</span>
+
+<span class="token comment">-- 大结果集无过滤：Hash Join 或 Merge Join</span>
+<span class="token keyword">EXPLAIN</span> <span class="token punctuation">(</span><span class="token keyword">ANALYZE</span><span class="token punctuation">,</span> BUFFERS<span class="token punctuation">)</span>
+<span class="token keyword">SELECT</span> c<span class="token punctuation">.</span>city<span class="token punctuation">,</span> <span class="token function">count</span><span class="token punctuation">(</span><span class="token operator">*</span><span class="token punctuation">)</span> <span class="token keyword">FROM</span> app<span class="token punctuation">.</span>customers c <span class="token keyword">JOIN</span> app<span class="token punctuation">.</span>orders o <span class="token keyword">ON</span> o<span class="token punctuation">.</span>customer_id <span class="token operator">=</span> c<span class="token punctuation">.</span>id
+<span class="token keyword">GROUP</span> <span class="token keyword">BY</span> c<span class="token punctuation">.</span>city<span class="token punctuation">;</span>
+
+<span class="token comment">-- 强制对比（仅用于验证假设）</span>
+<span class="token keyword">SET</span> enable_hashjoin <span class="token operator">=</span> <span class="token keyword">off</span><span class="token punctuation">;</span> <span class="token keyword">SET</span> enable_mergejoin <span class="token operator">=</span> <span class="token keyword">off</span><span class="token punctuation">;</span>
+<span class="token keyword">EXPLAIN</span> <span class="token punctuation">(</span><span class="token keyword">ANALYZE</span><span class="token punctuation">)</span> <span class="token keyword">SELECT</span> <span class="token function">count</span><span class="token punctuation">(</span><span class="token operator">*</span><span class="token punctuation">)</span> <span class="token keyword">FROM</span> app<span class="token punctuation">.</span>customers c <span class="token keyword">JOIN</span> app<span class="token punctuation">.</span>orders o <span class="token keyword">ON</span> o<span class="token punctuation">.</span>customer_id <span class="token operator">=</span> c<span class="token punctuation">.</span>id<span class="token punctuation">;</span>
+RESET enable_hashjoin<span class="token punctuation">;</span> RESET enable_mergejoin<span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="3-非等值连接只能走-Nested-Loop-或-Merge-Join"><a href="#3-非等值连接只能走-Nested-Loop-或-Merge-Join" class="headerlink" title="3. 非等值连接只能走 Nested Loop 或 Merge Join"></a>3. 非等值连接只能走 Nested Loop 或 Merge Join</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">EXPLAIN</span> <span class="token keyword">SELECT</span> <span class="token function">count</span><span class="token punctuation">(</span><span class="token operator">*</span><span class="token punctuation">)</span>
+<span class="token keyword">FROM</span> app<span class="token punctuation">.</span>orders o <span class="token keyword">JOIN</span> app<span class="token punctuation">.</span>orders o2 <span class="token keyword">ON</span> o2<span class="token punctuation">.</span>amount <span class="token operator">></span> o<span class="token punctuation">.</span>amount <span class="token operator">*</span> <span class="token number">2</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<p><code>Hash Join</code> 用不了，规划器只能在 Nested Loop（代价高）与 Merge Join 之间选。</p>
+<h3 id="Java-侧怎么落地"><a href="#Java-侧怎么落地" class="headerlink" title="Java 侧怎么落地"></a>Java 侧怎么落地</h3><ol>
+<li><strong>别在代码里拼超大 <code>IN</code> 列表</strong>去模拟连接，那是 N+1 的手工版；用一次连接查询；</li>
+<li><strong>分页 + 连接</strong>时要确认 <code>LIMIT</code> 作用在连接之后，否则行数会被放大（一对多连接会翻倍）；</li>
+<li><strong><code>work_mem</code> 是每个算子各自申请的</strong>，不是全局共享；并发高时把 <code>work_mem</code> 调大反而会 OOM；</li>
+<li><strong>连接列类型必须一致</strong>，<code>bigint</code> 连 <code>text</code> 会触发隐式转换，索引失效且只能用 Nested Loop。</li>
+</ol>
+<h2 id="七、常见坑"><a href="#七、常见坑" class="headerlink" title="七、常见坑"></a>七、常见坑</h2><ol>
+<li><strong><code>LEFT JOIN</code> 后在 <code>WHERE</code> 里过滤右表列</strong>：<code>NULL</code> 行被过滤掉，语义等价于内连接。要保留空行就把条件写进 <code>ON</code>；</li>
+<li><strong>多表连接后用 <code>count(*)</code> 统计</strong>：一对多关系会重复计数，应该 <code>count(DISTINCT ...)</code> 或先聚合再连接；</li>
+<li><strong>连接列类型不一致</strong>：隐式转换导致索引失效；</li>
+<li><strong><code>CROSS JOIN</code> 写成逗号</strong>：<code>FROM a, b WHERE a.x = b.x</code> 在老代码里常见，一旦漏写条件就是笛卡尔积；</li>
+<li><strong>生产里长期关掉某类连接</strong>：<code>enable_hashjoin = off</code> 全局设置会连带影响其它查询，只用于定位问题；</li>
+<li><strong><code>FULL JOIN</code> 当万能解</strong>：结果集大且难优化，能用两次 <code>LEFT JOIN</code> + <code>UNION</code> 表达更可控。</li>
+</ol>
+<h2 id="八、版本差异"><a href="#八、版本差异" class="headerlink" title="八、版本差异"></a>八、版本差异</h2><ul>
+<li><strong>PG18</strong>：AIO 子系统生效，大表扫描的 I&#x2F;O 合并策略变化，Hash Join 构建侧的读放大降低；</li>
+<li><strong>PG17</strong>：<code>FULL JOIN</code> 的并行化改进；</li>
+<li><strong>PG16</strong>：Merge Join 支持增量排序的路径更丰富；</li>
+<li><strong>PG14</strong>：<code>Memoize</code> 节点引入，让 Nested Loop 内层重复参数只算一次（PG13 提过）。</li>
+</ul>
+<h2 id="九、课后小结"><a href="#九、课后小结" class="headerlink" title="九、课后小结"></a>九、课后小结</h2><ul>
+<li>三种算法：Nested Loop 靠索引、Hash Join 靠内存、Merge Join 靠有序；</li>
+<li>Hash Join 只吃等值，且受 <code>work_mem</code> 约束；</li>
+<li>读计划时按「外层是什么、内层是什么、每层估算行数 vs 实际行数」三步看；</li>
+<li>连接列类型一致是索引生效的前提。</li>
+</ul>
+<h2 id="十、思考题"><a href="#十、思考题" class="headerlink" title="十、思考题"></a>十、思考题</h2><ol>
+<li><p>为什么 <code>Hash Join</code> 不支持 <code>&gt;</code> 这类非等值连接？</p>
+<p><strong>参考回答</strong>：哈希连接的原理是用等值键把两侧行分到同一个桶里，只有「键完全相等」才能定位到同一桶。区间比较无法用哈希函数映射到固定桶，所以规划器只能选 Nested Loop 或 Merge Join。</p>
+</li>
+<li><p><code>EXPLAIN</code> 里 Hash Join 出现 <code>Batches: 8</code>，说明什么？</p>
+<p><strong>参考回答</strong>：说明哈希表在 <code>work_mem</code> 里放不下，被切成 8 批，构建侧与探测侧都要分 8 次读写，其中大部分会落盘。解决办法是提高 <code>work_mem</code>（谨慎）或减少参与连接的数据量，比如先在子查询里过滤。</p>
+</li>
+<li><p>一对多连接后做 <code>count(*)</code> 结果偏大，怎么改？</p>
+<p><strong>参考回答</strong>：因为一行主表会与多行从表拼成多行，<code>count(*)</code> 数的是拼接后的行数。应改成 <code>count(DISTINCT 主表.id)</code>，或先在从表侧按外键聚合，再与主表一对一连接。</p>
+</li>
+<li><p><code>LEFT JOIN</code> 之后 <code>WHERE b.status = &#39;paid&#39;</code> 为什么把空行弄丢了？</p>
+<p><strong>参考回答</strong>：<code>WHERE</code> 在连接结果上过滤，左连接补出来的 <code>NULL</code> 行里 <code>status</code> 为 <code>NULL</code>，<code>NULL = &#39;paid&#39;</code> 结果是 <code>NULL</code> 不是 <code>true</code>，于是被过滤掉，效果等同于内连接。要保留这些行，应把 <code>b.status = &#39;paid&#39;</code> 写进 <code>ON</code> 子句。</p>
+</li>
+</ol>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>7.2.1.1 Join Types：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-JOIN">https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-JOIN</a></li>
+<li>19.7 Planner Method Configuration：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/runtime-config-query.html">https://www.postgresql.org/docs/18/runtime-config-query.html</a></li>
+<li><code>EXPLAIN</code>：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/sql-explain.html">https://www.postgresql.org/docs/18/sql-explain.html</a></li>
+<li>14.4.2 用 EXPLAIN 分析：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/using-explain.html">https://www.postgresql.org/docs/18/using-explain.html</a></li>
+</ul>
+<p>上一篇：<a href="/2026/11/29/database/postgresql/pg-14-select-anatomy/">PG14 SELECT 全貌</a> ｜ 下一篇：<a href="/2026/12/01/database/postgresql/pg-16-aggregation-grouping-sets/">PG16 聚合与分组集</a> ｜ <a href="/2026/11/14/database/postgresql/pg-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

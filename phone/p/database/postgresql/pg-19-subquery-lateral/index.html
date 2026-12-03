@@ -1,0 +1,367 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>pg-19-子查询与 LATERAL - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-12-03</span>
+  </div>
+
+  <h1 class="mb-title">pg-19-子查询与 LATERAL</h1>
+  <div class="mb-sub">
+    分类：database · postgresql
+     ｜ 标签：PostgreSQL
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-postgresql"></div>
+
+<h1 id="子查询与-LATERAL：标量、IN-EXISTS、横向连接"><a href="#子查询与-LATERAL：标量、IN-EXISTS、横向连接" class="headerlink" title="子查询与 LATERAL：标量、IN&#x2F;EXISTS、横向连接"></a>子查询与 LATERAL：标量、IN&#x2F;EXISTS、横向连接</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/postgresql/pg-19-subquery.svg" alt="子查询形态"></p>
+<p><em>标量 &#x2F; IN 与 EXISTS &#x2F; LATERAL 三形态，以及 subquery pull-up 与 NOT IN 的 NULL 陷阱｜依据 PostgreSQL 18 文档 7.2.1.5 与 4.2.11 自绘</em></p>
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>分清标量子查询、<code>IN</code>、<code>EXISTS</code>、<code>ANY</code>&#x2F;<code>ALL</code> 的语义差异与性能差异；</li>
+<li>会用 <code>LATERAL</code> 写「每行带一次子查询」的需求（如每组取前 N）；</li>
+<li>知道 <code>NOT IN</code> 遇 <code>NULL</code> 返回空集的根本原因，并知道怎么改。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><p>PG15（JOIN）、PG17（窗口）。</p>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p>官方 <strong>4.2.11 Scalar Subqueries</strong> 与 <strong>7.2.1.5 LATERAL Subqueries</strong> 分别定义了两类子查询：</p>
+<ul>
+<li><strong>标量子查询</strong>：返回单行单列，作为表达式使用；无行时返回 <code>NULL</code>，多行时报错 <code>more than one row returned by a subquery used as an expression</code>；</li>
+<li><strong><code>LATERAL</code></strong>：允许子查询引用同一 <code>FROM</code> 列表中<strong>前面</strong>的表别名，就像 <code>foreach</code> 循环；没有 <code>LATERAL</code> 时，子查询不能引用同级的其它 <code>FROM</code> 项。</li>
+</ul>
+<p><code>IN</code> &#x2F; <code>NOT IN</code> &#x2F; <code>ANY</code> &#x2F; <code>ALL</code> &#x2F; <code>EXISTS</code> 的语义按 SQL 标准的<strong>三值逻辑</strong>定义，官方文档在 <code>EXISTS</code> 与 <code>ANY</code> 的参考页给出真值表。</p>
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-标量子查询必须唯一"><a href="#1-标量子查询必须唯一" class="headerlink" title="1. 标量子查询必须唯一"></a>1. 标量子查询必须唯一</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">SELECT</span> id<span class="token punctuation">,</span> <span class="token punctuation">(</span><span class="token keyword">SELECT</span> name <span class="token keyword">FROM</span> app<span class="token punctuation">.</span>customers c <span class="token keyword">WHERE</span> c<span class="token punctuation">.</span>id <span class="token operator">=</span> o<span class="token punctuation">.</span>customer_id<span class="token punctuation">)</span> <span class="token keyword">FROM</span> app<span class="token punctuation">.</span>orders o<span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span></span></code></pre>
+
+<p>每行执行一次子查询；如果没有对应行，结果是 <code>NULL</code> 而不是报错。超过一行就报错——这是运行时错误，不是编译期。</p>
+<h3 id="2-IN-与-EXISTS-的选择"><a href="#2-IN-与-EXISTS-的选择" class="headerlink" title="2. IN 与 EXISTS 的选择"></a>2. <code>IN</code> 与 <code>EXISTS</code> 的选择</h3><ul>
+<li><code>IN (子查询)</code>：本质是半连接（semi-join），规划器可以改写成 <code>Hash Semi Join</code>；</li>
+<li><code>EXISTS (相关子查询)</code>：同样是半连接，规划器通常先做 <code>subquery pull-up</code>，把它变成连接；</li>
+<li>差别主要在<strong>可读性</strong>与<strong>规划器改写能力</strong>，实际计划往往一致。</li>
+</ul>
+<h3 id="3-NOT-IN-的-NULL-陷阱"><a href="#3-NOT-IN-的-NULL-陷阱" class="headerlink" title="3. NOT IN 的 NULL 陷阱"></a>3. <code>NOT IN</code> 的 NULL 陷阱</h3><p><code>x NOT IN (1, NULL)</code> 恒为 <code>UNKNOWN</code>（不是 <code>TRUE</code>），于是整行被过滤。如果子查询可能返回 <code>NULL</code>，<code>NOT IN</code> 会静默返回空集。官方文档在 <code>ANY</code>&#x2F;<code>ALL</code> 的说明里明确指出了这一点。</p>
+<p>正确写法：用 <code>NOT EXISTS</code>，或在子查询里加 <code>WHERE col IS NOT NULL</code>。</p>
+<h3 id="4-LATERAL-的两种形态"><a href="#4-LATERAL-的两种形态" class="headerlink" title="4. LATERAL 的两种形态"></a>4. <code>LATERAL</code> 的两种形态</h3><ul>
+<li><code>CROSS JOIN LATERAL (...)</code>：子查询每行都要有结果，没结果则该行消失（类似内连接）；</li>
+<li><code>LEFT JOIN LATERAL (...) ON true</code>：没结果时保留左行，右列补 <code>NULL</code>。</li>
+</ul>
+<p><code>LATERAL</code> 让「每组取前 N」不必依赖窗口函数：</p>
+<pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">SELECT</span> c<span class="token punctuation">.</span>id<span class="token punctuation">,</span> c<span class="token punctuation">.</span>name<span class="token punctuation">,</span> t<span class="token punctuation">.</span><span class="token operator">*</span>
+<span class="token keyword">FROM</span> app<span class="token punctuation">.</span>customers c
+<span class="token keyword">CROSS</span> <span class="token keyword">JOIN</span> LATERAL <span class="token punctuation">(</span>
+  <span class="token keyword">SELECT</span> o<span class="token punctuation">.</span>id<span class="token punctuation">,</span> o<span class="token punctuation">.</span>amount <span class="token keyword">FROM</span> app<span class="token punctuation">.</span>orders o
+  <span class="token keyword">WHERE</span> o<span class="token punctuation">.</span>customer_id <span class="token operator">=</span> c<span class="token punctuation">.</span>id <span class="token keyword">ORDER</span> <span class="token keyword">BY</span> o<span class="token punctuation">.</span>amount <span class="token keyword">DESC</span> <span class="token keyword">LIMIT</span> <span class="token number">3</span>
+<span class="token punctuation">)</span> t<span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ol>
+<li><strong>存在性判断</strong>：<code>EXISTS</code>（比 <code>count(*) &gt; 0</code> 快，因为找到一条就停）；</li>
+<li><strong>取值填充</strong>：标量子查询取「最近一次」的值，注意必须保证唯一；</li>
+<li><strong>每组 Top-N</strong>：<code>LATERAL</code> + 索引，性能优于窗口函数（小 N 时）；</li>
+<li><strong>多列聚合子查询</strong>：<code>LATERAL</code> 一次算多个指标。</li>
+</ol>
+<h2 id="六、示例代码-实操步骤"><a href="#六、示例代码-实操步骤" class="headerlink" title="六、示例代码&#x2F;实操步骤"></a>六、示例代码&#x2F;实操步骤</h2><h3 id="1-准备数据（沿用-PG15-的表）"><a href="#1-准备数据（沿用-PG15-的表）" class="headerlink" title="1. 准备数据（沿用 PG15 的表）"></a>1. 准备数据（沿用 PG15 的表）</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- app.customers / app.orders 已在 PG15 建好</span><span aria-hidden="true" class="line-numbers-rows"><span></span></span></code></pre>
+
+<h3 id="2-三种半连接写法对比"><a href="#2-三种半连接写法对比" class="headerlink" title="2. 三种半连接写法对比"></a>2. 三种半连接写法对比</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token comment">-- IN</span>
+<span class="token keyword">SELECT</span> id<span class="token punctuation">,</span> name <span class="token keyword">FROM</span> app<span class="token punctuation">.</span>customers
+<span class="token keyword">WHERE</span> id <span class="token operator">IN</span> <span class="token punctuation">(</span><span class="token keyword">SELECT</span> customer_id <span class="token keyword">FROM</span> app<span class="token punctuation">.</span>orders <span class="token keyword">WHERE</span> amount <span class="token operator">></span> <span class="token number">900</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+
+<span class="token comment">-- EXISTS</span>
+<span class="token keyword">SELECT</span> c<span class="token punctuation">.</span>id<span class="token punctuation">,</span> c<span class="token punctuation">.</span>name <span class="token keyword">FROM</span> app<span class="token punctuation">.</span>customers c
+<span class="token keyword">WHERE</span> <span class="token keyword">EXISTS</span> <span class="token punctuation">(</span><span class="token keyword">SELECT</span> <span class="token number">1</span> <span class="token keyword">FROM</span> app<span class="token punctuation">.</span>orders o <span class="token keyword">WHERE</span> o<span class="token punctuation">.</span>customer_id <span class="token operator">=</span> c<span class="token punctuation">.</span>id <span class="token operator">AND</span> o<span class="token punctuation">.</span>amount <span class="token operator">></span> <span class="token number">900</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+
+<span class="token comment">-- 反连接：NOT IN 与 NOT EXISTS</span>
+<span class="token keyword">SELECT</span> <span class="token function">count</span><span class="token punctuation">(</span><span class="token operator">*</span><span class="token punctuation">)</span> <span class="token keyword">FROM</span> app<span class="token punctuation">.</span>customers
+<span class="token keyword">WHERE</span> id <span class="token operator">NOT</span> <span class="token operator">IN</span> <span class="token punctuation">(</span><span class="token keyword">SELECT</span> customer_id <span class="token keyword">FROM</span> app<span class="token punctuation">.</span>orders <span class="token keyword">WHERE</span> customer_id <span class="token operator">IS</span> <span class="token operator">NOT</span> <span class="token boolean">NULL</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+
+<span class="token keyword">SELECT</span> <span class="token function">count</span><span class="token punctuation">(</span><span class="token operator">*</span><span class="token punctuation">)</span> <span class="token keyword">FROM</span> app<span class="token punctuation">.</span>customers c
+<span class="token keyword">WHERE</span> <span class="token operator">NOT</span> <span class="token keyword">EXISTS</span> <span class="token punctuation">(</span><span class="token keyword">SELECT</span> <span class="token number">1</span> <span class="token keyword">FROM</span> app<span class="token punctuation">.</span>orders o <span class="token keyword">WHERE</span> o<span class="token punctuation">.</span>customer_id <span class="token operator">=</span> c<span class="token punctuation">.</span>id<span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>把 <code>WHERE customer_id IS NOT NULL</code> 去掉再跑一次，会看到 <code>NOT IN</code> 的计数变成 0——这是最容易踩的坑。</p>
+<h3 id="3-LATERAL-做每组-Top-N"><a href="#3-LATERAL-做每组-Top-N" class="headerlink" title="3. LATERAL 做每组 Top-N"></a>3. LATERAL 做每组 Top-N</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">CREATE</span> <span class="token keyword">INDEX</span> idx_orders_cust_amount <span class="token keyword">ON</span> app<span class="token punctuation">.</span>orders <span class="token punctuation">(</span>customer_id<span class="token punctuation">,</span> amount <span class="token keyword">DESC</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+
+<span class="token keyword">EXPLAIN</span> <span class="token punctuation">(</span><span class="token keyword">ANALYZE</span><span class="token punctuation">,</span> BUFFERS<span class="token punctuation">)</span>
+<span class="token keyword">SELECT</span> c<span class="token punctuation">.</span>id<span class="token punctuation">,</span> c<span class="token punctuation">.</span>name<span class="token punctuation">,</span> t<span class="token punctuation">.</span>id <span class="token keyword">AS</span> order_id<span class="token punctuation">,</span> t<span class="token punctuation">.</span>amount
+<span class="token keyword">FROM</span> app<span class="token punctuation">.</span>customers c
+<span class="token keyword">CROSS</span> <span class="token keyword">JOIN</span> LATERAL <span class="token punctuation">(</span>
+  <span class="token keyword">SELECT</span> o<span class="token punctuation">.</span>id<span class="token punctuation">,</span> o<span class="token punctuation">.</span>amount <span class="token keyword">FROM</span> app<span class="token punctuation">.</span>orders o
+  <span class="token keyword">WHERE</span> o<span class="token punctuation">.</span>customer_id <span class="token operator">=</span> c<span class="token punctuation">.</span>id
+  <span class="token keyword">ORDER</span> <span class="token keyword">BY</span> o<span class="token punctuation">.</span>amount <span class="token keyword">DESC</span>
+  <span class="token keyword">LIMIT</span> <span class="token number">3</span>
+<span class="token punctuation">)</span> t
+<span class="token keyword">WHERE</span> c<span class="token punctuation">.</span>city <span class="token operator">=</span> <span class="token string">'成都'</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>有复合索引时，每组只是一次索引扫描取 3 行，非常快。</p>
+<h3 id="4-LATERAL-一次算多个指标"><a href="#4-LATERAL-一次算多个指标" class="headerlink" title="4. LATERAL 一次算多个指标"></a>4. LATERAL 一次算多个指标</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">SELECT</span> c<span class="token punctuation">.</span>id<span class="token punctuation">,</span> c<span class="token punctuation">.</span>name<span class="token punctuation">,</span> s<span class="token punctuation">.</span>cnt<span class="token punctuation">,</span> s<span class="token punctuation">.</span>total<span class="token punctuation">,</span> s<span class="token punctuation">.</span>last_at
+<span class="token keyword">FROM</span> app<span class="token punctuation">.</span>customers c
+<span class="token keyword">LEFT</span> <span class="token keyword">JOIN</span> LATERAL <span class="token punctuation">(</span>
+  <span class="token keyword">SELECT</span> <span class="token function">count</span><span class="token punctuation">(</span><span class="token operator">*</span><span class="token punctuation">)</span> <span class="token keyword">AS</span> cnt<span class="token punctuation">,</span> <span class="token keyword">coalesce</span><span class="token punctuation">(</span><span class="token function">sum</span><span class="token punctuation">(</span>amount<span class="token punctuation">)</span><span class="token punctuation">,</span> <span class="token number">0</span><span class="token punctuation">)</span> <span class="token keyword">AS</span> total<span class="token punctuation">,</span> <span class="token function">max</span><span class="token punctuation">(</span>created_at<span class="token punctuation">)</span> <span class="token keyword">AS</span> last_at
+  <span class="token keyword">FROM</span> app<span class="token punctuation">.</span>orders o <span class="token keyword">WHERE</span> o<span class="token punctuation">.</span>customer_id <span class="token operator">=</span> c<span class="token punctuation">.</span>id
+<span class="token punctuation">)</span> s <span class="token keyword">ON</span> <span class="token boolean">true</span>
+<span class="token keyword">WHERE</span> c<span class="token punctuation">.</span>id <span class="token operator">&lt;=</span> <span class="token number">100</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="Java-侧怎么落地"><a href="#Java-侧怎么落地" class="headerlink" title="Java 侧怎么落地"></a>Java 侧怎么落地</h3><ol>
+<li><strong>别用 <code>IN (超长列表)</code></strong> 传参数，超过几千项就改 <code>= ANY(array)</code> 或临时表连接；</li>
+<li><strong><code>NOT IN</code> 一律换成 <code>NOT EXISTS</code></strong>，避免 <code>NULL</code> 静默失效；</li>
+<li><strong>标量子查询必须能保证唯一</strong>，否则线上随机报错；</li>
+<li><strong><code>LATERAL</code> 依赖索引</strong>，没索引就退化成每行全表扫。</li>
+</ol>
+<h2 id="七、常见坑"><a href="#七、常见坑" class="headerlink" title="七、常见坑"></a>七、常见坑</h2><ol>
+<li><strong><code>NOT IN</code> 子查询里出现 <code>NULL</code></strong>：结果为空且不报错；</li>
+<li><strong>标量子查询返回多行</strong>：运行时错误，压测时容易漏；</li>
+<li><strong><code>EXISTS</code> 里写 <code>SELECT *</code></strong>：语义没问题但不必要，写 <code>1</code> 更清楚；</li>
+<li><strong><code>LATERAL</code> 忘写 <code>ON true</code></strong>：<code>LEFT JOIN LATERAL (...)</code> 必须带 <code>ON</code> 条件；</li>
+<li><strong>子查询里引用同级表却没加 <code>LATERAL</code></strong>：报 <code>invalid reference to FROM-clause entry</code>；</li>
+<li><strong>把 <code>IN</code> 当连接使</strong>：返回列受限，需要多列时改用 <code>JOIN</code>。</li>
+</ol>
+<h2 id="八、版本差异"><a href="#八、版本差异" class="headerlink" title="八、版本差异"></a>八、版本差异</h2><ul>
+<li><strong>PG18</strong>：子查询提升（pull-up）的规则更激进，部分 <code>EXISTS</code> 能转成更优的连接；</li>
+<li><strong>PG17</strong>：<code>ANY</code>&#x2F;<code>ALL</code> 与数组的优化；</li>
+<li><strong>PG16</strong>：<code>LATERAL</code> 与并行计划的组合改进。</li>
+</ul>
+<h2 id="九、课后小结"><a href="#九、课后小结" class="headerlink" title="九、课后小结"></a>九、课后小结</h2><ul>
+<li>标量子查询要唯一；<code>IN</code>&#x2F;<code>EXISTS</code> 都是半连接，看可读性选；</li>
+<li><code>NOT IN</code> 遇 <code>NULL</code> 会静默失效，用 <code>NOT EXISTS</code>；</li>
+<li><code>LATERAL</code> 让子查询引用前面的表，是「每组 Top-N」的利器；</li>
+<li><code>LATERAL</code> 的性能前提是索引。</li>
+</ul>
+<h2 id="十、思考题"><a href="#十、思考题" class="headerlink" title="十、思考题"></a>十、思考题</h2><ol>
+<li><p><code>SELECT count(*) FROM t WHERE id NOT IN (SELECT x FROM s)</code>，若 <code>s.x</code> 有 <code>NULL</code>，结果为什么是 0？</p>
+<p><strong>参考回答</strong>：<code>NOT IN</code> 展开成 <code>id &lt;&gt; x1 AND id &lt;&gt; x2 AND ...</code>。只要有一个 <code>x</code> 是 <code>NULL</code>，比较结果就是 <code>UNKNOWN</code>，整个 <code>AND</code> 链不可能为 <code>TRUE</code>，于是没有任何行满足条件，计数为 0。</p>
+</li>
+<li><p><code>EXISTS</code> 与 <code>IN</code> 在计划上有什么区别？</p>
+<p><strong>参考回答</strong>：逻辑上两者都是半连接，规划器通常会把它们改写成同一种 Join（<code>Hash Semi Join</code> &#x2F; <code>Nested Loop Semi Join</code>）。差别在于 <code>IN</code> 要求子查询只有一列，<code>EXISTS</code> 更灵活（可以写多条件、可以 <code>SELECT 1</code>），所以复杂条件优先 <code>EXISTS</code>。</p>
+</li>
+<li><p>每组取前 3，<code>LATERAL</code> 和窗口函数怎么选？</p>
+<p><strong>参考回答</strong>：N 很小且连接列上有合适索引时，<code>LATERAL</code> 每行一次索引扫描，代价接近 <code>行数 × log(表大小)</code>，通常更快；N 较大或没有索引时，窗口函数一次排序更划算。用 <code>EXPLAIN (ANALYZE)</code> 实测再定。</p>
+</li>
+<li><p><code>LEFT JOIN LATERAL (...) ON true</code> 里为什么必须写 <code>ON true</code>？</p>
+<p><strong>参考回答</strong>：<code>LATERAL</code> 子查询本身不带连接条件，但 <code>LEFT JOIN</code> 语法上必须给出 <code>ON</code> 子句（或 <code>USING</code>）。写 <code>ON true</code> 表示「总是保留左行」，右表无匹配时补 <code>NULL</code>，这正是想要的外连接语义。</p>
+</li>
+</ol>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li>4.2.11 Scalar Subqueries：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/sql-expressions.html#SQL-SYNTAX-SCALAR-SUBQUERIES">https://www.postgresql.org/docs/18/sql-expressions.html#SQL-SYNTAX-SCALAR-SUBQUERIES</a></li>
+<li>7.2.1.5 LATERAL Subqueries：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-LATERAL">https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-LATERAL</a></li>
+<li>9.24 Subquery Expressions：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/functions-subquery.html">https://www.postgresql.org/docs/18/functions-subquery.html</a></li>
+</ul>
+<p>上一篇：<a href="/2026/12/03/database/postgresql/pg-18-cte-recursive/">PG18 CTE 与递归</a> ｜ 下一篇：<a href="/2026/12/03/database/postgresql/pg-20-on-conflict-merge-returning/">PG20 写入与冲突处理</a> ｜ <a href="/2026/11/14/database/postgresql/pg-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

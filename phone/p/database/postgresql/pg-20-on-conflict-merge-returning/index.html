@@ -1,0 +1,375 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>pg-20-写入与冲突处理 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-12-03</span>
+  </div>
+
+  <h1 class="mb-title">pg-20-写入与冲突处理</h1>
+  <div class="mb-sub">
+    分类：database · postgresql
+     ｜ 标签：PostgreSQL
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-postgresql"></div>
+
+<h1 id="写入与冲突处理：ON-CONFLICT、MERGE、RETURNING"><a href="#写入与冲突处理：ON-CONFLICT、MERGE、RETURNING" class="headerlink" title="写入与冲突处理：ON CONFLICT、MERGE、RETURNING"></a>写入与冲突处理：ON CONFLICT、MERGE、RETURNING</h1><p><img src="https://wu4yong.github.io/starry-images/assets/img/postgresql/pg-20-upsert.svg" alt="写入与冲突处理"></p>
+<p><em>ON CONFLICT 的两种动作、MERGE 的匹配分支、RETURNING 的 OLD&#x2F;NEW｜依据 PostgreSQL 18 文档 INSERT &#x2F; MERGE &#x2F; UPDATE 参考页与 5.6 自绘</em></p>
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>会用 <code>ON CONFLICT DO NOTHING</code> 与 <code>DO UPDATE</code> 写幂等 upsert，并知道它的<strong>唯一约束前提</strong>；</li>
+<li>会用 <code>MERGE</code> 表达「有则更新、无则插入、多则删除」的多分支逻辑；</li>
+<li>会用 <code>RETURNING</code> 拿到写入结果，并知道 PG18 起可以拿到 <code>old</code> 值。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><p>PG11（约束）、PG14（逻辑顺序）。理解唯一索引与事务隔离。</p>
+<h2 id="三、理论讲解（官方定义）"><a href="#三、理论讲解（官方定义）" class="headerlink" title="三、理论讲解（官方定义）"></a>三、理论讲解（官方定义）</h2><p><code>INSERT</code> 参考页给出的冲突子句语法：</p>
+<pre class="line-numbers language-none"><code class="language-none">INSERT INTO table [ (col, ...) ]
+&#123; VALUES ... | query &#125;
+[ ON CONFLICT [ conflict_target ] conflict_action ]
+[ RETURNING ... ]
+
+conflict_target :&#x3D; ( index_column_name | ( index_expression ) ) [ COLLATE ... ] [ opclass ] [, ...] [ WHERE index_predicate ]
+conflict_action :&#x3D; DO NOTHING | DO UPDATE SET ... [ WHERE condition ]<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>官方说明：<code>conflict_target</code> 必须是<strong>唯一索引或唯一约束</strong>推断出的目标；<code>DO UPDATE</code> 只能修改冲突的那一行，且不允许把同一行更新两次（<code>ON CONFLICT DO UPDATE command cannot affect row a second time</code>）。</p>
+<p><code>MERGE</code>（PG15 起）语法：</p>
+<pre class="line-numbers language-none"><code class="language-none">MERGE INTO target USING source ON condition
+WHEN MATCHED [ AND cond ] THEN &#123; UPDATE SET ... | DELETE | DO NOTHING &#125;
+WHEN NOT MATCHED [ BY TARGET ] [ AND cond ] THEN &#123; INSERT ... | DO NOTHING &#125;
+WHEN NOT MATCHED BY SOURCE [ AND cond ] THEN &#123; UPDATE ... | DELETE | DO NOTHING &#125;<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p><code>RETURNING</code> 官方语义：返回本次语句实际影响的行。<strong>PG18 起支持 <code>RETURNING old.*</code> &#x2F; <code>RETURNING new.*</code></strong>（<code>INSERT</code> 无 <code>old</code>，<code>DELETE</code> 无 <code>new</code>）。</p>
+<h2 id="四、原理拆解"><a href="#四、原理拆解" class="headerlink" title="四、原理拆解"></a>四、原理拆解</h2><h3 id="1-ON-CONFLICT-是「插入失败再补偿」"><a href="#1-ON-CONFLICT-是「插入失败再补偿」" class="headerlink" title="1. ON CONFLICT 是「插入失败再补偿」"></a>1. ON CONFLICT 是「插入失败再补偿」</h3><p>执行路径：先尝试插入 → 命中唯一冲突 → 转而执行 <code>DO UPDATE</code>&#x2F;<code>DO NOTHING</code>。所以它天然是<strong>单行原子操作</strong>，不需要先 <code>SELECT</code> 再判断。</p>
+<p>但它有两个硬约束：</p>
+<ul>
+<li>必须有唯一索引&#x2F;约束能匹配 <code>conflict_target</code>；</li>
+<li>冲突判定基于索引，不是基于业务条件。</li>
+</ul>
+<h3 id="2-DO-UPDATE-能引用旧值"><a href="#2-DO-UPDATE-能引用旧值" class="headerlink" title="2. DO UPDATE 能引用旧值"></a>2. DO UPDATE 能引用旧值</h3><p><code>DO UPDATE SET x = excluded.x, cnt = t.cnt + 1</code> 里：<code>excluded</code> 代表「本次想插入的那一行」，<code>t</code>（表名）代表「已存在的旧行」。这是实现计数累加的标准写法。</p>
+<h3 id="3-MERGE-与-ON-CONFLICT-的分工"><a href="#3-MERGE-与-ON-CONFLICT-的分工" class="headerlink" title="3. MERGE 与 ON CONFLICT 的分工"></a>3. MERGE 与 ON CONFLICT 的分工</h3><ul>
+<li>单表 upsert、冲突键明确 → <code>ON CONFLICT</code>，简单且并发安全；</li>
+<li>需要「源里有、目标里没有就删」这类多分支 → <code>MERGE</code>；</li>
+<li><code>MERGE</code> 在 PG15 只能单条 <code>WHEN</code> 命中一次，并发下仍要靠锁或唯一索引兜底。</li>
+</ul>
+<h3 id="4-RETURNING-的价值"><a href="#4-RETURNING-的价值" class="headerlink" title="4. RETURNING 的价值"></a>4. RETURNING 的价值</h3><p>写入后想知道生成了什么（自增主键、默认值、触发器改了哪些列），<code>RETURNING</code> 一次往返解决，避免再查一次。PG18 的 <code>old.*</code> 让审计场景可以直接拿到修改前的值。</p>
+<h2 id="五、场景说明"><a href="#五、场景说明" class="headerlink" title="五、场景说明"></a>五、场景说明</h2><ol>
+<li><strong>幂等导入</strong>：<code>ON CONFLICT DO NOTHING</code>；</li>
+<li><strong>计数&#x2F;汇总表</strong>：<code>ON CONFLICT DO UPDATE SET cnt = t.cnt + excluded.cnt</code>；</li>
+<li><strong>维度表同步</strong>：<code>MERGE</code> 处理新增、变更、下线；</li>
+<li><strong>审计</strong>：<code>UPDATE ... RETURNING old.status, new.status</code>。</li>
+</ol>
+<h2 id="六、示例代码-实操步骤"><a href="#六、示例代码-实操步骤" class="headerlink" title="六、示例代码&#x2F;实操步骤"></a>六、示例代码&#x2F;实操步骤</h2><h3 id="1-建表"><a href="#1-建表" class="headerlink" title="1. 建表"></a>1. 建表</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">CREATE</span> <span class="token keyword">TABLE</span> app<span class="token punctuation">.</span>user_stats <span class="token punctuation">(</span>
+  user_id    <span class="token keyword">int</span> <span class="token keyword">PRIMARY</span> <span class="token keyword">KEY</span><span class="token punctuation">,</span>
+  login_cnt  <span class="token keyword">int</span> <span class="token operator">NOT</span> <span class="token boolean">NULL</span> <span class="token keyword">DEFAULT</span> <span class="token number">0</span><span class="token punctuation">,</span>
+  last_login timestamptz
+<span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="2-DO-NOTHING"><a href="#2-DO-NOTHING" class="headerlink" title="2. DO NOTHING"></a>2. DO NOTHING</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">INSERT</span> <span class="token keyword">INTO</span> app<span class="token punctuation">.</span>user_stats <span class="token punctuation">(</span>user_id<span class="token punctuation">,</span> login_cnt<span class="token punctuation">,</span> last_login<span class="token punctuation">)</span>
+<span class="token keyword">VALUES</span> <span class="token punctuation">(</span><span class="token number">1</span><span class="token punctuation">,</span> <span class="token number">1</span><span class="token punctuation">,</span> <span class="token function">now</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">)</span>
+<span class="token keyword">ON</span> CONFLICT <span class="token punctuation">(</span>user_id<span class="token punctuation">)</span> <span class="token keyword">DO</span> NOTHING
+<span class="token keyword">RETURNING</span> user_id<span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>第二次执行返回 0 行——这就是幂等。</p>
+<h3 id="3-DO-UPDATE-累加"><a href="#3-DO-UPDATE-累加" class="headerlink" title="3. DO UPDATE 累加"></a>3. DO UPDATE 累加</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">INSERT</span> <span class="token keyword">INTO</span> app<span class="token punctuation">.</span>user_stats <span class="token punctuation">(</span>user_id<span class="token punctuation">,</span> login_cnt<span class="token punctuation">,</span> last_login<span class="token punctuation">)</span>
+<span class="token keyword">VALUES</span> <span class="token punctuation">(</span><span class="token number">1</span><span class="token punctuation">,</span> <span class="token number">1</span><span class="token punctuation">,</span> <span class="token function">now</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">)</span>
+<span class="token keyword">ON</span> CONFLICT <span class="token punctuation">(</span>user_id<span class="token punctuation">)</span> <span class="token keyword">DO</span> <span class="token keyword">UPDATE</span>
+<span class="token keyword">SET</span> login_cnt  <span class="token operator">=</span> app<span class="token punctuation">.</span>user_stats<span class="token punctuation">.</span>login_cnt <span class="token operator">+</span> excluded<span class="token punctuation">.</span>login_cnt<span class="token punctuation">,</span>
+    last_login <span class="token operator">=</span> greatest<span class="token punctuation">(</span>app<span class="token punctuation">.</span>user_stats<span class="token punctuation">.</span>last_login<span class="token punctuation">,</span> excluded<span class="token punctuation">.</span>last_login<span class="token punctuation">)</span>
+<span class="token keyword">RETURNING</span> user_id<span class="token punctuation">,</span> login_cnt<span class="token punctuation">,</span> last_login<span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="4-带条件的-DO-UPDATE"><a href="#4-带条件的-DO-UPDATE" class="headerlink" title="4. 带条件的 DO UPDATE"></a>4. 带条件的 DO UPDATE</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">INSERT</span> <span class="token keyword">INTO</span> app<span class="token punctuation">.</span>user_stats <span class="token punctuation">(</span>user_id<span class="token punctuation">,</span> login_cnt<span class="token punctuation">,</span> last_login<span class="token punctuation">)</span>
+<span class="token keyword">VALUES</span> <span class="token punctuation">(</span><span class="token number">1</span><span class="token punctuation">,</span> <span class="token number">1</span><span class="token punctuation">,</span> <span class="token function">now</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">)</span>
+<span class="token keyword">ON</span> CONFLICT <span class="token punctuation">(</span>user_id<span class="token punctuation">)</span> <span class="token keyword">DO</span> <span class="token keyword">UPDATE</span>
+<span class="token keyword">SET</span> last_login <span class="token operator">=</span> excluded<span class="token punctuation">.</span>last_login
+<span class="token keyword">WHERE</span> app<span class="token punctuation">.</span>user_stats<span class="token punctuation">.</span>last_login <span class="token operator">IS</span> <span class="token keyword">DISTINCT</span> <span class="token keyword">FROM</span> excluded<span class="token punctuation">.</span>last_login<span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p><code>WHERE</code> 不满足时该行既不更新也不报错，返回 0 行。</p>
+<h3 id="5-MERGE-三分支"><a href="#5-MERGE-三分支" class="headerlink" title="5. MERGE 三分支"></a>5. MERGE 三分支</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">CREATE</span> <span class="token keyword">TABLE</span> app<span class="token punctuation">.</span>dim_user <span class="token punctuation">(</span>user_id <span class="token keyword">int</span> <span class="token keyword">PRIMARY</span> <span class="token keyword">KEY</span><span class="token punctuation">,</span> name <span class="token keyword">text</span> <span class="token operator">NOT</span> <span class="token boolean">NULL</span><span class="token punctuation">,</span> active <span class="token keyword">boolean</span> <span class="token operator">NOT</span> <span class="token boolean">NULL</span> <span class="token keyword">DEFAULT</span> <span class="token boolean">true</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token keyword">CREATE</span> <span class="token keyword">TABLE</span> app<span class="token punctuation">.</span>stg_user <span class="token punctuation">(</span>user_id <span class="token keyword">int</span><span class="token punctuation">,</span> name <span class="token keyword">text</span><span class="token punctuation">,</span> active <span class="token keyword">boolean</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+
+<span class="token keyword">INSERT</span> <span class="token keyword">INTO</span> app<span class="token punctuation">.</span>stg_user <span class="token keyword">VALUES</span> <span class="token punctuation">(</span><span class="token number">1</span><span class="token punctuation">,</span> <span class="token string">'alice'</span><span class="token punctuation">,</span> <span class="token boolean">true</span><span class="token punctuation">)</span><span class="token punctuation">,</span> <span class="token punctuation">(</span><span class="token number">2</span><span class="token punctuation">,</span> <span class="token string">'bob'</span><span class="token punctuation">,</span> <span class="token boolean">true</span><span class="token punctuation">)</span><span class="token punctuation">,</span> <span class="token punctuation">(</span><span class="token number">3</span><span class="token punctuation">,</span> <span class="token string">'carol'</span><span class="token punctuation">,</span> <span class="token boolean">false</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+
+<span class="token keyword">MERGE</span> <span class="token keyword">INTO</span> app<span class="token punctuation">.</span>dim_user t
+<span class="token keyword">USING</span> app<span class="token punctuation">.</span>stg_user s <span class="token keyword">ON</span> t<span class="token punctuation">.</span>user_id <span class="token operator">=</span> s<span class="token punctuation">.</span>user_id
+<span class="token keyword">WHEN</span> <span class="token keyword">MATCHED</span> <span class="token operator">AND</span> s<span class="token punctuation">.</span>active <span class="token operator">=</span> <span class="token boolean">false</span> <span class="token keyword">THEN</span> <span class="token keyword">DELETE</span>
+<span class="token keyword">WHEN</span> <span class="token keyword">MATCHED</span> <span class="token keyword">THEN</span> <span class="token keyword">UPDATE</span> <span class="token keyword">SET</span> name <span class="token operator">=</span> s<span class="token punctuation">.</span>name
+<span class="token keyword">WHEN</span> <span class="token operator">NOT</span> <span class="token keyword">MATCHED</span> <span class="token operator">AND</span> s<span class="token punctuation">.</span>active <span class="token keyword">THEN</span> <span class="token keyword">INSERT</span> <span class="token punctuation">(</span>user_id<span class="token punctuation">,</span> name<span class="token punctuation">)</span> <span class="token keyword">VALUES</span> <span class="token punctuation">(</span>s<span class="token punctuation">.</span>user_id<span class="token punctuation">,</span> s<span class="token punctuation">.</span>name<span class="token punctuation">)</span>
+<span class="token keyword">RETURNING</span> merge_action<span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">,</span> t<span class="token punctuation">.</span><span class="token operator">*</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p><code>merge_action()</code> 返回 <code>INSERT</code>&#x2F;<code>UPDATE</code>&#x2F;<code>DELETE</code>，便于日志。</p>
+<h3 id="6-PG18-的-OLD-NEW"><a href="#6-PG18-的-OLD-NEW" class="headerlink" title="6. PG18 的 OLD&#x2F;NEW"></a>6. PG18 的 OLD&#x2F;NEW</h3><pre class="line-numbers language-sql" data-language="sql"><code class="language-sql"><span class="token keyword">UPDATE</span> app<span class="token punctuation">.</span>user_stats
+<span class="token keyword">SET</span> login_cnt <span class="token operator">=</span> login_cnt <span class="token operator">+</span> <span class="token number">1</span>
+<span class="token keyword">WHERE</span> user_id <span class="token operator">=</span> <span class="token number">1</span>
+<span class="token keyword">RETURNING</span> old<span class="token punctuation">.</span>login_cnt <span class="token keyword">AS</span> before_cnt<span class="token punctuation">,</span> new<span class="token punctuation">.</span>login_cnt <span class="token keyword">AS</span> after_cnt<span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="Java-侧怎么落地"><a href="#Java-侧怎么落地" class="headerlink" title="Java 侧怎么落地"></a>Java 侧怎么落地</h3><ol>
+<li><strong>批量 upsert 用 <code>INSERT ... VALUES (...), (...) ON CONFLICT</code></strong>，一次一条 SQL，比逐行快一个量级；</li>
+<li><strong>同一条语句里不能出现重复的冲突键</strong>，否则报 <code>cannot affect row a second time</code>，入库前先去重；</li>
+<li><strong><code>ON CONFLICT</code> 不解决并发死锁</strong>：批量导入时按主键排序可显著降低死锁概率；</li>
+<li><strong><code>MERGE</code> 的 <code>USING</code> 子查询最好去重</strong>，否则同一目标行可能被多次匹配。</li>
+</ol>
+<h2 id="七、常见坑"><a href="#七、常见坑" class="headerlink" title="七、常见坑"></a>七、常见坑</h2><ol>
+<li><strong><code>conflict_target</code> 与索引不匹配</strong>：报 <code>there is no unique or exclusion constraint matching the ON CONFLICT specification</code>；</li>
+<li><strong>同一批数据里重复键</strong>：<code>cannot affect row a second time</code>；</li>
+<li><strong><code>DO UPDATE</code> 里写 <code>WHERE</code> 想跳过更新</strong>：跳过时不报错也不返回行，容易误判成功；</li>
+<li><strong>以为 <code>DO NOTHING</code> 会返回已存在行</strong>：它返回 0 行，需要另查；</li>
+<li><strong><code>MERGE</code> 源表有重复键</strong>：行为取决于命中顺序，结果不可预期；</li>
+<li><strong><code>RETURNING *</code> 在 <code>MERGE</code> 里拿不到源表列</strong>：只能引用目标表与 <code>merge_action()</code>。</li>
+</ol>
+<h2 id="八、版本差异"><a href="#八、版本差异" class="headerlink" title="八、版本差异"></a>八、版本差异</h2><ul>
+<li><strong>PG18</strong>：<code>RETURNING</code> 支持 <code>old</code>&#x2F;<code>new</code>；<code>MERGE</code> 支持 <code>RETURNING</code>（15 起）；</li>
+<li><strong>PG17</strong>：<code>MERGE</code> 支持 <code>WHEN NOT MATCHED BY SOURCE</code>；</li>
+<li><strong>PG15</strong>：引入 <code>MERGE</code>；</li>
+<li><strong>PG9.5</strong>：引入 <code>ON CONFLICT</code>。</li>
+</ul>
+<h2 id="九、课后小结"><a href="#九、课后小结" class="headerlink" title="九、课后小结"></a>九、课后小结</h2><ul>
+<li><code>ON CONFLICT</code> 依赖唯一索引，是单行原子 upsert；</li>
+<li><code>excluded</code> 是新值，表名是旧值；</li>
+<li><code>MERGE</code> 处理多分支同步，注意源去重；</li>
+<li><code>RETURNING</code> 省一次往返，PG18 起能拿 <code>old</code>。</li>
+</ul>
+<h2 id="十、思考题"><a href="#十、思考题" class="headerlink" title="十、思考题"></a>十、思考题</h2><ol>
+<li><p>为什么 <code>ON CONFLICT DO UPDATE</code> 要求存在唯一索引？</p>
+<p><strong>参考回答</strong>：冲突判定不是靠扫描全表比较业务字段，而是靠索引在插入时检测到唯一键冲突。没有唯一索引就没有「冲突」这个事件可捕获，数据库无法判断哪一行算重复。所以 <code>conflict_target</code> 必须能对应到一个唯一索引或唯一约束。</p>
+</li>
+<li><p><code>DO UPDATE ... WHERE false</code> 与 <code>DO NOTHING</code> 有何区别？</p>
+<p><strong>参考回答</strong>：结果上都返回 0 行、都不改数据。区别在于语义与代价：<code>DO NOTHING</code> 直接放弃，<code>DO UPDATE ... WHERE false</code> 仍会走更新路径再因条件不成立而跳过，多了一次行定位与条件判断，通常没必要。</p>
+</li>
+<li><p>批量 upsert 报 <code>cannot affect row a second time</code> 怎么解？</p>
+<p><strong>参考回答</strong>：说明同一批 <code>VALUES</code> 里出现了重复的冲突键。应在入库前按冲突键去重（保留最后一条或按业务规则合并），或在 SQL 里先 <code>SELECT DISTINCT ON (key) ...</code> 再插入。</p>
+</li>
+<li><p>用 <code>MERGE</code> 同步维度表时，怎么保证可重复执行？</p>
+<p><strong>参考回答</strong>：让 <code>USING</code> 侧的数据是幂等的（同一份源跑两次结果一样），并给所有 <code>WHEN</code> 分支加上明确条件，避免「先删后插」造成主键抖动；同时源表按目标键去重，保证每个目标行最多匹配一次。</p>
+</li>
+</ol>
+<h2 id="十一、官方资料"><a href="#十一、官方资料" class="headerlink" title="十一、官方资料"></a>十一、官方资料</h2><ul>
+<li><code>INSERT</code>：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/sql-insert.html">https://www.postgresql.org/docs/18/sql-insert.html</a></li>
+<li><code>MERGE</code>：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/sql-merge.html">https://www.postgresql.org/docs/18/sql-merge.html</a></li>
+<li><code>UPDATE</code>：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/sql-update.html">https://www.postgresql.org/docs/18/sql-update.html</a></li>
+<li>5.6 数据修改与 RETURNING：<a target="_blank" rel="noopener" href="https://www.postgresql.org/docs/18/dml-returning.html">https://www.postgresql.org/docs/18/dml-returning.html</a></li>
+</ul>
+<p>上一篇：<a href="/2026/12/03/database/postgresql/pg-19-subquery-lateral/">PG19 子查询与 LATERAL</a> ｜ 下一篇：<a href="/2026/12/03/database/postgresql/pg-21-fulltext-search/">PG21 全文检索</a> ｜ <a href="/2026/11/14/database/postgresql/pg-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>
