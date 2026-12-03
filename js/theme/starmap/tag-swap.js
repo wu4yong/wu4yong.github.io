@@ -1,11 +1,12 @@
 /*
   ============================================
-  标签 → 矩阵区整块替换
+  标签 → 右栏数据流切换
   文件：themes/butterfly/source/js/theme/starmap/tag-swap.js
-  作用：点侧栏「星芒热榜 / 星云标签」时，不跳页也不弹小窗，直接把当前页的
-        坐标矩阵区整块换成该标签的文章清单；该页没有矩阵区时退回 /tags/#标签。
+  作用：点侧栏「星芒热榜 / 星云标签」时，不跳页也不弹小窗，把右侧数据流卡片
+        换成该标签的文章清单；左栏坐标矩阵从此只读，不再被整块替换。
+        头部（标题 / 计数 / 返回）单独更新，内容区只换列表，布局高度恒定。
   依赖：scripts/tag-index.js 生成的 /tag-index.json；页面里带 data-tag-swap 的容器
-  最后修改：2026-12-03
+  最后修改：2026-12-04
   ============================================
 */
 (function () {
@@ -15,6 +16,7 @@
 
   var cache = null;
   var currentName = '';
+  var currentMeta = '';
   var loading = false;
   var waiting = [];
 
@@ -38,10 +40,16 @@
   }
 
   function host() {
-    var el = document.querySelector('[data-tag-swap]');
-    if (!el) return null;
-    /* 已经被阅读态等场景隐藏时不再顶替 */
-    return el;
+    return document.querySelector('[data-tag-swap]');
+  }
+
+  /* 右栏头部三件套：标题 / 计数 / 返回。切换只改文案，不动结构 */
+  function parts() {
+    return {
+      title: document.getElementById('feedTitle'),
+      count: document.getElementById('feedCount'),
+      back: document.getElementById('feedBack')
+    };
   }
 
   function esc(s) {
@@ -50,26 +58,28 @@
     });
   }
 
-  /* 月度归档页（/archives/2026/05/）被替换的是「该月文章列表」，
-     按钮文案跟着改成「返回月份列表」，其它页面仍是「返回矩阵」 */
-  function backLabel() {
-    return /^\/archives\/\d{4}\/\d{2}\/?$/.test(location.pathname) ? '返回月份列表' : '返回矩阵';
-  }
+  function render(el, title, list) {
+    /* 首次切换前把「上一视图」的内容与头部文案存下来：返回时原样还原，
+       所以从热榜点进标签、再返回，回到的是热榜而不是默认的最近更新 */
+    if (!el.dataset.swapOrigin) {
+      el.dataset.swapOrigin = el.innerHTML;
+      var prev = parts();
+      el.dataset.prevTitle = prev.title ? prev.title.textContent : '';
+      el.dataset.prevCount = prev.count ? prev.count.textContent : '';
+      el.dataset.prevBack = prev.back && !prev.back.hidden ? '1' : '';
+    }
+    var p = parts();
+    if (p.title) p.title.textContent = title;
+    if (p.count) p.count.textContent = list.length + ' 篇';
+    if (p.back) p.back.hidden = false;
+    currentMeta = title;
 
-  function render(el, name, list) {
-    if (!el.dataset.swapOrigin) el.dataset.swapOrigin = el.innerHTML;
-    var html = '';
-    html += '<div class="tagswap-head">';
-    html += '<span class="tagswap-name">标签 · ' + esc(name) + '</span>';
-    html += '<span class="tagswap-count">' + list.length + ' 篇</span>';
-    html += '<button type="button" class="tagswap-reset">' + backLabel() + '</button>';
-    html += '</div>';
-    html += '<div class="tagswap-list">';
-    list.forEach(function (p) {
-      html += '<a class="tagswap-item" href="' + esc(p.u) + '">';
-      html += '<span class="tagswap-dot"></span>';
-      html += '<span class="tagswap-title">' + esc(p.t) + '</span>';
-      html += '<span class="tagswap-date">' + esc(p.d) + '</span>';
+    var html = '<div class="feed-list">';
+    list.forEach(function (post) {
+      html += '<a class="feed-item" data-swap-item="1" href="' + esc(post.u) + '">';
+      html += '<span class="feed-dot"></span>';
+      html += '<span class="feed-item-title tagswap-title">' + esc(post.t) + '</span>';
+      html += '<span class="feed-item-date tagswap-date">' + esc(post.d) + '</span>';
       html += '</a>';
     });
     html += '</div>';
@@ -85,11 +95,20 @@
   function reset(el) {
     if (!el || !el.dataset.swapOrigin) return;
     var html = el.dataset.swapOrigin;
+    var p = parts();
     var apply = function () {
       el.innerHTML = html;
       delete el.dataset.swapOrigin;
       el.classList.remove('is-tagswap');
-      /* 恢复后矩阵行的事件监听已经随 DOM 重建丢失，通知页面重新绑定 */
+      el.scrollTop = 0;
+      currentName = '';
+      if (p.title && el.dataset.prevTitle) p.title.textContent = el.dataset.prevTitle;
+      if (p.count && el.dataset.prevCount) p.count.textContent = el.dataset.prevCount;
+      if (p.back) p.back.hidden = !el.dataset.prevBack;
+      delete el.dataset.prevTitle;
+      delete el.dataset.prevCount;
+      delete el.dataset.prevBack;
+      /* 默认列表是模板渲染的，不需要重挂事件；保留事件兼容旧页面 */
       document.dispatchEvent(new CustomEvent('starmap:tagswap-reset'));
     };
     if (window.StarryBlinds) window.StarryBlinds.swap(el, apply);
@@ -120,9 +139,18 @@
         location.href = '/404.html';
         return;
       }
-      render(el, name, list);
+      render(el, '标签 · ' + name, list);
       currentName = name;
     });
+    return true;
+  }
+
+  /* 任意清单铺到右栏（侧栏终端搜索用）：标题自定义，条目点击仍走页内阅读器 */
+  function openList(title, list) {
+    var el = host();
+    if (!el || !title || !list || !list.length) return false;
+    render(el, title, list);
+    currentName = title;
     return true;
   }
 
@@ -130,15 +158,15 @@
     var t = e.target;
     if (!t || !t.closest) return;
 
-    var resetBtn = t.closest('.tagswap-reset');
+    var resetBtn = t.closest('#feedBack');
     if (resetBtn) {
       e.preventDefault();
-      reset(resetBtn.closest('[data-tag-swap]'));
+      reset(host());
       return;
     }
 
     /* 清单里的文章行：走页内阅读器（保留原来的过渡动画），不再整页跳转 */
-    var item = t.closest('.tagswap-item');
+    var item = t.closest('[data-swap-item]');
     if (item) {
       if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
       e.preventDefault();
@@ -149,7 +177,7 @@
         window.StarmapReader.open({
           url: url,
           title: titleEl ? titleEl.textContent.trim() : '',
-          meta: 'TAGGED · ' + (currentName || '') + (dateEl ? ' · ' + dateEl.textContent.trim() : '')
+          meta: (currentMeta || 'TAGGED · ' + (currentName || '')) + (dateEl ? ' · ' + dateEl.textContent.trim() : '')
         });
       } else if (url) {
         location.href = url;
@@ -168,14 +196,14 @@
     }
     if (!name) name = (a.textContent || '').trim();
     if (!name) return;
-    if (!host()) return; /* 没有矩阵区就交给原链接跳 /tags/#标签 */
+    if (!host()) return; /* 没有数据流容器就交给原链接跳 /tags/#标签 */
     e.preventDefault();
     open(name);
   });
 
   /* 点击时才开始 fetch 会让百叶窗晚 100ms 以上才开始，看起来像「没有过渡」。
-     页面有矩阵区就预取标签清单，点下去直接播动画。 */
+     页面有数据流容器就预取标签清单，点下去直接播动画。 */
   if (host()) load(function () {});
 
-  window.StarmapTagSwap = { open: open, load: load };
+  window.StarmapTagSwap = { open: open, load: load, openList: openList };
 })();
