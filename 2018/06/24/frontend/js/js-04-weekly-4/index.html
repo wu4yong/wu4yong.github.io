@@ -42,11 +42,11 @@
   
   <link rel="stylesheet" href="/css/theme/base/post-layout.css">
   
-  <link rel="stylesheet" href="/css/theme/base/sidebar.css?v=20261205c">
+  <link rel="stylesheet" href="/css/theme/base/sidebar.css?v=20261207e">
   
   <link rel="stylesheet" href="/css/theme/base/post.css?v=20261204a">
   
-  <link rel="stylesheet" href="/css/theme/base/list-rainbow.css?v=20261204c">
+  <link rel="stylesheet" href="/css/theme/base/list-rainbow.css?v=20261207d">
   
   <!-- 全站代码高亮配色（One Dark Pro）：所有版面统一在最外层加载，任意入口进入都生效 -->
   <link rel="stylesheet" href="/css/code-table.css">
@@ -3322,7 +3322,87 @@ if (typeof particlesJS === "undefined") {
           .catch(function () { cb(null); });
       }
 
+      /* ---- 搜索完成提示音：WebAudio 现场合成两音，不加载任何音频文件 ----
+         浏览器要求 AudioContext 在用户手势里创建/恢复，所以在回车与点击
+         搜索键时会先 ensureAudio() 预热一次，异步回调里直接 beep() */
+      var actx = null;
+      function ensureAudio() {
+        try {
+          var AC = window.AudioContext || window.webkitAudioContext;
+          if (!AC) return null;
+          if (!actx) actx = new AC();
+          if (actx.state === 'suspended') actx.resume();
+          return actx;
+        } catch (e) { return null; }
+      }
+      function beep(freqs, gain) {
+        var ac = ensureAudio();
+        if (!ac || ac.state !== 'running') return;
+        var t0 = ac.currentTime + 0.01;
+        freqs.forEach(function (f, i) {
+          var o = ac.createOscillator();
+          var g = ac.createGain();
+          var t = t0 + i * 0.085;
+          o.type = 'triangle';
+          o.frequency.setValueAtTime(f, t);
+          g.gain.setValueAtTime(0.0001, t);
+          g.gain.exponentialRampToValueAtTime(gain || 0.05, t + 0.012);
+          g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
+          o.connect(g);
+          g.connect(ac.destination);
+          o.start(t);
+          o.stop(t + 0.18);
+        });
+      }
+
+      /* 命中排序：同系列按标题编号升序（01 → 02 → …），无编号的沉到最后。
+         终端紧凑列表与右栏清单共用这一份顺序，索引 / 手记两页表现一致。 */
+      function hitGroup(title, url) {
+        /* 优先认 slug 里的 -NN-（hadoop-06-version-lines），标题里的 3.5 之类不会干扰 */
+        var slug = String(url || '').replace(/[?#].*$/, '').replace(/\/+$/, '').split('/').pop() || '';
+        var m = /^(.*?)-(\d{1,3})-/.exec(slug);
+        if (m) return { key: m[1].toLowerCase(), no: parseInt(m[2], 10) };
+        m = /^(.*?)-(\d{1,3})$/.exec(slug);
+        if (m) return { key: m[1].toLowerCase(), no: parseInt(m[2], 10) };
+        /* 退化：标题里的编号 */
+        m = /^(.*?)(\d{1,3})(?!.*\d)/.exec(String(title || ''));
+        if (!m) return null;
+        return { key: m[1].replace(/[\s\-_.:：·]+$/, '').toLowerCase(), no: parseInt(m[2], 10) };
+      }
+      function sortHits(list) {
+        var order = {}, seq = 0;
+        list.forEach(function (h) {
+          var g = hitGroup(h.t, h.u);
+          if (g) {
+            if (!(g.key in order)) order[g.key] = seq++;
+            h.__g = order[g.key];
+          } else {
+            h.__g = null;
+          }
+          h.__n = g ? g.no : 0;
+        });
+        return list.slice().sort(function (a, b) {
+          if (a.__g === null && b.__g === null) return 0;
+          if (a.__g === null) return 1;
+          if (b.__g === null) return -1;
+          if (a.__g !== b.__g) return a.__g - b.__g;
+          return a.__n - b.__n;
+        });
+      }
+
       function doSearch(q) {
+        /* 无论从哪个入口进来（含页内阅读器打开的文章 / 秘境主人等无结果容器的页面），
+           搜索都回到索引页的展示方式：关掉阅读器，结果铺到右栏 */
+        if (window.StarmapReader && window.StarmapReader.isOpen && window.StarmapReader.isOpen()) {
+          try { window.StarmapReader.close(); } catch (e) {}
+        }
+        var readingMain = document.querySelector('.starmap-main.is-reading');
+        if (readingMain) readingMain.classList.remove('is-reading');
+        var canPaint = !!(document.getElementById('feedBody') || document.getElementById('archFeedBody'));
+        if (!canPaint) {
+          location.href = '/tags/?q=' + encodeURIComponent(q);
+          return;
+        }
         gen++;                        /* 掐断在途的待命打字与旧循环 */
         busy = true;
         mode = 'search';
@@ -3356,17 +3436,18 @@ if (typeof particlesJS === "undefined") {
           });
           if (!hits.length) {
             push('<span class="t-err">0 hits · 换个词试试，如 redis / netty / jvm</span>');
+            beep([420], 0.04);           /* 未命中：单声低音，跟命中区分开 */
             resetHint();
             setIdle();
             flag.textContent = 'MISS';
             return;
           }
           /* 命中清单直接铺到右栏数据流；终端里同时给一份紧凑列表 */
+          hits = sortHits(hits);
           var toFeed = (window.StarmapTagSwap && window.StarmapTagSwap.openList)
             ? window.StarmapTagSwap.openList('搜索 · ' + q, hits.slice(0, 80))
             : false;
-          push('<span class="t-hit">' + hits.length + ' hits</span>' +
-            (toFeed ? '<span class="t-dim"> · 右栏已展开</span>' : ''));
+          beep([880, 1320], 0.05);
           var listHtml = '<div class="t-hit-list">';
           hits.slice(0, 5).forEach(function (h, i) {
             listHtml += '<a class="t-hit-list-item" data-swap-item="1" href="' + esc(h.u) + '">' +
@@ -3377,6 +3458,9 @@ if (typeof particlesJS === "undefined") {
           });
           listHtml += '</div>';
           push(listHtml);
+          /* 命中提示放在列表后面，读完列表再看统计 */
+          push('<span class="t-hit t-cue">hits ' + hits.length + ' 条</span>' +
+            (toFeed ? '<span class="t-dim t-cue"> · 内容详情右栏已展开</span>' : ''));
           resetHint();
           setIdle();                    /* 结果留在屏上，不自动恢复打字 */
           flag.textContent = hits.length + ' HITS';
@@ -3418,6 +3502,7 @@ if (typeof particlesJS === "undefined") {
       input.addEventListener('keydown', function (e) {
         if (e.key === 'Escape') { resetTerm(); input.blur(); return; }
         if (e.key !== 'Enter' || e.isComposing) return;  /* 输入法选词的回车不触发搜索 */
+        ensureAudio();                                   /* 手势里预热，提示音才允许出声 */
         submit();
       });
 
@@ -3442,6 +3527,7 @@ if (typeof particlesJS === "undefined") {
       var go = document.getElementById('sbTermGo');
       if (go) {
         go.addEventListener('click', function () {
+          ensureAudio();
           input.focus();
           submit();
         });
@@ -3477,6 +3563,21 @@ if (typeof particlesJS === "undefined") {
         if (paused && seqTimer) { clearTimeout(seqTimer); seqTimer = null; }
         if (!paused && !busy && !seqTimer) runIdle();
       });
+
+      /* 外部页跳过来的搜索词：/tags/?q=xxx 落地即自动执行一次，随后清掉参数 */
+      window.StarmapTermSearch = function (q) {
+        if (!q) return;
+        if (input) input.value = q;
+        placeCaret();
+        doSearch(q);
+      };
+      (function bootQuery() {
+        var q = '';
+        try { q = new URLSearchParams(location.search).get('q') || ''; } catch (e) { q = ''; }
+        if (!q) return;
+        try { history.replaceState(null, '', location.pathname + location.hash); } catch (e) {}
+        window.setTimeout(function () { window.StarmapTermSearch(q); }, 260);
+      })();
 
       runIdle();
     })();
@@ -3522,7 +3623,7 @@ if (typeof particlesJS === "undefined") {
           <div class="dock-side">
             <div class="dock-qr">
               <em>WECHAT · 微信</em>
-              <img src="/images/wechat-qr.png" alt="微信二维码">
+              <img loading="lazy" decoding="async" src="/images/wechat-qr.png" alt="微信二维码">
               <span class="dock-qr-tip">扫码添加，备注「来自时空秘境」</span>
             </div>
           </div>
@@ -3598,21 +3699,21 @@ if (typeof particlesJS === "undefined") {
               <span class="dock-hero-halo" aria-hidden="true"></span>
               <span class="dock-hero-ring dock-hero-ring-a" aria-hidden="true"></span>
               <span class="dock-hero-ring dock-hero-ring-b" aria-hidden="true"></span>
-              <img src="/images/donate-boy.png" alt="感谢支持">
+              <img loading="lazy" decoding="async" src="/images/donate-boy.png" alt="感谢支持">
             </div>
             <em>THANKS FOR THE LIGHT</em>
             <span class="dock-hero-tip">愿每一次凌晨，都有人替你留一盏灯</span>
           </div>
           <div class="dock-pay">
             <div class="dock-qr dock-qr-row">
-              <img src="/images/alipay-qr.jpg" alt="支付宝收款码">
+              <img loading="lazy" decoding="async" src="/images/alipay-qr.jpg" alt="支付宝收款码">
               <div class="dock-qr-txt">
                 <b>支付宝 · 星途赞赏</b>
                 <span>请我喝一杯凌晨三点的咖啡</span>
               </div>
             </div>
             <div class="dock-qr dock-qr-row">
-              <img src="/images/wechat-pay-qr.jpg" alt="微信收款码">
+              <img loading="lazy" decoding="async" src="/images/wechat-pay-qr.jpg" alt="微信收款码">
               <div class="dock-qr-txt">
                 <b>微信 · 星河致谢</b>
                 <span>金额随意，心意已经收到</span>
@@ -3654,7 +3755,7 @@ if (typeof particlesJS === "undefined") {
         <div class="article-meta">📅 2018-06-24</div>
         <div class="article-content"><div class="essay-banner essay-jsweekly"></div>
 
-<h1 id="JavaScript-Weekly"><a href="#JavaScript-Weekly" class="headerlink" title="JavaScript Weekly"></a>JavaScript Weekly</h1><h2 id="November-14-2025"><a href="#November-14-2025" class="headerlink" title="November 14, 2025"></a>November 14, 2025</h2><p><img src="https://wu4yong.github.io/starry-images/assets/img/web/JavaScriptWeekly4/img-01.webp" alt="JavaScript 引擎动物园"></p>
+<h1 id="JavaScript-Weekly"><a href="#JavaScript-Weekly" class="headerlink" title="JavaScript Weekly"></a>JavaScript Weekly</h1><h2 id="November-14-2025"><a href="#November-14-2025" class="headerlink" title="November 14, 2025"></a>November 14, 2025</h2><p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/web/JavaScriptWeekly4/img-01.webp" alt="JavaScript 引擎动物园"></p>
 <h2 id="主要文章"><a href="#主要文章" class="headerlink" title="主要文章"></a>主要文章</h2><p><a target="_blank" rel="noopener" href="https://javascriptweekly.com/link/177056/web">JavaScript 引擎动物园：了解100多个 JS 引擎</a> — 我对大型数据表格情有独钟，这是关于 JavaScript 引擎的最全面的表格。看看各种引擎如何比较，按性能排序，或者点击引擎名称以了解更多关于其开发、历史和最终用户的信息。该<a target="_blank" rel="noopener" href="https://javascriptweekly.com/link/177057/web">项目仓库</a>还有用于尝试每个引擎的 <a target="_blank" rel="noopener" href="https://javascriptweekly.com/link/177059/web">Dockerfiles</a>。</p>
 <blockquote>
 <p>💡 顺便说一下，我一直很喜欢<a target="_blank" rel="noopener" href="https://javascriptweekly.com/link/177060/web">这个 ECMAScript 兼容性表</a>，你可以在其中查看不同 JavaScript 特性的跨浏览器和运行时支持。</p>
@@ -3676,7 +3777,7 @@ if (typeof particlesJS === "undefined") {
 <li><a target="_blank" rel="noopener" href="https://javascriptweekly.com/link/177073/web">esbuild 0.27</a> – 流行的打包工具。这是一个值得注意的版本，因为它有破坏性更改（所以提醒你适当地固定 esbuild 版本）</li>
 <li><a target="_blank" rel="noopener" href="https://javascriptweekly.com/link/177074/web">TanStack DB 0.5</a>、<a target="_blank" rel="noopener" href="https://javascriptweekly.com/link/177075/web">Node.js v24.11.1 (LTS)</a>、<a target="_blank" rel="noopener" href="https://javascriptweekly.com/link/177076/web">MikroORM 6.6</a></li>
 </ul>
-<h2 id="📖-文章和视频"><a href="#📖-文章和视频" class="headerlink" title="📖 文章和视频"></a>📖 文章和视频</h2><p><img src="https://wu4yong.github.io/starry-images/assets/img/web/JavaScriptWeekly4/img-02.webp" alt="Node.js 现状"></p>
+<h2 id="📖-文章和视频"><a href="#📖-文章和视频" class="headerlink" title="📖 文章和视频"></a>📖 文章和视频</h2><p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/web/JavaScriptWeekly4/img-02.webp" alt="Node.js 现状"></p>
 <p>▶ <a target="_blank" rel="noopener" href="https://javascriptweekly.com/link/177077/web">2025 年 Node.js 现状解读</a> — 今年早些时候 <em>JSNation</em> 上的一个30分钟演讲，TSC 成员 Matteo Collina 介绍了 Node 持续增长的受欢迎程度、发布时间表、安全性、最近的性能增强、权限系统等。</p>
 <p><a target="_blank" rel="noopener" href="https://javascriptweekly.com/link/177078/web">V8 垃圾回收器近年来的发展</a> — Andy 曾参与过 V8 和 JavaScriptCore 的开发，他回顾了过去几年 V8 引擎垃圾回收器的主要发展。非常技术性，但是一段有价值的历史。</p>
 <p><a target="_blank" rel="noopener" href="https://javascriptweekly.com/link/177079/web">为你的 JS 应用构建类型安全的 API：Protobuf 研讨会</a> — 了解 Protobuf 如何在从 Node.js API 到前端客户端的整个堆栈中带来类型安全。与 Buf 工程师的现场问答。</p>
@@ -3686,13 +3787,13 @@ if (typeof particlesJS === "undefined") {
 <p>📺 <a target="_blank" rel="noopener" href="https://javascriptweekly.com/link/177086/web">通过构建”马里奥”学习 JavaScript</a> – Ania 一贯易于跟随的综合教程之一。Ania Kubow</p>
 <p>📄 <a target="_blank" rel="noopener" href="https://javascriptweekly.com/link/177087/web">构建具有响应式背景渐变的 3D 无限轮播</a> Clément Grellier</p>
 <p>📄 <a target="_blank" rel="noopener" href="https://javascriptweekly.com/link/177088/web">JS 中的错误链：使用 Error 的 cause 进行更清晰的调试</a> Matt Smith</p>
-<h2 id="🛠-代码和工具"><a href="#🛠-代码和工具" class="headerlink" title="🛠 代码和工具"></a>🛠 代码和工具</h2><p><img src="https://wu4yong.github.io/starry-images/assets/img/web/JavaScriptWeekly4/img-03.webp" alt="imgui-react-runtime"></p>
+<h2 id="🛠-代码和工具"><a href="#🛠-代码和工具" class="headerlink" title="🛠 代码和工具"></a>🛠 代码和工具</h2><p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/web/JavaScriptWeekly4/img-03.webp" alt="imgui-react-runtime"></p>
 <p><a target="_blank" rel="noopener" href="https://javascriptweekly.com/link/177089/web">imgui-react-runtime：React + Dear ImGui + Static Hermes</a> — 当作者几周前在 X 上<a target="_blank" rel="noopener" href="https://javascriptweekly.com/link/177090/web">预告这个演示</a>时，我不确定它是否会发布，但它来了。一种使用 React 和流行的轻量级 GUI 库 <a target="_blank" rel="noopener" href="https://javascriptweekly.com/link/177091/web">Dear ImGui</a> 组合原生应用的新方法。</p>
 <p><a target="_blank" rel="noopener" href="https://javascriptweekly.com/link/177092/web">Baseline JavaScript 的 ESLint 插件</a> — 上个月 <a target="_blank" rel="noopener" href="https://javascriptweekly.com/link/177093/web">Baseline 工具黑客马拉松</a>的获胜者是一个 ESLint 插件，它标记使用比你配置的 <a target="_blank" rel="noopener" href="https://javascriptweekly.com/link/177094/web">Baseline</a> 目标（现代浏览器广泛支持的功能）更新的功能的代码。</p>
 <p><a target="_blank" rel="noopener" href="https://javascriptweekly.com/link/177095/web">可定制的表单和调查 JavaScript 库</a> — 创建品牌化的动态表单，完全控制设计、逻辑和数据存储。</p>
 <p><a target="_blank" rel="noopener" href="https://javascriptweekly.com/link/177096/web">pnpm 10.21：更安全的安装和更智能的运行时管理</a> — 现在安装依赖项所需的 Node 版本（在其 engines.runtime 字段中声明），这意味着 CLI 应用和 postinstall 脚本将使用指定版本运行。trustPolicy 设置还通过在包的信任级别下降时拒绝安装来增加对供应链攻击的保护。</p>
 <p><a target="_blank" rel="noopener" href="https://javascriptweekly.com/link/177097/web">Ink 6.5：使用 React 构建交互式 CLI 应用</a> — 一个<a target="_blank" rel="noopener" href="https://javascriptweekly.com/link/177098/web">使用非常广泛</a>的基于终端的 React 渲染器，用于使用组件构建响应式终端应用。v6.5 值得注意的是添加了<a target="_blank" rel="noopener" href="https://javascriptweekly.com/link/177099/web">增量渲染选项</a>。</p>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/web/JavaScriptWeekly4/img-04.webp" alt="vis-timeline"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/web/JavaScriptWeekly4/img-04.webp" alt="vis-timeline"></p>
 <p><a target="_blank" rel="noopener" href="https://javascriptweekly.com/link/177100/web">vis-timeline 8.4</a> – 跨时间可视化数据的交互式控件，如上所示。<a target="_blank" rel="noopener" href="https://javascriptweekly.com/link/177102/web">这里有很多示例</a>。</p>
 <p><a target="_blank" rel="noopener" href="https://javascriptweekly.com/link/177103/web">rasterizeHTML.js 1.4</a> – 将 HTML 渲染到 canvas 元素中。现在也支持 <a target="_blank" rel="noopener" href="https://javascriptweekly.com/link/177104/web">OffscreenCanvas</a>。</p>
 <p><a target="_blank" rel="noopener" href="https://javascriptweekly.com/link/177105/web">file-type 21.1</a> – 检测 Node 和浏览器中文件、流或数据的文件类型。</p>
@@ -3702,7 +3803,7 @@ if (typeof particlesJS === "undefined") {
 <p><a target="_blank" rel="noopener" href="https://javascriptweekly.com/link/177109/web">还在手动编写测试吗？</a>了解为什么像 Dropbox、Notion 和 Lattice 这样的现代工程团队依赖 <a target="_blank" rel="noopener" href="https://javascriptweekly.com/link/177109/web">Meticulous</a> 来运行 E2E UI 测试。</p>
 <p><a target="_blank" rel="noopener" href="https://javascriptweekly.com/link/177110/web">使用 Next.js 在几分钟内启动你的 Shopify 店面</a> - 开源启动器，具有动态 OG 图像、AI 向量搜索和 Vercel 工具栏。</p>
 <p>🎨 <a target="_blank" rel="noopener" href="https://javascriptweekly.com/link/177111/web">今天免费试用 Pintura 图像编辑器</a>，在几分钟内为你的 Web 应用添加精美的裁剪、旋转和注释体验。</p>
-<h2 id="📢-生态系统中的其他地方"><a href="#📢-生态系统中的其他地方" class="headerlink" title="📢 生态系统中的其他地方"></a>📢 生态系统中的其他地方</h2><p><img src="https://wu4yong.github.io/starry-images/assets/img/web/JavaScriptWeekly4/img-05.webp" alt="OWASP Top 10"></p>
+<h2 id="📢-生态系统中的其他地方"><a href="#📢-生态系统中的其他地方" class="headerlink" title="📢 生态系统中的其他地方"></a>📢 生态系统中的其他地方</h2><p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/web/JavaScriptWeekly4/img-05.webp" alt="OWASP Top 10"></p>
 <p>一些在更广泛领域中其他有趣故事的汇总：</p>
 <ul>
 <li>🔒 OWASP（开放 Web 应用安全项目）发布了<a target="_blank" rel="noopener" href="https://javascriptweekly.com/link/177112/web">2025年十大 Web 应用安全威胁列表</a></li>
@@ -3739,7 +3840,7 @@ if (typeof particlesJS === "undefined") {
   说明：独立页可用 front-matter 的 player: false 关闭
   ============================================
 -->
-<link rel="stylesheet" href="/css/theme/media/star-dock.css?v=20261203a">
+<link rel="stylesheet" href="/css/theme/media/star-dock.css?v=20261204a">
 <div id="starDock" class="star-dock" data-state="open" hidden>
   <div class="sd-panel" role="group" aria-label="星野电台">
     <div class="sd-top">
@@ -3768,6 +3869,16 @@ if (typeof particlesJS === "undefined") {
 
     <div class="sd-foot">
       <span class="sd-time">00:00 / 00:00</span>
+      <button type="button" class="sd-more sd-mode" data-mode="all" aria-pressed="false" aria-label="播放模式：列表循环" title="切换 列表循环 / 单曲循环">
+        <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+          <path d="M3 6.2A4 4 0 0 1 6.9 3H11" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+          <path d="M9.4 1.6 11.5 3 9.4 4.4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M13 9.8A4 4 0 0 1 9.1 13H5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+          <path d="M6.6 14.4 4.5 13 6.6 11.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+          <text class="sd-ico-one" x="8" y="9.4" text-anchor="middle" font-size="6.2" font-weight="700" fill="currentColor">1</text>
+        </svg>
+        <span class="sd-mode-txt">列表</span>
+      </button>
       <button type="button" class="sd-more" aria-expanded="false">曲单</button>
       <button type="button" class="sd-hide" aria-label="收起播放器">收起</button>
     </div>
@@ -3785,7 +3896,7 @@ if (typeof particlesJS === "undefined") {
     <span class="sd-eq" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
   </button>
 </div>
-<script defer src="/js/theme/media/star-dock.js?v=20261203a"></script>
+<script defer src="/js/theme/media/star-dock.js?v=20261204a"></script>
 
 
 

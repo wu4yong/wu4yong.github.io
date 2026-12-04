@@ -42,11 +42,11 @@
   
   <link rel="stylesheet" href="/css/theme/base/post-layout.css">
   
-  <link rel="stylesheet" href="/css/theme/base/sidebar.css?v=20261205c">
+  <link rel="stylesheet" href="/css/theme/base/sidebar.css?v=20261207e">
   
   <link rel="stylesheet" href="/css/theme/base/post.css?v=20261204a">
   
-  <link rel="stylesheet" href="/css/theme/base/list-rainbow.css?v=20261204c">
+  <link rel="stylesheet" href="/css/theme/base/list-rainbow.css?v=20261207d">
   
   <!-- 全站代码高亮配色（One Dark Pro）：所有版面统一在最外层加载，任意入口进入都生效 -->
   <link rel="stylesheet" href="/css/code-table.css">
@@ -3322,7 +3322,87 @@ if (typeof particlesJS === "undefined") {
           .catch(function () { cb(null); });
       }
 
+      /* ---- 搜索完成提示音：WebAudio 现场合成两音，不加载任何音频文件 ----
+         浏览器要求 AudioContext 在用户手势里创建/恢复，所以在回车与点击
+         搜索键时会先 ensureAudio() 预热一次，异步回调里直接 beep() */
+      var actx = null;
+      function ensureAudio() {
+        try {
+          var AC = window.AudioContext || window.webkitAudioContext;
+          if (!AC) return null;
+          if (!actx) actx = new AC();
+          if (actx.state === 'suspended') actx.resume();
+          return actx;
+        } catch (e) { return null; }
+      }
+      function beep(freqs, gain) {
+        var ac = ensureAudio();
+        if (!ac || ac.state !== 'running') return;
+        var t0 = ac.currentTime + 0.01;
+        freqs.forEach(function (f, i) {
+          var o = ac.createOscillator();
+          var g = ac.createGain();
+          var t = t0 + i * 0.085;
+          o.type = 'triangle';
+          o.frequency.setValueAtTime(f, t);
+          g.gain.setValueAtTime(0.0001, t);
+          g.gain.exponentialRampToValueAtTime(gain || 0.05, t + 0.012);
+          g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
+          o.connect(g);
+          g.connect(ac.destination);
+          o.start(t);
+          o.stop(t + 0.18);
+        });
+      }
+
+      /* 命中排序：同系列按标题编号升序（01 → 02 → …），无编号的沉到最后。
+         终端紧凑列表与右栏清单共用这一份顺序，索引 / 手记两页表现一致。 */
+      function hitGroup(title, url) {
+        /* 优先认 slug 里的 -NN-（hadoop-06-version-lines），标题里的 3.5 之类不会干扰 */
+        var slug = String(url || '').replace(/[?#].*$/, '').replace(/\/+$/, '').split('/').pop() || '';
+        var m = /^(.*?)-(\d{1,3})-/.exec(slug);
+        if (m) return { key: m[1].toLowerCase(), no: parseInt(m[2], 10) };
+        m = /^(.*?)-(\d{1,3})$/.exec(slug);
+        if (m) return { key: m[1].toLowerCase(), no: parseInt(m[2], 10) };
+        /* 退化：标题里的编号 */
+        m = /^(.*?)(\d{1,3})(?!.*\d)/.exec(String(title || ''));
+        if (!m) return null;
+        return { key: m[1].replace(/[\s\-_.:：·]+$/, '').toLowerCase(), no: parseInt(m[2], 10) };
+      }
+      function sortHits(list) {
+        var order = {}, seq = 0;
+        list.forEach(function (h) {
+          var g = hitGroup(h.t, h.u);
+          if (g) {
+            if (!(g.key in order)) order[g.key] = seq++;
+            h.__g = order[g.key];
+          } else {
+            h.__g = null;
+          }
+          h.__n = g ? g.no : 0;
+        });
+        return list.slice().sort(function (a, b) {
+          if (a.__g === null && b.__g === null) return 0;
+          if (a.__g === null) return 1;
+          if (b.__g === null) return -1;
+          if (a.__g !== b.__g) return a.__g - b.__g;
+          return a.__n - b.__n;
+        });
+      }
+
       function doSearch(q) {
+        /* 无论从哪个入口进来（含页内阅读器打开的文章 / 秘境主人等无结果容器的页面），
+           搜索都回到索引页的展示方式：关掉阅读器，结果铺到右栏 */
+        if (window.StarmapReader && window.StarmapReader.isOpen && window.StarmapReader.isOpen()) {
+          try { window.StarmapReader.close(); } catch (e) {}
+        }
+        var readingMain = document.querySelector('.starmap-main.is-reading');
+        if (readingMain) readingMain.classList.remove('is-reading');
+        var canPaint = !!(document.getElementById('feedBody') || document.getElementById('archFeedBody'));
+        if (!canPaint) {
+          location.href = '/tags/?q=' + encodeURIComponent(q);
+          return;
+        }
         gen++;                        /* 掐断在途的待命打字与旧循环 */
         busy = true;
         mode = 'search';
@@ -3356,17 +3436,18 @@ if (typeof particlesJS === "undefined") {
           });
           if (!hits.length) {
             push('<span class="t-err">0 hits · 换个词试试，如 redis / netty / jvm</span>');
+            beep([420], 0.04);           /* 未命中：单声低音，跟命中区分开 */
             resetHint();
             setIdle();
             flag.textContent = 'MISS';
             return;
           }
           /* 命中清单直接铺到右栏数据流；终端里同时给一份紧凑列表 */
+          hits = sortHits(hits);
           var toFeed = (window.StarmapTagSwap && window.StarmapTagSwap.openList)
             ? window.StarmapTagSwap.openList('搜索 · ' + q, hits.slice(0, 80))
             : false;
-          push('<span class="t-hit">' + hits.length + ' hits</span>' +
-            (toFeed ? '<span class="t-dim"> · 右栏已展开</span>' : ''));
+          beep([880, 1320], 0.05);
           var listHtml = '<div class="t-hit-list">';
           hits.slice(0, 5).forEach(function (h, i) {
             listHtml += '<a class="t-hit-list-item" data-swap-item="1" href="' + esc(h.u) + '">' +
@@ -3377,6 +3458,9 @@ if (typeof particlesJS === "undefined") {
           });
           listHtml += '</div>';
           push(listHtml);
+          /* 命中提示放在列表后面，读完列表再看统计 */
+          push('<span class="t-hit t-cue">hits ' + hits.length + ' 条</span>' +
+            (toFeed ? '<span class="t-dim t-cue"> · 内容详情右栏已展开</span>' : ''));
           resetHint();
           setIdle();                    /* 结果留在屏上，不自动恢复打字 */
           flag.textContent = hits.length + ' HITS';
@@ -3418,6 +3502,7 @@ if (typeof particlesJS === "undefined") {
       input.addEventListener('keydown', function (e) {
         if (e.key === 'Escape') { resetTerm(); input.blur(); return; }
         if (e.key !== 'Enter' || e.isComposing) return;  /* 输入法选词的回车不触发搜索 */
+        ensureAudio();                                   /* 手势里预热，提示音才允许出声 */
         submit();
       });
 
@@ -3442,6 +3527,7 @@ if (typeof particlesJS === "undefined") {
       var go = document.getElementById('sbTermGo');
       if (go) {
         go.addEventListener('click', function () {
+          ensureAudio();
           input.focus();
           submit();
         });
@@ -3477,6 +3563,21 @@ if (typeof particlesJS === "undefined") {
         if (paused && seqTimer) { clearTimeout(seqTimer); seqTimer = null; }
         if (!paused && !busy && !seqTimer) runIdle();
       });
+
+      /* 外部页跳过来的搜索词：/tags/?q=xxx 落地即自动执行一次，随后清掉参数 */
+      window.StarmapTermSearch = function (q) {
+        if (!q) return;
+        if (input) input.value = q;
+        placeCaret();
+        doSearch(q);
+      };
+      (function bootQuery() {
+        var q = '';
+        try { q = new URLSearchParams(location.search).get('q') || ''; } catch (e) { q = ''; }
+        if (!q) return;
+        try { history.replaceState(null, '', location.pathname + location.hash); } catch (e) {}
+        window.setTimeout(function () { window.StarmapTermSearch(q); }, 260);
+      })();
 
       runIdle();
     })();
@@ -3522,7 +3623,7 @@ if (typeof particlesJS === "undefined") {
           <div class="dock-side">
             <div class="dock-qr">
               <em>WECHAT · 微信</em>
-              <img src="/images/wechat-qr.png" alt="微信二维码">
+              <img loading="lazy" decoding="async" src="/images/wechat-qr.png" alt="微信二维码">
               <span class="dock-qr-tip">扫码添加，备注「来自时空秘境」</span>
             </div>
           </div>
@@ -3598,21 +3699,21 @@ if (typeof particlesJS === "undefined") {
               <span class="dock-hero-halo" aria-hidden="true"></span>
               <span class="dock-hero-ring dock-hero-ring-a" aria-hidden="true"></span>
               <span class="dock-hero-ring dock-hero-ring-b" aria-hidden="true"></span>
-              <img src="/images/donate-boy.png" alt="感谢支持">
+              <img loading="lazy" decoding="async" src="/images/donate-boy.png" alt="感谢支持">
             </div>
             <em>THANKS FOR THE LIGHT</em>
             <span class="dock-hero-tip">愿每一次凌晨，都有人替你留一盏灯</span>
           </div>
           <div class="dock-pay">
             <div class="dock-qr dock-qr-row">
-              <img src="/images/alipay-qr.jpg" alt="支付宝收款码">
+              <img loading="lazy" decoding="async" src="/images/alipay-qr.jpg" alt="支付宝收款码">
               <div class="dock-qr-txt">
                 <b>支付宝 · 星途赞赏</b>
                 <span>请我喝一杯凌晨三点的咖啡</span>
               </div>
             </div>
             <div class="dock-qr dock-qr-row">
-              <img src="/images/wechat-pay-qr.jpg" alt="微信收款码">
+              <img loading="lazy" decoding="async" src="/images/wechat-pay-qr.jpg" alt="微信收款码">
               <div class="dock-qr-txt">
                 <b>微信 · 星河致谢</b>
                 <span>金额随意，心意已经收到</span>
@@ -3654,11 +3755,11 @@ if (typeof particlesJS === "undefined") {
         <div class="article-meta">📅 2018-09-11</div>
         <div class="article-content"><div class="essay-banner essay-jsweekly"></div>
 
-<h1 id="JavaScript-Weekly"><a href="#JavaScript-Weekly" class="headerlink" title="JavaScript Weekly"></a>JavaScript Weekly</h1><h2 id="JavaScript-Weekly-Issue-773-2026年2月17日"><a href="#JavaScript-Weekly-Issue-773-2026年2月17日" class="headerlink" title="JavaScript Weekly Issue 773: 2026年2月17日"></a>JavaScript Weekly Issue 773: 2026年2月17日</h2><h2 id="TanStack-Hotkeys-类型安全的跨平台快捷键库"><a href="#TanStack-Hotkeys-类型安全的跨平台快捷键库" class="headerlink" title="TanStack Hotkeys: 类型安全的跨平台快捷键库"></a><a target="_blank" rel="noopener" href="https://tanstack.com/hotkeys/latest">TanStack Hotkeys: 类型安全的跨平台快捷键库</a></h2><p><img src="https://wu4yong.github.io/starry-images/assets/img/web/JavaScriptWeekly16/img-01.webp" alt="tanstack-hotkeys"></p>
+<h1 id="JavaScript-Weekly"><a href="#JavaScript-Weekly" class="headerlink" title="JavaScript Weekly"></a>JavaScript Weekly</h1><h2 id="JavaScript-Weekly-Issue-773-2026年2月17日"><a href="#JavaScript-Weekly-Issue-773-2026年2月17日" class="headerlink" title="JavaScript Weekly Issue 773: 2026年2月17日"></a>JavaScript Weekly Issue 773: 2026年2月17日</h2><h2 id="TanStack-Hotkeys-类型安全的跨平台快捷键库"><a href="#TanStack-Hotkeys-类型安全的跨平台快捷键库" class="headerlink" title="TanStack Hotkeys: 类型安全的跨平台快捷键库"></a><a target="_blank" rel="noopener" href="https://tanstack.com/hotkeys/latest">TanStack Hotkeys: 类型安全的跨平台快捷键库</a></h2><p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/web/JavaScriptWeekly16/img-01.webp" alt="tanstack-hotkeys"></p>
 <p><a target="_blank" rel="noopener" href="https://tanstack.com/">TanStack 家族</a> 迎来了新成员：<em>Hotkeys</em>，一个处于 alpha 阶段的通用键盘交互工具包。它处理跨环境的兼容性问题，支持多步骤序列（如 Vim 命令或秘籍指令），并且可以录制用户的快捷键。<a target="_blank" rel="noopener" href="https://tanstack.com/hotkeys/latest/docs/overview">这里是完整的介绍。</a></p>
 <p><em>TanStack LLC</em></p>
 <h2 id="💡-目前处于-alpha-阶段，文档主要关注-React，但它并不限于-React，他们正在寻找-Solid、Angular、Svelte-和-Vue-适配器的帮助。"><a href="#💡-目前处于-alpha-阶段，文档主要关注-React，但它并不限于-React，他们正在寻找-Solid、Angular、Svelte-和-Vue-适配器的帮助。" class="headerlink" title="💡 目前处于 alpha 阶段，文档主要关注 React，但它并不限于 React，他们正在寻找 Solid、Angular、Svelte 和 Vue 适配器的帮助。"></a>💡 目前处于 alpha 阶段，文档主要关注 React，但它并不限于 React，他们正在寻找 Solid、Angular、Svelte 和 Vue 适配器的帮助。</h2><div style="float:right; margin-left:16px; margin-bottom:8px;">
-  <img  src="https://wu4yong.github.io/starry-images/assets/img/web/JavaScriptWeekly16/img-02.webp" width="110">
+  <img loading="lazy" decoding="async"  src="https://wu4yong.github.io/starry-images/assets/img/web/JavaScriptWeekly16/img-02.webp" width="110">
 </div>
 
 <h2 id="还在手动编写测试？Meticulous-AI-来了"><a href="#还在手动编写测试？Meticulous-AI-来了" class="headerlink" title="还在手动编写测试？Meticulous AI 来了"></a><a target="_blank" rel="noopener" href="https://www.meticulous.ai/?utm_source=jsweekly&utm_medium=newsletter&utm_campaign=26q1&utm_content=primary">还在手动编写测试？Meticulous AI 来了</a></h2><p>Notion、Dropbox、Wiz 和 LaunchDarkly 已经发现了一种新的测试范式——他们无法想象没有它的工作方式。Meticulous 由前 Palantir 工程师构建，能够自主创建持续演进的 E2E UI 测试套件，以零开发者投入提供近乎详尽的覆盖率。</p>
@@ -3681,7 +3782,7 @@ if (typeof particlesJS === "undefined") {
 <li><p><a target="_blank" rel="noopener" href="https://sql.js.org/">sql.js v1.14.0</a> – 编译为 JavaScript 的 SQLite。</p>
 </li>
 </ul>
-<h2 id="📖-文章和视频"><a href="#📖-文章和视频" class="headerlink" title="📖 文章和视频"></a>📖 文章和视频</h2><h3 id="CodeMirror-实验"><a href="#CodeMirror-实验" class="headerlink" title="CodeMirror 实验"></a><a target="_blank" rel="noopener" href="https://aziis98.com/blog/codemirror-review-tool/">CodeMirror 实验</a></h3><p><img src="https://wu4yong.github.io/starry-images/assets/img/web/JavaScriptWeekly16/img-03.webp" alt="codemirror"></p>
+<h2 id="📖-文章和视频"><a href="#📖-文章和视频" class="headerlink" title="📖 文章和视频"></a>📖 文章和视频</h2><h3 id="CodeMirror-实验"><a href="#CodeMirror-实验" class="headerlink" title="CodeMirror 实验"></a><a target="_blank" rel="noopener" href="https://aziis98.com/blog/codemirror-review-tool/">CodeMirror 实验</a></h3><p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/web/JavaScriptWeekly16/img-03.webp" alt="codemirror"></p>
 <p><a target="_blank" rel="noopener" href="https://codemirror.net/">CodeMirror</a> 是目前最强大的代码编辑器组件之一*（我们在重建自己的通讯编辑器的过程中就在使用它！）<em>，而且它还具有极强的</em>可扩展性*，正如这篇构建类似 VSCode 的”变更审查”功能的教程所展示的那样。</p>
 <p><em>Antonio De Lucreziis</em></p>
 <hr>
@@ -3736,7 +3837,7 @@ if (typeof particlesJS === "undefined") {
 <li><p><a target="_blank" rel="noopener" href="https://github.com/ohmjs/ohm">Ohm 17.5</a> – 用于构建解析器、解释器等的解析工具包。</p>
 </li>
 </ul>
-<h2 id="📢-生态系统其他动态"><a href="#📢-生态系统其他动态" class="headerlink" title="📢 生态系统其他动态"></a>📢 生态系统其他动态</h2><h3 id="🎨-DPaint-JS-v0-2-0-发布"><a href="#🎨-DPaint-JS-v0-2-0-发布" class="headerlink" title="🎨 DPaint.JS v0.2.0 发布"></a>🎨 <a target="_blank" rel="noopener" href="https://dpaint.app/">DPaint.JS v0.2.0 发布</a></h3><p><img src="https://wu4yong.github.io/starry-images/assets/img/web/JavaScriptWeekly16/img-04.webp" alt="dpaint"></p>
+<h2 id="📢-生态系统其他动态"><a href="#📢-生态系统其他动态" class="headerlink" title="📢 生态系统其他动态"></a>📢 生态系统其他动态</h2><h3 id="🎨-DPaint-JS-v0-2-0-发布"><a href="#🎨-DPaint-JS-v0-2-0-发布" class="headerlink" title="🎨 DPaint.JS v0.2.0 发布"></a>🎨 <a target="_blank" rel="noopener" href="https://dpaint.app/">DPaint.JS v0.2.0 发布</a></h3><p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/web/JavaScriptWeekly16/img-04.webp" alt="dpaint"></p>
 <p>三年前我们曾介绍过 <a target="_blank" rel="noopener" href="https://dpaint.app/">DPaint.JS</a>，一个模仿传奇的 1980 年代 Amiga 和 PC 图形编辑器 <em>Deluxe Paint</em> 的 Web 图像编辑器。许多类似的业余项目最终会逐渐消失，但 DPaint 没有！经过两年的开发，<a target="_blank" rel="noopener" href="https://dpaint.app/docs/#history">v0.2.0 已发布</a>，支持动画、手写笔、纹理画笔等功能。</p>
 <hr>
 <h3 id="🌐-almostnode-浏览器中的-Node-js-运行时"><a href="#🌐-almostnode-浏览器中的-Node-js-运行时" class="headerlink" title="🌐 almostnode: 浏览器中的 Node.js 运行时"></a>🌐 <a target="_blank" rel="noopener" href="https://almostnode.dev/">almostnode: 浏览器中的 Node.js 运行时</a></h3><p><a target="_blank" rel="noopener" href="https://almostnode.dev/">almostnode</a> 是一个实验性项目，将 Node.js 运行时环境带入浏览器。首页的演示非常有趣。</p>
@@ -3777,7 +3878,7 @@ if (typeof particlesJS === "undefined") {
   说明：独立页可用 front-matter 的 player: false 关闭
   ============================================
 -->
-<link rel="stylesheet" href="/css/theme/media/star-dock.css?v=20261203a">
+<link rel="stylesheet" href="/css/theme/media/star-dock.css?v=20261204a">
 <div id="starDock" class="star-dock" data-state="open" hidden>
   <div class="sd-panel" role="group" aria-label="星野电台">
     <div class="sd-top">
@@ -3806,6 +3907,16 @@ if (typeof particlesJS === "undefined") {
 
     <div class="sd-foot">
       <span class="sd-time">00:00 / 00:00</span>
+      <button type="button" class="sd-more sd-mode" data-mode="all" aria-pressed="false" aria-label="播放模式：列表循环" title="切换 列表循环 / 单曲循环">
+        <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+          <path d="M3 6.2A4 4 0 0 1 6.9 3H11" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+          <path d="M9.4 1.6 11.5 3 9.4 4.4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M13 9.8A4 4 0 0 1 9.1 13H5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+          <path d="M6.6 14.4 4.5 13 6.6 11.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+          <text class="sd-ico-one" x="8" y="9.4" text-anchor="middle" font-size="6.2" font-weight="700" fill="currentColor">1</text>
+        </svg>
+        <span class="sd-mode-txt">列表</span>
+      </button>
       <button type="button" class="sd-more" aria-expanded="false">曲单</button>
       <button type="button" class="sd-hide" aria-label="收起播放器">收起</button>
     </div>
@@ -3823,7 +3934,7 @@ if (typeof particlesJS === "undefined") {
     <span class="sd-eq" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
   </button>
 </div>
-<script defer src="/js/theme/media/star-dock.js?v=20261203a"></script>
+<script defer src="/js/theme/media/star-dock.js?v=20261204a"></script>
 
 
 

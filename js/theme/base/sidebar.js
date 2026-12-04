@@ -342,19 +342,30 @@
   // 猛点同一条菜单会连续发起多次导航，每次导航都会重新抓一次首帧画面，
   // 叠在一起看起来就是「跳一下」。这里 400ms 内只放行第一次点击；
   // 时间戳存 sessionStorage，所以跳到新页之后紧接着的连点同样会被挡掉。
+  // 2026-12-04 修正：旧版是 400ms 全局锁，点完 Redis 紧接着点 MySQL 会被吞掉。
+  // 现在只比较 href —— 同一目标 400ms 内才拦，不同目标一律放行。
   (function guardRapidNav() {
-    var KEY = 'sb_nav_ts';
-    function isLocked() {
-      try { return Date.now() - (parseInt(sessionStorage.getItem(KEY) || '0', 10) || 0) < 400; } catch (e) { return false; }
+    var KEY = 'sb_nav_last';
+    var WIN = 400;
+    function readLast() {
+      try {
+        var raw = sessionStorage.getItem(KEY) || '';
+        var i = raw.lastIndexOf('|');
+        if (i < 0) return { href: '', ts: 0 };
+        return { href: raw.slice(0, i), ts: parseInt(raw.slice(i + 1), 10) || 0 };
+      } catch (e) { return { href: '', ts: 0 }; }
     }
-    function lock() { try { sessionStorage.setItem(KEY, String(Date.now())); } catch (e) { /* 忽略 */ } }
+    function remember(href) {
+      try { sessionStorage.setItem(KEY, href + '|' + Date.now()); } catch (e) { /* 忽略 */ }
+    }
     document.addEventListener('click', function (e) {
       var a = e.target && e.target.closest ? e.target.closest('#sidebar a[href]') : null;
       if (!a) return;
       var href = a.getAttribute('href') || '';
       if (href.indexOf('javascript:') === 0 || href.charAt(0) === '#') return; // 弹窗类跳过
-      if (isLocked()) { e.preventDefault(); return; }
-      lock();
+      var last = readLast();
+      if (last.href === href && Date.now() - last.ts < WIN) { e.preventDefault(); return; }
+      remember(href);
     }, true);
   })();
 
@@ -366,17 +377,26 @@
       var saved = sessionStorage.getItem('sidebarScrollTop');
       if (saved) sb.scrollTop = parseInt(saved, 10) || 0;
     } catch (e) { /* 忽略隐私模式报错 */ }
-    // scroll：被动记录侧栏滚动位置（passive 不阻塞滚动），只写 sessionStorage，开销可忽略
+    // scroll：rAF 节流后每帧最多写一次 sessionStorage
+    var rafId = 0;
     sb.addEventListener('scroll', function () {
-      try { sessionStorage.setItem('sidebarScrollTop', String(sb.scrollTop)); } catch (e) { /* 忽略 */ }
+      if (rafId) return;
+      rafId = window.requestAnimationFrame(function () {
+        rafId = 0;
+        try { sessionStorage.setItem('sidebarScrollTop', String(sb.scrollTop)); } catch (e) { /* 忽略 */ }
+      });
     }, { passive: true });
   })();
 
-  // ===== 站内链接预取：鼠标悬停时就把目标页拉进缓存，点下去是秒开，不再有“刷新”的等待感 =====
+  // ===== 站内链接预取：鼠标悬停时就把目标页拉进缓存，点下去是秒开 =====
+  // 加了 6 条上限与「同一链接内移动不重算」，避免胶囊带流动时指针扫过触发一堆预取
   (function prefetchLinks() {
     var seen = {};
+    var MAX = 6;
+    var count = 0;
     function prefetch(raw) {
       if (!raw || raw.indexOf('javascript:') === 0 || raw.charAt(0) === '#') return;
+      if (count >= MAX) return;
       var abs;
       try { abs = new URL(raw, location.href); } catch (e) { return; }
       if (abs.origin !== location.origin) return;         // 只预取本站
@@ -384,6 +404,7 @@
       var key = abs.pathname;
       if (seen[key]) return;
       seen[key] = 1;
+      count++;
       var l = document.createElement('link');
       l.rel = 'prefetch';
       l.as = 'document';
@@ -393,7 +414,9 @@
     // mouseover 会冒泡，pointerenter 不会，所以用 mouseover 统一兜住
     document.addEventListener('mouseover', function (e) {
       var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
-      if (a) prefetch(a.getAttribute('href'));
+      if (!a) return;
+      if (a.contains(e.relatedTarget)) return; // 仍在同一链接内移动
+      prefetch(a.getAttribute('href'));
     }, { passive: true });
   })();
 

@@ -42,11 +42,11 @@
   
   <link rel="stylesheet" href="/css/theme/base/post-layout.css">
   
-  <link rel="stylesheet" href="/css/theme/base/sidebar.css?v=20261205c">
+  <link rel="stylesheet" href="/css/theme/base/sidebar.css?v=20261207e">
   
   <link rel="stylesheet" href="/css/theme/base/post.css?v=20261204a">
   
-  <link rel="stylesheet" href="/css/theme/base/list-rainbow.css?v=20261204c">
+  <link rel="stylesheet" href="/css/theme/base/list-rainbow.css?v=20261207d">
   
   <!-- 全站代码高亮配色（One Dark Pro）：所有版面统一在最外层加载，任意入口进入都生效 -->
   <link rel="stylesheet" href="/css/code-table.css">
@@ -3320,7 +3320,87 @@ if (typeof particlesJS === "undefined") {
           .catch(function () { cb(null); });
       }
 
+      /* ---- 搜索完成提示音：WebAudio 现场合成两音，不加载任何音频文件 ----
+         浏览器要求 AudioContext 在用户手势里创建/恢复，所以在回车与点击
+         搜索键时会先 ensureAudio() 预热一次，异步回调里直接 beep() */
+      var actx = null;
+      function ensureAudio() {
+        try {
+          var AC = window.AudioContext || window.webkitAudioContext;
+          if (!AC) return null;
+          if (!actx) actx = new AC();
+          if (actx.state === 'suspended') actx.resume();
+          return actx;
+        } catch (e) { return null; }
+      }
+      function beep(freqs, gain) {
+        var ac = ensureAudio();
+        if (!ac || ac.state !== 'running') return;
+        var t0 = ac.currentTime + 0.01;
+        freqs.forEach(function (f, i) {
+          var o = ac.createOscillator();
+          var g = ac.createGain();
+          var t = t0 + i * 0.085;
+          o.type = 'triangle';
+          o.frequency.setValueAtTime(f, t);
+          g.gain.setValueAtTime(0.0001, t);
+          g.gain.exponentialRampToValueAtTime(gain || 0.05, t + 0.012);
+          g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
+          o.connect(g);
+          g.connect(ac.destination);
+          o.start(t);
+          o.stop(t + 0.18);
+        });
+      }
+
+      /* 命中排序：同系列按标题编号升序（01 → 02 → …），无编号的沉到最后。
+         终端紧凑列表与右栏清单共用这一份顺序，索引 / 手记两页表现一致。 */
+      function hitGroup(title, url) {
+        /* 优先认 slug 里的 -NN-（hadoop-06-version-lines），标题里的 3.5 之类不会干扰 */
+        var slug = String(url || '').replace(/[?#].*$/, '').replace(/\/+$/, '').split('/').pop() || '';
+        var m = /^(.*?)-(\d{1,3})-/.exec(slug);
+        if (m) return { key: m[1].toLowerCase(), no: parseInt(m[2], 10) };
+        m = /^(.*?)-(\d{1,3})$/.exec(slug);
+        if (m) return { key: m[1].toLowerCase(), no: parseInt(m[2], 10) };
+        /* 退化：标题里的编号 */
+        m = /^(.*?)(\d{1,3})(?!.*\d)/.exec(String(title || ''));
+        if (!m) return null;
+        return { key: m[1].replace(/[\s\-_.:：·]+$/, '').toLowerCase(), no: parseInt(m[2], 10) };
+      }
+      function sortHits(list) {
+        var order = {}, seq = 0;
+        list.forEach(function (h) {
+          var g = hitGroup(h.t, h.u);
+          if (g) {
+            if (!(g.key in order)) order[g.key] = seq++;
+            h.__g = order[g.key];
+          } else {
+            h.__g = null;
+          }
+          h.__n = g ? g.no : 0;
+        });
+        return list.slice().sort(function (a, b) {
+          if (a.__g === null && b.__g === null) return 0;
+          if (a.__g === null) return 1;
+          if (b.__g === null) return -1;
+          if (a.__g !== b.__g) return a.__g - b.__g;
+          return a.__n - b.__n;
+        });
+      }
+
       function doSearch(q) {
+        /* 无论从哪个入口进来（含页内阅读器打开的文章 / 秘境主人等无结果容器的页面），
+           搜索都回到索引页的展示方式：关掉阅读器，结果铺到右栏 */
+        if (window.StarmapReader && window.StarmapReader.isOpen && window.StarmapReader.isOpen()) {
+          try { window.StarmapReader.close(); } catch (e) {}
+        }
+        var readingMain = document.querySelector('.starmap-main.is-reading');
+        if (readingMain) readingMain.classList.remove('is-reading');
+        var canPaint = !!(document.getElementById('feedBody') || document.getElementById('archFeedBody'));
+        if (!canPaint) {
+          location.href = '/tags/?q=' + encodeURIComponent(q);
+          return;
+        }
         gen++;                        /* 掐断在途的待命打字与旧循环 */
         busy = true;
         mode = 'search';
@@ -3354,17 +3434,18 @@ if (typeof particlesJS === "undefined") {
           });
           if (!hits.length) {
             push('<span class="t-err">0 hits · 换个词试试，如 redis / netty / jvm</span>');
+            beep([420], 0.04);           /* 未命中：单声低音，跟命中区分开 */
             resetHint();
             setIdle();
             flag.textContent = 'MISS';
             return;
           }
           /* 命中清单直接铺到右栏数据流；终端里同时给一份紧凑列表 */
+          hits = sortHits(hits);
           var toFeed = (window.StarmapTagSwap && window.StarmapTagSwap.openList)
             ? window.StarmapTagSwap.openList('搜索 · ' + q, hits.slice(0, 80))
             : false;
-          push('<span class="t-hit">' + hits.length + ' hits</span>' +
-            (toFeed ? '<span class="t-dim"> · 右栏已展开</span>' : ''));
+          beep([880, 1320], 0.05);
           var listHtml = '<div class="t-hit-list">';
           hits.slice(0, 5).forEach(function (h, i) {
             listHtml += '<a class="t-hit-list-item" data-swap-item="1" href="' + esc(h.u) + '">' +
@@ -3375,6 +3456,9 @@ if (typeof particlesJS === "undefined") {
           });
           listHtml += '</div>';
           push(listHtml);
+          /* 命中提示放在列表后面，读完列表再看统计 */
+          push('<span class="t-hit t-cue">hits ' + hits.length + ' 条</span>' +
+            (toFeed ? '<span class="t-dim t-cue"> · 内容详情右栏已展开</span>' : ''));
           resetHint();
           setIdle();                    /* 结果留在屏上，不自动恢复打字 */
           flag.textContent = hits.length + ' HITS';
@@ -3416,6 +3500,7 @@ if (typeof particlesJS === "undefined") {
       input.addEventListener('keydown', function (e) {
         if (e.key === 'Escape') { resetTerm(); input.blur(); return; }
         if (e.key !== 'Enter' || e.isComposing) return;  /* 输入法选词的回车不触发搜索 */
+        ensureAudio();                                   /* 手势里预热，提示音才允许出声 */
         submit();
       });
 
@@ -3440,6 +3525,7 @@ if (typeof particlesJS === "undefined") {
       var go = document.getElementById('sbTermGo');
       if (go) {
         go.addEventListener('click', function () {
+          ensureAudio();
           input.focus();
           submit();
         });
@@ -3475,6 +3561,21 @@ if (typeof particlesJS === "undefined") {
         if (paused && seqTimer) { clearTimeout(seqTimer); seqTimer = null; }
         if (!paused && !busy && !seqTimer) runIdle();
       });
+
+      /* 外部页跳过来的搜索词：/tags/?q=xxx 落地即自动执行一次，随后清掉参数 */
+      window.StarmapTermSearch = function (q) {
+        if (!q) return;
+        if (input) input.value = q;
+        placeCaret();
+        doSearch(q);
+      };
+      (function bootQuery() {
+        var q = '';
+        try { q = new URLSearchParams(location.search).get('q') || ''; } catch (e) { q = ''; }
+        if (!q) return;
+        try { history.replaceState(null, '', location.pathname + location.hash); } catch (e) {}
+        window.setTimeout(function () { window.StarmapTermSearch(q); }, 260);
+      })();
 
       runIdle();
     })();
@@ -3520,7 +3621,7 @@ if (typeof particlesJS === "undefined") {
           <div class="dock-side">
             <div class="dock-qr">
               <em>WECHAT · 微信</em>
-              <img src="/images/wechat-qr.png" alt="微信二维码">
+              <img loading="lazy" decoding="async" src="/images/wechat-qr.png" alt="微信二维码">
               <span class="dock-qr-tip">扫码添加，备注「来自时空秘境」</span>
             </div>
           </div>
@@ -3596,21 +3697,21 @@ if (typeof particlesJS === "undefined") {
               <span class="dock-hero-halo" aria-hidden="true"></span>
               <span class="dock-hero-ring dock-hero-ring-a" aria-hidden="true"></span>
               <span class="dock-hero-ring dock-hero-ring-b" aria-hidden="true"></span>
-              <img src="/images/donate-boy.png" alt="感谢支持">
+              <img loading="lazy" decoding="async" src="/images/donate-boy.png" alt="感谢支持">
             </div>
             <em>THANKS FOR THE LIGHT</em>
             <span class="dock-hero-tip">愿每一次凌晨，都有人替你留一盏灯</span>
           </div>
           <div class="dock-pay">
             <div class="dock-qr dock-qr-row">
-              <img src="/images/alipay-qr.jpg" alt="支付宝收款码">
+              <img loading="lazy" decoding="async" src="/images/alipay-qr.jpg" alt="支付宝收款码">
               <div class="dock-qr-txt">
                 <b>支付宝 · 星途赞赏</b>
                 <span>请我喝一杯凌晨三点的咖啡</span>
               </div>
             </div>
             <div class="dock-qr dock-qr-row">
-              <img src="/images/wechat-pay-qr.jpg" alt="微信收款码">
+              <img loading="lazy" decoding="async" src="/images/wechat-pay-qr.jpg" alt="微信收款码">
               <div class="dock-qr-txt">
                 <b>微信 · 星河致谢</b>
                 <span>金额随意，心意已经收到</span>

@@ -47,11 +47,11 @@
   
   <link rel="stylesheet" href="/css/theme/base/post-layout.css">
   
-  <link rel="stylesheet" href="/css/theme/base/sidebar.css?v=20261205c">
+  <link rel="stylesheet" href="/css/theme/base/sidebar.css?v=20261207e">
   
   <link rel="stylesheet" href="/css/theme/base/post.css?v=20261204a">
   
-  <link rel="stylesheet" href="/css/theme/starmap/tags.css?v=20261204c">
+  <link rel="stylesheet" href="/css/theme/starmap/tags.css?v=20261207b">
   
   <link rel="stylesheet" href="/css/theme/media/star-reader.css?v=20261130a">
   
@@ -63,7 +63,7 @@
   
   <link rel="stylesheet" href="/css/theme/starmap/radar-view.css?v=20261203b">
   
-  <link rel="stylesheet" href="/css/theme/base/list-rainbow.css?v=20261204c">
+  <link rel="stylesheet" href="/css/theme/base/list-rainbow.css?v=20261207d">
   
   <!-- 全站代码高亮配色（One Dark Pro）：所有版面统一在最外层加载，任意入口进入都生效 -->
   <link rel="stylesheet" href="/css/code-table.css">
@@ -8785,7 +8785,87 @@ if (typeof particlesJS === "undefined") {
           .catch(function () { cb(null); });
       }
 
+      /* ---- 搜索完成提示音：WebAudio 现场合成两音，不加载任何音频文件 ----
+         浏览器要求 AudioContext 在用户手势里创建/恢复，所以在回车与点击
+         搜索键时会先 ensureAudio() 预热一次，异步回调里直接 beep() */
+      var actx = null;
+      function ensureAudio() {
+        try {
+          var AC = window.AudioContext || window.webkitAudioContext;
+          if (!AC) return null;
+          if (!actx) actx = new AC();
+          if (actx.state === 'suspended') actx.resume();
+          return actx;
+        } catch (e) { return null; }
+      }
+      function beep(freqs, gain) {
+        var ac = ensureAudio();
+        if (!ac || ac.state !== 'running') return;
+        var t0 = ac.currentTime + 0.01;
+        freqs.forEach(function (f, i) {
+          var o = ac.createOscillator();
+          var g = ac.createGain();
+          var t = t0 + i * 0.085;
+          o.type = 'triangle';
+          o.frequency.setValueAtTime(f, t);
+          g.gain.setValueAtTime(0.0001, t);
+          g.gain.exponentialRampToValueAtTime(gain || 0.05, t + 0.012);
+          g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
+          o.connect(g);
+          g.connect(ac.destination);
+          o.start(t);
+          o.stop(t + 0.18);
+        });
+      }
+
+      /* 命中排序：同系列按标题编号升序（01 → 02 → …），无编号的沉到最后。
+         终端紧凑列表与右栏清单共用这一份顺序，索引 / 手记两页表现一致。 */
+      function hitGroup(title, url) {
+        /* 优先认 slug 里的 -NN-（hadoop-06-version-lines），标题里的 3.5 之类不会干扰 */
+        var slug = String(url || '').replace(/[?#].*$/, '').replace(/\/+$/, '').split('/').pop() || '';
+        var m = /^(.*?)-(\d{1,3})-/.exec(slug);
+        if (m) return { key: m[1].toLowerCase(), no: parseInt(m[2], 10) };
+        m = /^(.*?)-(\d{1,3})$/.exec(slug);
+        if (m) return { key: m[1].toLowerCase(), no: parseInt(m[2], 10) };
+        /* 退化：标题里的编号 */
+        m = /^(.*?)(\d{1,3})(?!.*\d)/.exec(String(title || ''));
+        if (!m) return null;
+        return { key: m[1].replace(/[\s\-_.:：·]+$/, '').toLowerCase(), no: parseInt(m[2], 10) };
+      }
+      function sortHits(list) {
+        var order = {}, seq = 0;
+        list.forEach(function (h) {
+          var g = hitGroup(h.t, h.u);
+          if (g) {
+            if (!(g.key in order)) order[g.key] = seq++;
+            h.__g = order[g.key];
+          } else {
+            h.__g = null;
+          }
+          h.__n = g ? g.no : 0;
+        });
+        return list.slice().sort(function (a, b) {
+          if (a.__g === null && b.__g === null) return 0;
+          if (a.__g === null) return 1;
+          if (b.__g === null) return -1;
+          if (a.__g !== b.__g) return a.__g - b.__g;
+          return a.__n - b.__n;
+        });
+      }
+
       function doSearch(q) {
+        /* 无论从哪个入口进来（含页内阅读器打开的文章 / 秘境主人等无结果容器的页面），
+           搜索都回到索引页的展示方式：关掉阅读器，结果铺到右栏 */
+        if (window.StarmapReader && window.StarmapReader.isOpen && window.StarmapReader.isOpen()) {
+          try { window.StarmapReader.close(); } catch (e) {}
+        }
+        var readingMain = document.querySelector('.starmap-main.is-reading');
+        if (readingMain) readingMain.classList.remove('is-reading');
+        var canPaint = !!(document.getElementById('feedBody') || document.getElementById('archFeedBody'));
+        if (!canPaint) {
+          location.href = '/tags/?q=' + encodeURIComponent(q);
+          return;
+        }
         gen++;                        /* 掐断在途的待命打字与旧循环 */
         busy = true;
         mode = 'search';
@@ -8819,17 +8899,18 @@ if (typeof particlesJS === "undefined") {
           });
           if (!hits.length) {
             push('<span class="t-err">0 hits · 换个词试试，如 redis / netty / jvm</span>');
+            beep([420], 0.04);           /* 未命中：单声低音，跟命中区分开 */
             resetHint();
             setIdle();
             flag.textContent = 'MISS';
             return;
           }
           /* 命中清单直接铺到右栏数据流；终端里同时给一份紧凑列表 */
+          hits = sortHits(hits);
           var toFeed = (window.StarmapTagSwap && window.StarmapTagSwap.openList)
             ? window.StarmapTagSwap.openList('搜索 · ' + q, hits.slice(0, 80))
             : false;
-          push('<span class="t-hit">' + hits.length + ' hits</span>' +
-            (toFeed ? '<span class="t-dim"> · 右栏已展开</span>' : ''));
+          beep([880, 1320], 0.05);
           var listHtml = '<div class="t-hit-list">';
           hits.slice(0, 5).forEach(function (h, i) {
             listHtml += '<a class="t-hit-list-item" data-swap-item="1" href="' + esc(h.u) + '">' +
@@ -8840,6 +8921,9 @@ if (typeof particlesJS === "undefined") {
           });
           listHtml += '</div>';
           push(listHtml);
+          /* 命中提示放在列表后面，读完列表再看统计 */
+          push('<span class="t-hit t-cue">hits ' + hits.length + ' 条</span>' +
+            (toFeed ? '<span class="t-dim t-cue"> · 内容详情右栏已展开</span>' : ''));
           resetHint();
           setIdle();                    /* 结果留在屏上，不自动恢复打字 */
           flag.textContent = hits.length + ' HITS';
@@ -8881,6 +8965,7 @@ if (typeof particlesJS === "undefined") {
       input.addEventListener('keydown', function (e) {
         if (e.key === 'Escape') { resetTerm(); input.blur(); return; }
         if (e.key !== 'Enter' || e.isComposing) return;  /* 输入法选词的回车不触发搜索 */
+        ensureAudio();                                   /* 手势里预热，提示音才允许出声 */
         submit();
       });
 
@@ -8905,6 +8990,7 @@ if (typeof particlesJS === "undefined") {
       var go = document.getElementById('sbTermGo');
       if (go) {
         go.addEventListener('click', function () {
+          ensureAudio();
           input.focus();
           submit();
         });
@@ -8940,6 +9026,21 @@ if (typeof particlesJS === "undefined") {
         if (paused && seqTimer) { clearTimeout(seqTimer); seqTimer = null; }
         if (!paused && !busy && !seqTimer) runIdle();
       });
+
+      /* 外部页跳过来的搜索词：/tags/?q=xxx 落地即自动执行一次，随后清掉参数 */
+      window.StarmapTermSearch = function (q) {
+        if (!q) return;
+        if (input) input.value = q;
+        placeCaret();
+        doSearch(q);
+      };
+      (function bootQuery() {
+        var q = '';
+        try { q = new URLSearchParams(location.search).get('q') || ''; } catch (e) { q = ''; }
+        if (!q) return;
+        try { history.replaceState(null, '', location.pathname + location.hash); } catch (e) {}
+        window.setTimeout(function () { window.StarmapTermSearch(q); }, 260);
+      })();
 
       runIdle();
     })();
@@ -8985,7 +9086,7 @@ if (typeof particlesJS === "undefined") {
           <div class="dock-side">
             <div class="dock-qr">
               <em>WECHAT · 微信</em>
-              <img src="/images/wechat-qr.png" alt="微信二维码">
+              <img loading="lazy" decoding="async" src="/images/wechat-qr.png" alt="微信二维码">
               <span class="dock-qr-tip">扫码添加，备注「来自时空秘境」</span>
             </div>
           </div>
@@ -9061,21 +9162,21 @@ if (typeof particlesJS === "undefined") {
               <span class="dock-hero-halo" aria-hidden="true"></span>
               <span class="dock-hero-ring dock-hero-ring-a" aria-hidden="true"></span>
               <span class="dock-hero-ring dock-hero-ring-b" aria-hidden="true"></span>
-              <img src="/images/donate-boy.png" alt="感谢支持">
+              <img loading="lazy" decoding="async" src="/images/donate-boy.png" alt="感谢支持">
             </div>
             <em>THANKS FOR THE LIGHT</em>
             <span class="dock-hero-tip">愿每一次凌晨，都有人替你留一盏灯</span>
           </div>
           <div class="dock-pay">
             <div class="dock-qr dock-qr-row">
-              <img src="/images/alipay-qr.jpg" alt="支付宝收款码">
+              <img loading="lazy" decoding="async" src="/images/alipay-qr.jpg" alt="支付宝收款码">
               <div class="dock-qr-txt">
                 <b>支付宝 · 星途赞赏</b>
                 <span>请我喝一杯凌晨三点的咖啡</span>
               </div>
             </div>
             <div class="dock-qr dock-qr-row">
-              <img src="/images/wechat-pay-qr.jpg" alt="微信收款码">
+              <img loading="lazy" decoding="async" src="/images/wechat-pay-qr.jpg" alt="微信收款码">
               <div class="dock-qr-txt">
                 <b>微信 · 星河致谢</b>
                 <span>金额随意，心意已经收到</span>
@@ -9812,11 +9913,13 @@ window.StarmapReader = (function () {
           <!-- 右侧大面板：4 个子卡片 -->
           <!-- 右栏：只留信息日志，写法与星迹索引 / 秘境主人完全一致 -->
           <aside class="starmap-panel right-panel">
-            <div class="sub-card log-card">
+            <div class="sub-card log-card" id="archLogCard">
               <div class="panel-title">
                 <span class="panel-icon">●</span>
-                <span>信息日志 / LOG</span>
+                <span class="arch-log-title" id="archLogTitle">信息日志 / LOG</span>
+                <span class="arch-feed-count" id="archFeedCount" hidden></span>
                 <span class="log-panel-badge">LIVE</span>
+                <button type="button" class="arch-feed-back" id="archFeedBack" hidden>返回</button>
               </div>
               <div class="log-box">
                 <div class="log-scan-line"></div>
@@ -9999,6 +10102,7 @@ window.StarmapReader = (function () {
                   </div>
                 </div>
               </div>
+              <div class="feed-body arch-feed-body" id="archFeedBody" hidden></div>
             </div>
           </aside>
 
@@ -10077,10 +10181,146 @@ document.addEventListener('DOMContentLoaded', function () {
 <!-- 星图实时脚本：外链（源文件 themes/butterfly/source/js/theme/starmap/starmap-live.js） -->
 <script src="/js/theme/starmap/starmap-live.js"></script>
 <script src="/js/theme/starmap/blinds.js?v=20261203w"></script>
-<script src="/js/theme/starmap/tag-swap.js?v=20261203e"></script>
+<script src="/js/theme/starmap/tag-swap.js?v=20261207g"></script>
+<!-- 星图手记：搜索命中就地替换右栏「信息日志」（与星迹索引右栏同一套列表），返回后原日志恢复 -->
+<style>
+  .archive-main .right-panel .log-box[hidden],
+  .archive-main .right-panel .arch-feed-body[hidden],
+  .archive-main .right-panel .arch-feed-count[hidden],
+  .archive-main .right-panel .arch-feed-back[hidden]{display:none!important}
+  .archive-main .right-panel .arch-log-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;letter-spacing:2px;color:#00eeff}
+  .archive-main .right-panel .arch-feed-count{font-size:10px;letter-spacing:.04em;color:#00eeffcc;font-variant-numeric:tabular-nums}
+  .archive-main .right-panel .arch-feed-back{appearance:none;border:1px solid rgba(0,238,255,.35);background:rgba(0,238,255,.08);color:#a9f6ff;font-size:10px;letter-spacing:.06em;line-height:1;padding:3px 7px;border-radius:4px;cursor:pointer}
+  .archive-main .right-panel .arch-feed-back:hover{background:rgba(0,238,255,.18)}
+  .archive-main .right-panel .arch-feed-body{flex:1 1 auto;min-height:0;max-height:clamp(220px,52vh,520px);overflow-y:auto;overflow-x:hidden;padding-right:2px}
+  .archive-main .right-panel .arch-feed-body .feed-item{display:grid;grid-template-columns:6px minmax(0,1fr) auto;align-items:center;gap:7px;padding:5px 10px;border-radius:10px;border:1px solid rgba(0,238,255,.25);background:rgba(0,40,80,.35);box-shadow:none;color:#cfe2f2;text-decoration:none;transition:background-color .18s ease,border-color .18s ease}
+  .archive-main .right-panel .arch-feed-body .feed-item + .feed-item{margin-top:6px}
+  .archive-main .right-panel .arch-feed-body .feed-item:hover,.archive-main .right-panel .arch-feed-body .feed-item:focus-visible{background:rgba(0,238,255,.10);border-color:rgba(0,238,255,.55)}
+  .archive-main .right-panel .arch-feed-body .feed-item{flex:0 0 auto}
+  .archive-main .right-panel .arch-feed-body .feed-dot{width:5px;height:5px;border-radius:50%;background:#00eeff;box-shadow:0 0 6px rgba(0,238,255,.7)}
+  .archive-main .right-panel .arch-feed-body .feed-item-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.5px;line-height:1.45;color:#cfe2f2}
+  .archive-main .right-panel .arch-feed-body .feed-item-date{font-size:9.5px;color:#6f8fa3;font-variant-numeric:tabular-nums;letter-spacing:.02em}
+</style>
+<script>
+(function () {
+  if (!window.StarmapTagSwap || window.StarmapTagSwap.__archiveFeed) return;
+  var MAX = 80;
+  var TITLE_DEFAULT = '信息日志 / LOG';
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
+    });
+  }
+  function parts() {
+    var card = document.getElementById('archLogCard');
+    return {
+      card: card,
+      box: card ? card.querySelector('.log-box') : null,
+      body: document.getElementById('archFeedBody'),
+      title: document.getElementById('archLogTitle'),
+      count: document.getElementById('archFeedCount'),
+      back: document.getElementById('archFeedBack')
+    };
+  }
+  /* 与星迹索引一致：右栏这张卡原地换内容 —— 标题、计数、返回，其余不动 */
+  function showList(title, hits) {
+    var p = parts();
+    if (!p.box || !p.body || !title || !hits || !hits.length) return false;
+    var html = '<div class="feed-list">';
+    hits.slice(0, MAX).forEach(function (h) {
+      html += '<a class="feed-item arch-feed-item" href="' + esc(h.u) + '">' +
+        '<span class="feed-dot"></span>' +
+        '<span class="feed-item-title tagswap-title">' + esc(h.t || h.u) + '</span>' +
+        '<span class="feed-item-date tagswap-date">' + esc(h.d || '') + '</span></a>';
+    });
+    html += '</div>';
+    /* 与星迹索引同一套百叶窗：先切容器，再让列表整块退场 / 进场 + 扫光 */
+    p.box.hidden = true;
+    p.body.hidden = false;
+    /* 结果要完整铺在右栏里：先把右栏撑到视口底部，够长就全显示，不够才内部滚动 */
+    /* 结果落在日志卡原有高度里：右栏四卡的比例不动，装不下就卡内滚动，绝不撑破被子卡遮挡 */
+    if (p.card) {
+      if (!p.card.dataset.baseH) p.card.dataset.baseH = String(Math.round(p.card.getBoundingClientRect().height));
+      p.card.style.display = 'flex';
+      p.card.style.flexDirection = 'column';
+      p.card.style.overflow = 'hidden';
+      p.card.style.height = p.card.dataset.baseH + 'px';
+    }
+    p.body.style.flex = '1 1 auto';
+    p.body.style.minHeight = '0';
+    p.body.style.maxHeight = 'none';
+    p.body.style.overflowY = 'auto';
+    var apply = function () {
+      p.body.innerHTML = html;
+      p.body.scrollTop = 0;
+    };
+    if (window.StarryBlinds && window.StarryBlinds.swap && p.body.animate) {
+      window.StarryBlinds.swap(p.body, apply);
+    } else {
+      apply();
+    }    if (p.title) p.title.textContent = title;
+    if (p.count) { p.count.textContent = hits.length + ' 篇'; p.count.hidden = false; }
+    if (p.back) p.back.hidden = false;
+    return true;
+  }
+  function showLog() {
+    var p = parts();
+    if (!p.box || !p.body) return;
+    var back = function () {
+      p.body.hidden = true;
+      p.body.innerHTML = '';
+      p.body.style.height = '';
+      p.body.style.flex = '';
+      p.body.style.minHeight = '';
+      p.body.style.maxHeight = '';
+      p.body.style.overflowY = '';
+      if (p.card) { p.card.style.display = ''; p.card.style.flexDirection = ''; p.card.style.overflow = ''; p.card.style.maxHeight = ''; p.card.style.height = ''; delete p.card.dataset.baseH; }
+      var panel = p.card && p.card.closest ? p.card.closest('.right-panel') : null;
+      if (panel) panel.style.minHeight = '';
+      p.box.hidden = false;
+      if (p.title) p.title.textContent = TITLE_DEFAULT;
+      if (p.count) { p.count.hidden = true; p.count.textContent = ''; }
+      if (p.back) p.back.hidden = true;
+    };
+    if (window.StarryBlinds && window.StarryBlinds.swap && p.body.animate) {
+      window.StarryBlinds.swap(p.body, back);
+    } else {
+      back();
+    }
+  }
+  /* 终端按回车后调这个入口，返回 true 才显示「右栏已展开」 */
+  window.StarmapTagSwap.openList = function (title, hits) {
+    return showList(title, hits);
+  };
+  document.addEventListener('click', function (e) {
+    var t = e.target;
+    if (!t || !t.closest) return;
+    if (t.closest('#archFeedBack')) {
+      e.preventDefault();
+      showLog();
+      return;
+    }
+    var a = t.closest('.arch-feed-item');
+    if (!a) return;
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    var url = a.getAttribute('href') || '';
+    if (window.StarmapReader && window.StarmapReader.open && url) {
+      e.preventDefault();
+      var ti = a.querySelector('.tagswap-title');
+      var dt = a.querySelector('.tagswap-date');
+      window.StarmapReader.open({
+        url: url,
+        title: ti ? ti.textContent : '',
+        meta: '搜索命中' + (dt && dt.textContent ? ' · ' + dt.textContent : '')
+      });
+    }
+  });
+  window.StarmapTagSwap.__archiveFeed = true;
+})();
+</script>
 <script src="/js/theme/starmap/log-actions.js?v=20261204a"></script>
 <!-- 星图雷达内核（阶段 1 + 2）：视图 A 时间引力奇点 -->
-<script src="/js/theme/starmap/radar-core.js"></script>
+<script src="/js/theme/starmap/radar-core.js?v=20261207a"></script>
 <script src="/js/theme/media/star-album.js"></script>
   <!--
   ============================================
@@ -10094,7 +10334,7 @@ document.addEventListener('DOMContentLoaded', function () {
   说明：独立页可用 front-matter 的 player: false 关闭
   ============================================
 -->
-<link rel="stylesheet" href="/css/theme/media/star-dock.css?v=20261203a">
+<link rel="stylesheet" href="/css/theme/media/star-dock.css?v=20261204a">
 <div id="starDock" class="star-dock" data-state="open" hidden>
   <div class="sd-panel" role="group" aria-label="星野电台">
     <div class="sd-top">
@@ -10123,6 +10363,16 @@ document.addEventListener('DOMContentLoaded', function () {
 
     <div class="sd-foot">
       <span class="sd-time">00:00 / 00:00</span>
+      <button type="button" class="sd-more sd-mode" data-mode="all" aria-pressed="false" aria-label="播放模式：列表循环" title="切换 列表循环 / 单曲循环">
+        <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+          <path d="M3 6.2A4 4 0 0 1 6.9 3H11" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+          <path d="M9.4 1.6 11.5 3 9.4 4.4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M13 9.8A4 4 0 0 1 9.1 13H5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+          <path d="M6.6 14.4 4.5 13 6.6 11.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+          <text class="sd-ico-one" x="8" y="9.4" text-anchor="middle" font-size="6.2" font-weight="700" fill="currentColor">1</text>
+        </svg>
+        <span class="sd-mode-txt">列表</span>
+      </button>
       <button type="button" class="sd-more" aria-expanded="false">曲单</button>
       <button type="button" class="sd-hide" aria-label="收起播放器">收起</button>
     </div>
@@ -10140,7 +10390,7 @@ document.addEventListener('DOMContentLoaded', function () {
     <span class="sd-eq" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
   </button>
 </div>
-<script defer src="/js/theme/media/star-dock.js?v=20261203a"></script>
+<script defer src="/js/theme/media/star-dock.js?v=20261204a"></script>
 
 </body>
 </html>

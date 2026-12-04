@@ -798,10 +798,10 @@
     if (!node) return;
     /* 真实点击 → 信息日志（节点这一层统一在这里写，两页都覆盖） */
     if (VIEW === 'timeline') {
-      logUser('锁定年份：' + node.id + '（' + node.value + ' 篇）');
+      logUser('锁定年份：' + node.id);
       focusTimeline(node);
     } else {
-      logUser('点击标签：' + node.id + '（' + node.value + ' 篇）');
+      logUser('点击标签：' + node.id);
       focusGraph(node);
     }
   }

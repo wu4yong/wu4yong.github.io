@@ -42,11 +42,11 @@
   
   <link rel="stylesheet" href="/css/theme/base/post-layout.css">
   
-  <link rel="stylesheet" href="/css/theme/base/sidebar.css?v=20261205c">
+  <link rel="stylesheet" href="/css/theme/base/sidebar.css?v=20261207e">
   
   <link rel="stylesheet" href="/css/theme/base/post.css?v=20261204a">
   
-  <link rel="stylesheet" href="/css/theme/base/list-rainbow.css?v=20261204c">
+  <link rel="stylesheet" href="/css/theme/base/list-rainbow.css?v=20261207d">
   
   <!-- 全站代码高亮配色（One Dark Pro）：所有版面统一在最外层加载，任意入口进入都生效 -->
   <link rel="stylesheet" href="/css/code-table.css">
@@ -3322,7 +3322,87 @@ if (typeof particlesJS === "undefined") {
           .catch(function () { cb(null); });
       }
 
+      /* ---- 搜索完成提示音：WebAudio 现场合成两音，不加载任何音频文件 ----
+         浏览器要求 AudioContext 在用户手势里创建/恢复，所以在回车与点击
+         搜索键时会先 ensureAudio() 预热一次，异步回调里直接 beep() */
+      var actx = null;
+      function ensureAudio() {
+        try {
+          var AC = window.AudioContext || window.webkitAudioContext;
+          if (!AC) return null;
+          if (!actx) actx = new AC();
+          if (actx.state === 'suspended') actx.resume();
+          return actx;
+        } catch (e) { return null; }
+      }
+      function beep(freqs, gain) {
+        var ac = ensureAudio();
+        if (!ac || ac.state !== 'running') return;
+        var t0 = ac.currentTime + 0.01;
+        freqs.forEach(function (f, i) {
+          var o = ac.createOscillator();
+          var g = ac.createGain();
+          var t = t0 + i * 0.085;
+          o.type = 'triangle';
+          o.frequency.setValueAtTime(f, t);
+          g.gain.setValueAtTime(0.0001, t);
+          g.gain.exponentialRampToValueAtTime(gain || 0.05, t + 0.012);
+          g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
+          o.connect(g);
+          g.connect(ac.destination);
+          o.start(t);
+          o.stop(t + 0.18);
+        });
+      }
+
+      /* 命中排序：同系列按标题编号升序（01 → 02 → …），无编号的沉到最后。
+         终端紧凑列表与右栏清单共用这一份顺序，索引 / 手记两页表现一致。 */
+      function hitGroup(title, url) {
+        /* 优先认 slug 里的 -NN-（hadoop-06-version-lines），标题里的 3.5 之类不会干扰 */
+        var slug = String(url || '').replace(/[?#].*$/, '').replace(/\/+$/, '').split('/').pop() || '';
+        var m = /^(.*?)-(\d{1,3})-/.exec(slug);
+        if (m) return { key: m[1].toLowerCase(), no: parseInt(m[2], 10) };
+        m = /^(.*?)-(\d{1,3})$/.exec(slug);
+        if (m) return { key: m[1].toLowerCase(), no: parseInt(m[2], 10) };
+        /* 退化：标题里的编号 */
+        m = /^(.*?)(\d{1,3})(?!.*\d)/.exec(String(title || ''));
+        if (!m) return null;
+        return { key: m[1].replace(/[\s\-_.:：·]+$/, '').toLowerCase(), no: parseInt(m[2], 10) };
+      }
+      function sortHits(list) {
+        var order = {}, seq = 0;
+        list.forEach(function (h) {
+          var g = hitGroup(h.t, h.u);
+          if (g) {
+            if (!(g.key in order)) order[g.key] = seq++;
+            h.__g = order[g.key];
+          } else {
+            h.__g = null;
+          }
+          h.__n = g ? g.no : 0;
+        });
+        return list.slice().sort(function (a, b) {
+          if (a.__g === null && b.__g === null) return 0;
+          if (a.__g === null) return 1;
+          if (b.__g === null) return -1;
+          if (a.__g !== b.__g) return a.__g - b.__g;
+          return a.__n - b.__n;
+        });
+      }
+
       function doSearch(q) {
+        /* 无论从哪个入口进来（含页内阅读器打开的文章 / 秘境主人等无结果容器的页面），
+           搜索都回到索引页的展示方式：关掉阅读器，结果铺到右栏 */
+        if (window.StarmapReader && window.StarmapReader.isOpen && window.StarmapReader.isOpen()) {
+          try { window.StarmapReader.close(); } catch (e) {}
+        }
+        var readingMain = document.querySelector('.starmap-main.is-reading');
+        if (readingMain) readingMain.classList.remove('is-reading');
+        var canPaint = !!(document.getElementById('feedBody') || document.getElementById('archFeedBody'));
+        if (!canPaint) {
+          location.href = '/tags/?q=' + encodeURIComponent(q);
+          return;
+        }
         gen++;                        /* 掐断在途的待命打字与旧循环 */
         busy = true;
         mode = 'search';
@@ -3356,17 +3436,18 @@ if (typeof particlesJS === "undefined") {
           });
           if (!hits.length) {
             push('<span class="t-err">0 hits · 换个词试试，如 redis / netty / jvm</span>');
+            beep([420], 0.04);           /* 未命中：单声低音，跟命中区分开 */
             resetHint();
             setIdle();
             flag.textContent = 'MISS';
             return;
           }
           /* 命中清单直接铺到右栏数据流；终端里同时给一份紧凑列表 */
+          hits = sortHits(hits);
           var toFeed = (window.StarmapTagSwap && window.StarmapTagSwap.openList)
             ? window.StarmapTagSwap.openList('搜索 · ' + q, hits.slice(0, 80))
             : false;
-          push('<span class="t-hit">' + hits.length + ' hits</span>' +
-            (toFeed ? '<span class="t-dim"> · 右栏已展开</span>' : ''));
+          beep([880, 1320], 0.05);
           var listHtml = '<div class="t-hit-list">';
           hits.slice(0, 5).forEach(function (h, i) {
             listHtml += '<a class="t-hit-list-item" data-swap-item="1" href="' + esc(h.u) + '">' +
@@ -3377,6 +3458,9 @@ if (typeof particlesJS === "undefined") {
           });
           listHtml += '</div>';
           push(listHtml);
+          /* 命中提示放在列表后面，读完列表再看统计 */
+          push('<span class="t-hit t-cue">hits ' + hits.length + ' 条</span>' +
+            (toFeed ? '<span class="t-dim t-cue"> · 内容详情右栏已展开</span>' : ''));
           resetHint();
           setIdle();                    /* 结果留在屏上，不自动恢复打字 */
           flag.textContent = hits.length + ' HITS';
@@ -3418,6 +3502,7 @@ if (typeof particlesJS === "undefined") {
       input.addEventListener('keydown', function (e) {
         if (e.key === 'Escape') { resetTerm(); input.blur(); return; }
         if (e.key !== 'Enter' || e.isComposing) return;  /* 输入法选词的回车不触发搜索 */
+        ensureAudio();                                   /* 手势里预热，提示音才允许出声 */
         submit();
       });
 
@@ -3442,6 +3527,7 @@ if (typeof particlesJS === "undefined") {
       var go = document.getElementById('sbTermGo');
       if (go) {
         go.addEventListener('click', function () {
+          ensureAudio();
           input.focus();
           submit();
         });
@@ -3477,6 +3563,21 @@ if (typeof particlesJS === "undefined") {
         if (paused && seqTimer) { clearTimeout(seqTimer); seqTimer = null; }
         if (!paused && !busy && !seqTimer) runIdle();
       });
+
+      /* 外部页跳过来的搜索词：/tags/?q=xxx 落地即自动执行一次，随后清掉参数 */
+      window.StarmapTermSearch = function (q) {
+        if (!q) return;
+        if (input) input.value = q;
+        placeCaret();
+        doSearch(q);
+      };
+      (function bootQuery() {
+        var q = '';
+        try { q = new URLSearchParams(location.search).get('q') || ''; } catch (e) { q = ''; }
+        if (!q) return;
+        try { history.replaceState(null, '', location.pathname + location.hash); } catch (e) {}
+        window.setTimeout(function () { window.StarmapTermSearch(q); }, 260);
+      })();
 
       runIdle();
     })();
@@ -3522,7 +3623,7 @@ if (typeof particlesJS === "undefined") {
           <div class="dock-side">
             <div class="dock-qr">
               <em>WECHAT · 微信</em>
-              <img src="/images/wechat-qr.png" alt="微信二维码">
+              <img loading="lazy" decoding="async" src="/images/wechat-qr.png" alt="微信二维码">
               <span class="dock-qr-tip">扫码添加，备注「来自时空秘境」</span>
             </div>
           </div>
@@ -3598,21 +3699,21 @@ if (typeof particlesJS === "undefined") {
               <span class="dock-hero-halo" aria-hidden="true"></span>
               <span class="dock-hero-ring dock-hero-ring-a" aria-hidden="true"></span>
               <span class="dock-hero-ring dock-hero-ring-b" aria-hidden="true"></span>
-              <img src="/images/donate-boy.png" alt="感谢支持">
+              <img loading="lazy" decoding="async" src="/images/donate-boy.png" alt="感谢支持">
             </div>
             <em>THANKS FOR THE LIGHT</em>
             <span class="dock-hero-tip">愿每一次凌晨，都有人替你留一盏灯</span>
           </div>
           <div class="dock-pay">
             <div class="dock-qr dock-qr-row">
-              <img src="/images/alipay-qr.jpg" alt="支付宝收款码">
+              <img loading="lazy" decoding="async" src="/images/alipay-qr.jpg" alt="支付宝收款码">
               <div class="dock-qr-txt">
                 <b>支付宝 · 星途赞赏</b>
                 <span>请我喝一杯凌晨三点的咖啡</span>
               </div>
             </div>
             <div class="dock-qr dock-qr-row">
-              <img src="/images/wechat-pay-qr.jpg" alt="微信收款码">
+              <img loading="lazy" decoding="async" src="/images/wechat-pay-qr.jpg" alt="微信收款码">
               <div class="dock-qr-txt">
                 <b>微信 · 星河致谢</b>
                 <span>金额随意，心意已经收到</span>
@@ -3665,11 +3766,11 @@ if (typeof particlesJS === "undefined") {
 <p>具体是什么意思呢？</p>
 <h3 id="LLM的幻觉"><a href="#LLM的幻觉" class="headerlink" title="LLM的幻觉"></a>LLM的幻觉</h3><p>举例来说，某保险公司开发了一个自己的智能客服，希望智能客服可以7*24小时在线，回答用户与自家的保险产品、条款、理赔有关的问题。</p>
 <p>但是，受限于知识局限性，LLM对这家保险公司的产品、理赔条款完全不知道，是没办法回答的。如果强行回答，只能说一本正经的胡说八道，也就是所谓的<strong>幻觉</strong>。</p>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/llmheima/4-1/rag-agent-01.webp" alt="rag-agent-01.webp"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/llmheima/4-1/rag-agent-01.webp" alt="rag-agent-01.webp"></p>
 <p>那么，怎么解决这个问题呢？</p>
 <h3 id="外挂知识库"><a href="#外挂知识库" class="headerlink" title="外挂知识库"></a>外挂知识库</h3><p>按照RAG的思想，我们可以把LLM不知道的知识作为提示词的一部分发送给他，这样LLM就可以根据提示词中的知识来回答用户问题了。</p>
 <p>例如：AI保险客服不知道保险合同条款，当用户提问时，我们可以把保险公司的所有保险条款和用户问题都作为提示词，一起给模型：</p>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/llmheima/4-1/rag-agent-02.webp" alt="rag-agent-02.webp"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/llmheima/4-1/rag-agent-02.webp" alt="rag-agent-02.webp"></p>
 <p>模型拿到了公司完整的保险条款文档，然后根据文档就可以回答用户问题了。</p>
 <p>怎么样，听起来是不是还不错？</p>
 <p>可惜，理想很丰满，现实很骨感。</p>
@@ -3695,7 +3796,7 @@ if (typeof particlesJS === "undefined") {
 <li>…</li>
 </ul>
 <p>按照上述规则将庞大保险知识库切分为小知识块，然后，当用户提问时，我们找到与之相关的知识块，拼入提示词即可：</p>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/llmheima/4-1/rag-agent-03.webp" alt="rag-agent-03.webp"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/llmheima/4-1/rag-agent-03.webp" alt="rag-agent-03.webp"></p>
 <p>好了，基于文档切分，只携带知识片段的思路，我们解决了之前的两个问题：</p>
 <ul>
 <li>知识片段体积小，不会超出上下文限制</li>
@@ -3730,14 +3831,14 @@ if (typeof particlesJS === "undefined") {
 <li><strong>欧氏距离</strong>（Euclidean distance ）：两点之间的直线距离。</li>
 <li><strong>点积</strong>（Dot product）：一个向量在另一个向量上的投影量</li>
 </ul>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/llmheima/4-1/rag-agent-04.webp" alt="rag-agent-04.webp"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/llmheima/4-1/rag-agent-04.webp" alt="rag-agent-04.webp"></p>
 <p>通常，两个向量之间<strong>距离越近</strong>，我们认为两个向量的<strong>相似度越高</strong>（距离值越小，相似度越高）</p>
 <p>所以，当我们<strong>把文本转为向量</strong>，就可以<strong>通过向量距离来判断文本的相似度</strong>了。</p>
 <p>现在，有不少的专门的<strong>向量模型</strong>，就可以实现将文本向量化。一个好的向量模型，就是要<strong>尽可能让文本含义相似的向量，在空间中距离更近</strong>：</p>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/llmheima/4-1/rag-agent-05.webp" alt="rag-agent-05.webp"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/llmheima/4-1/rag-agent-05.webp" alt="rag-agent-05.webp"></p>
 <p>例如，阿里云百炼平台就提供了很多用于知识检索的向量模型：</p>
 <p><a target="_blank" rel="noopener" href="https://bailian.console.aliyun.com/cn-beijing?tab=doc#/doc/?type=model&url=2842587">大模型服务平台百炼控制台</a></p>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/llmheima/4-1/rag-agent-06.webp" alt="rag-agent-06.webp"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/llmheima/4-1/rag-agent-06.webp" alt="rag-agent-06.webp"></p>
 <p>仅仅有向量模型还不够，假如知识切分后有成千上万的知识块（chunk），每一块都有自己的向量值，要在这么多知识块中找出与用户问题相关的向量，需要大量的计算，很麻烦。</p>
 <p>那么，我们该如何简单、高效的检索知识片段呢？</p>
 <h4 id="向量数据库"><a href="#向量数据库" class="headerlink" title="向量数据库"></a>向量数据库</h4><p>向量数据库的主要作用有两个：</p>
@@ -3787,7 +3888,7 @@ if (typeof particlesJS === "undefined") {
 </ol>
 </li>
 </ul>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/llmheima/4-1/rag-agent-07.webp" alt="rag-agent-07.webp"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/llmheima/4-1/rag-agent-07.webp" alt="rag-agent-07.webp"></p>
 <h4 id="LangChain的RAG组件"><a href="#LangChain的RAG组件" class="headerlink" title="LangChain的RAG组件"></a>LangChain的RAG组件</h4><p>LangChain为了简化RAG的开发，为我们提供了大量组件，满足RAG每一个流程的实现。</p>
 <p>主要的组件包括：</p>
 <ul>
@@ -3886,7 +3987,7 @@ llm <span class="token operator">=</span> init_chat_model<span class="token punc
 <p>文档中明明有相关信息，但是回答却没有，这就是说现在这个RAG系统在知识检索上存在问题。</p>
 <p>可见，LangChain尽管提供了组件能帮助我们快速搭建RAG系统，但要想开发出一个稳定、可靠的RAG系统，还有很多需要优化的地方。</p>
 <h2 id="构建知识库"><a href="#构建知识库" class="headerlink" title="构建知识库"></a>构建知识库</h2><p>知识库构建的完整流程如图：</p>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/llmheima/4-1/rag-agent-08.webp" alt="rag-agent-08.webp"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/llmheima/4-1/rag-agent-08.webp" alt="rag-agent-08.webp"></p>
 <p>主要包含4个步骤：</p>
 <ul>
 <li>文档加载</li>
@@ -4009,7 +4110,7 @@ docs <span class="token operator">=</span> loader<span class="token punctuation"
 <p>注册地址：<a target="_blank" rel="noopener" href="https://mineru.net/">https://mineru.net/</a></p>
 <p><a target="_blank" rel="noopener" href="https://mineru.net/">MinerU | 一站式 PDF 文档解析工具</a></p>
 <p>登录后，访问【<strong>API</strong>】页面，点击【<strong>API管理</strong>】菜单，然后点击【<strong>创建 Token</strong>】按钮，即可生成一个Token，它是你的访问凭证。</p>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/llmheima/4-1/rag-agent-09.webp" alt="rag-agent-09.webp"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/llmheima/4-1/rag-agent-09.webp" alt="rag-agent-09.webp"></p>
 <h5 id="配置TOKEN"><a href="#配置TOKEN" class="headerlink" title="配置TOKEN"></a>配置TOKEN</h5><p>为了使用方便，我们需要把刚刚注册TOKEN配置到项目的<code>.env</code>中，像这样：</p>
 <pre class="line-numbers language-python" data-language="python"><code class="language-python"><span class="token comment"># MinerU</span>
 MINERU_TOKEN<span class="token operator">=</span>sk<span class="token operator">-</span>your_mineru_token<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
@@ -4079,7 +4180,7 @@ result<span class="token punctuation">.</span>save_markdown<span class="token pu
 
 <p>MinerU不仅处理PDF是一把好手，它也能处理Html、ppt、pptx、doc、docx、xls、xlsx、图片等多种格式，理论上有这一种加载器就能满足99%的企业需求了。</p>
 <p>更何况还免费，真香！</p>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/llmheima/4-1/rag-agent-10.webp" alt="rag-agent-10.webp"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/llmheima/4-1/rag-agent-10.webp" alt="rag-agent-10.webp"></p>
 <h5 id="基于LangChain"><a href="#基于LangChain" class="headerlink" title="基于LangChain"></a><strong>基于LangChain</strong></h5><p>基于SDK方式虽然可以读取到图片，但输出格式只是普通文本。如果你的项目是基于LangChain，后续就需要我们自己把markdown封装为LangChain的Document.</p>
 <p>所以，如果你的PDF不包含图片，或者图片中不包含重要信息，完全可以直接使用MinerU官方提供的LangChain版本SDK，解析完成后直接得到LangChain的Document对象。</p>
 <p>首先，同样是安装依赖：</p>
@@ -4518,7 +4619,7 @@ vectors <span class="token operator">=</span> embeddings<span class="token punct
 <li>存储文档时，VectorStore会自动把文档转向量，写入向量数据库</li>
 <li>检索文档时，VectorStore会自动把用户问题转向量，再去向量数据库搜索</li>
 </ul>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/llmheima/4-1/rag-agent-11.webp" alt="rag-agent-11.webp"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/llmheima/4-1/rag-agent-11.webp" alt="rag-agent-11.webp"></p>
 <p>接下来，我们以<code>InMemoryVectorStore</code>为例讲解VectorStore的用法。</p>
 <h4 id="准备文档"><a href="#准备文档" class="headerlink" title="准备文档"></a>准备文档</h4><p>我们先准备好要存入向量库的文档：</p>
 <pre class="line-numbers language-python" data-language="python"><code class="language-python"><span class="token keyword">from</span> langchain_text_splitters <span class="token keyword">import</span> MarkdownHeaderTextSplitter
@@ -4711,16 +4812,16 @@ results <span class="token operator">=</span> vector_store<span class="token pun
 <h2 id="RAG-知识检索"><a href="#RAG-知识检索" class="headerlink" title="RAG 知识检索"></a>RAG 知识检索</h2><p>上节课我们学习了RAG的第一阶段：<strong>构建知识库</strong>。</p>
 <p>有了知识库，下一步就是<strong>知识检索</strong>了，要想办法找出与用户问题最相关的知识，发送给模型，生成增强答案，这就是所谓的RAG.</p>
 <h3 id="RAG-Agent架构"><a href="#RAG-Agent架构" class="headerlink" title="RAG Agent架构"></a>RAG Agent架构</h3><p>之前我们说过，RAG检索的基本流程是这样的：</p>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/llmheima/4-1/rag-agent-12.webp" alt="rag-agent-12.webp"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/llmheima/4-1/rag-agent-12.webp" alt="rag-agent-12.webp"></p>
 <p>简化一下，就是这样：</p>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/llmheima/4-1/rag-agent-13.webp" alt="rag-agent-13.webp"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/llmheima/4-1/rag-agent-13.webp" alt="rag-agent-13.webp"></p>
 <p>不难发现，RAG对话就是在<strong>每次调用模型前多了知识检索</strong>的步骤。</p>
 <p>不过，在实际开发中并不是每次回答用户问题都需要知识检索，用户打招呼、询问简单问题，都可以由模型直接回答。所以，RAG系统在设计时就有三种常见的架构方式。</p>
 <div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">架构</div><div class="grid-cell">介绍</div><div class="grid-cell">可控性</div><div class="grid-cell">拓展性</div><div class="grid-cell">延迟</div><div class="grid-cell">场景</div></div><div class="grid-row"><div class="grid-cell"><strong>2-Step RAG</strong></div><div class="grid-cell">每次调用模型前都做知识检索，流程简单、可控</div><div class="grid-cell">✅ High</div><div class="grid-cell">❌ Low</div><div class="grid-cell">⚡ Fast</div><div class="grid-cell">FAQs, 文档问答机器人</div></div><div class="grid-row"><div class="grid-cell"><strong>Agentic RAG</strong></div><div class="grid-cell">由LLM来思考何时进行知识检索</div><div class="grid-cell">❌ Low</div><div class="grid-cell">✅ High</div><div class="grid-cell">⏳ Variable</div><div class="grid-cell">绑定了很多工具的研究助手</div></div><div class="grid-row"><div class="grid-cell"><strong>Hybrid</strong></div><div class="grid-cell">结合两种方式的特点，并加入答案验证环节</div><div class="grid-cell">⚖️ Medium</div><div class="grid-cell">⚖️ Medium</div><div class="grid-cell">⏳ Variable</div><div class="grid-cell">对回答质量要求非常高的特殊领域</div></div></div>
 
 <p>接下来我们重点学习前两种架构。</p>
 <h3 id="2-Step-RAG"><a href="#2-Step-RAG" class="headerlink" title="2-Step RAG"></a>2-Step RAG</h3><p>2-Step架构非常简单，就是严格遵循RAG流程：</p>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/llmheima/4-1/rag-agent-14.webp" alt="rag-agent-14.webp"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/llmheima/4-1/rag-agent-14.webp" alt="rag-agent-14.webp"></p>
 <p>把RAG的流程固化为两步：</p>
 <ol>
 <li><strong>Retrieve</strong>：检索知识库，返回知识片段</li>
@@ -4825,7 +4926,7 @@ response <span class="token operator">=</span> agent<span class="token punctuati
 
 <p>可以发现，尽管是发送一个简单问候语：“你好”，RAG完整流程还是执行了，检索了大量文档回来，这完全是浪费时间和资源。</p>
 <h3 id="Agentic-RAG"><a href="#Agentic-RAG" class="headerlink" title="Agentic RAG"></a>Agentic RAG</h3><p>Agent自主决定<strong>何时检索、检索什么、用不用其他工具</strong>。实现方式就是将检索器包装为Tool，Agent可以自主判合适调用工具来获取文档，甚至是多次检索，多轮迭代。</p>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/llmheima/4-1/rag-agent-15.webp" alt="rag-agent-15.webp"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/llmheima/4-1/rag-agent-15.webp" alt="rag-agent-15.webp"></p>
 <p><strong>适用</strong>: 研究助手、复杂多步问答 —— 需要灵活组合多种能力的场景。</p>
 <p>优缺点如下：</p>
 <div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">✅ 好处</div><div class="grid-cell">⚠️ 缺点</div></div><div class="grid-row"><div class="grid-cell"><strong>只在需要时搜索</strong>—LLM可以处理问候、跟进和简单查询，而不会触发不必要的搜索。</div><div class="grid-cell"><strong>两次LLM调用</strong>——在执行搜索时，需要一个调用生成查询，另一个调用生成最终响应。</div></div><div class="grid-row"><div class="grid-cell"><strong>上下文搜索查询</strong> -通过将检索作为“查询”的工具，LLM可以根据会话上下文的自定义查询。</div><div class="grid-cell"><strong>可能失控</strong> - LLM可能在实际需要时跳过搜索，或者在不必要时发出额外的搜索。</div></div><div class="grid-row"><div class="grid-cell"><strong>允许多次搜索</strong> - LLM可以执行多个搜索来寻找答案。</div><div class="grid-cell"></div></div></div>
@@ -4956,7 +5057,7 @@ response <span class="token operator">=</span> agent<span class="token punctuati
   说明：独立页可用 front-matter 的 player: false 关闭
   ============================================
 -->
-<link rel="stylesheet" href="/css/theme/media/star-dock.css?v=20261203a">
+<link rel="stylesheet" href="/css/theme/media/star-dock.css?v=20261204a">
 <div id="starDock" class="star-dock" data-state="open" hidden>
   <div class="sd-panel" role="group" aria-label="星野电台">
     <div class="sd-top">
@@ -4985,6 +5086,16 @@ response <span class="token operator">=</span> agent<span class="token punctuati
 
     <div class="sd-foot">
       <span class="sd-time">00:00 / 00:00</span>
+      <button type="button" class="sd-more sd-mode" data-mode="all" aria-pressed="false" aria-label="播放模式：列表循环" title="切换 列表循环 / 单曲循环">
+        <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+          <path d="M3 6.2A4 4 0 0 1 6.9 3H11" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+          <path d="M9.4 1.6 11.5 3 9.4 4.4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M13 9.8A4 4 0 0 1 9.1 13H5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+          <path d="M6.6 14.4 4.5 13 6.6 11.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+          <text class="sd-ico-one" x="8" y="9.4" text-anchor="middle" font-size="6.2" font-weight="700" fill="currentColor">1</text>
+        </svg>
+        <span class="sd-mode-txt">列表</span>
+      </button>
       <button type="button" class="sd-more" aria-expanded="false">曲单</button>
       <button type="button" class="sd-hide" aria-label="收起播放器">收起</button>
     </div>
@@ -5002,7 +5113,7 @@ response <span class="token operator">=</span> agent<span class="token punctuati
     <span class="sd-eq" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
   </button>
 </div>
-<script defer src="/js/theme/media/star-dock.js?v=20261203a"></script>
+<script defer src="/js/theme/media/star-dock.js?v=20261204a"></script>
 
 
 

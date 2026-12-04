@@ -42,11 +42,11 @@
   
   <link rel="stylesheet" href="/css/theme/base/post-layout.css">
   
-  <link rel="stylesheet" href="/css/theme/base/sidebar.css?v=20261205c">
+  <link rel="stylesheet" href="/css/theme/base/sidebar.css?v=20261207e">
   
   <link rel="stylesheet" href="/css/theme/base/post.css?v=20261204a">
   
-  <link rel="stylesheet" href="/css/theme/base/list-rainbow.css?v=20261204c">
+  <link rel="stylesheet" href="/css/theme/base/list-rainbow.css?v=20261207d">
   
   <!-- 全站代码高亮配色（One Dark Pro）：所有版面统一在最外层加载，任意入口进入都生效 -->
   <link rel="stylesheet" href="/css/code-table.css">
@@ -3322,7 +3322,87 @@ if (typeof particlesJS === "undefined") {
           .catch(function () { cb(null); });
       }
 
+      /* ---- 搜索完成提示音：WebAudio 现场合成两音，不加载任何音频文件 ----
+         浏览器要求 AudioContext 在用户手势里创建/恢复，所以在回车与点击
+         搜索键时会先 ensureAudio() 预热一次，异步回调里直接 beep() */
+      var actx = null;
+      function ensureAudio() {
+        try {
+          var AC = window.AudioContext || window.webkitAudioContext;
+          if (!AC) return null;
+          if (!actx) actx = new AC();
+          if (actx.state === 'suspended') actx.resume();
+          return actx;
+        } catch (e) { return null; }
+      }
+      function beep(freqs, gain) {
+        var ac = ensureAudio();
+        if (!ac || ac.state !== 'running') return;
+        var t0 = ac.currentTime + 0.01;
+        freqs.forEach(function (f, i) {
+          var o = ac.createOscillator();
+          var g = ac.createGain();
+          var t = t0 + i * 0.085;
+          o.type = 'triangle';
+          o.frequency.setValueAtTime(f, t);
+          g.gain.setValueAtTime(0.0001, t);
+          g.gain.exponentialRampToValueAtTime(gain || 0.05, t + 0.012);
+          g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
+          o.connect(g);
+          g.connect(ac.destination);
+          o.start(t);
+          o.stop(t + 0.18);
+        });
+      }
+
+      /* 命中排序：同系列按标题编号升序（01 → 02 → …），无编号的沉到最后。
+         终端紧凑列表与右栏清单共用这一份顺序，索引 / 手记两页表现一致。 */
+      function hitGroup(title, url) {
+        /* 优先认 slug 里的 -NN-（hadoop-06-version-lines），标题里的 3.5 之类不会干扰 */
+        var slug = String(url || '').replace(/[?#].*$/, '').replace(/\/+$/, '').split('/').pop() || '';
+        var m = /^(.*?)-(\d{1,3})-/.exec(slug);
+        if (m) return { key: m[1].toLowerCase(), no: parseInt(m[2], 10) };
+        m = /^(.*?)-(\d{1,3})$/.exec(slug);
+        if (m) return { key: m[1].toLowerCase(), no: parseInt(m[2], 10) };
+        /* 退化：标题里的编号 */
+        m = /^(.*?)(\d{1,3})(?!.*\d)/.exec(String(title || ''));
+        if (!m) return null;
+        return { key: m[1].replace(/[\s\-_.:：·]+$/, '').toLowerCase(), no: parseInt(m[2], 10) };
+      }
+      function sortHits(list) {
+        var order = {}, seq = 0;
+        list.forEach(function (h) {
+          var g = hitGroup(h.t, h.u);
+          if (g) {
+            if (!(g.key in order)) order[g.key] = seq++;
+            h.__g = order[g.key];
+          } else {
+            h.__g = null;
+          }
+          h.__n = g ? g.no : 0;
+        });
+        return list.slice().sort(function (a, b) {
+          if (a.__g === null && b.__g === null) return 0;
+          if (a.__g === null) return 1;
+          if (b.__g === null) return -1;
+          if (a.__g !== b.__g) return a.__g - b.__g;
+          return a.__n - b.__n;
+        });
+      }
+
       function doSearch(q) {
+        /* 无论从哪个入口进来（含页内阅读器打开的文章 / 秘境主人等无结果容器的页面），
+           搜索都回到索引页的展示方式：关掉阅读器，结果铺到右栏 */
+        if (window.StarmapReader && window.StarmapReader.isOpen && window.StarmapReader.isOpen()) {
+          try { window.StarmapReader.close(); } catch (e) {}
+        }
+        var readingMain = document.querySelector('.starmap-main.is-reading');
+        if (readingMain) readingMain.classList.remove('is-reading');
+        var canPaint = !!(document.getElementById('feedBody') || document.getElementById('archFeedBody'));
+        if (!canPaint) {
+          location.href = '/tags/?q=' + encodeURIComponent(q);
+          return;
+        }
         gen++;                        /* 掐断在途的待命打字与旧循环 */
         busy = true;
         mode = 'search';
@@ -3356,17 +3436,18 @@ if (typeof particlesJS === "undefined") {
           });
           if (!hits.length) {
             push('<span class="t-err">0 hits · 换个词试试，如 redis / netty / jvm</span>');
+            beep([420], 0.04);           /* 未命中：单声低音，跟命中区分开 */
             resetHint();
             setIdle();
             flag.textContent = 'MISS';
             return;
           }
           /* 命中清单直接铺到右栏数据流；终端里同时给一份紧凑列表 */
+          hits = sortHits(hits);
           var toFeed = (window.StarmapTagSwap && window.StarmapTagSwap.openList)
             ? window.StarmapTagSwap.openList('搜索 · ' + q, hits.slice(0, 80))
             : false;
-          push('<span class="t-hit">' + hits.length + ' hits</span>' +
-            (toFeed ? '<span class="t-dim"> · 右栏已展开</span>' : ''));
+          beep([880, 1320], 0.05);
           var listHtml = '<div class="t-hit-list">';
           hits.slice(0, 5).forEach(function (h, i) {
             listHtml += '<a class="t-hit-list-item" data-swap-item="1" href="' + esc(h.u) + '">' +
@@ -3377,6 +3458,9 @@ if (typeof particlesJS === "undefined") {
           });
           listHtml += '</div>';
           push(listHtml);
+          /* 命中提示放在列表后面，读完列表再看统计 */
+          push('<span class="t-hit t-cue">hits ' + hits.length + ' 条</span>' +
+            (toFeed ? '<span class="t-dim t-cue"> · 内容详情右栏已展开</span>' : ''));
           resetHint();
           setIdle();                    /* 结果留在屏上，不自动恢复打字 */
           flag.textContent = hits.length + ' HITS';
@@ -3418,6 +3502,7 @@ if (typeof particlesJS === "undefined") {
       input.addEventListener('keydown', function (e) {
         if (e.key === 'Escape') { resetTerm(); input.blur(); return; }
         if (e.key !== 'Enter' || e.isComposing) return;  /* 输入法选词的回车不触发搜索 */
+        ensureAudio();                                   /* 手势里预热，提示音才允许出声 */
         submit();
       });
 
@@ -3442,6 +3527,7 @@ if (typeof particlesJS === "undefined") {
       var go = document.getElementById('sbTermGo');
       if (go) {
         go.addEventListener('click', function () {
+          ensureAudio();
           input.focus();
           submit();
         });
@@ -3477,6 +3563,21 @@ if (typeof particlesJS === "undefined") {
         if (paused && seqTimer) { clearTimeout(seqTimer); seqTimer = null; }
         if (!paused && !busy && !seqTimer) runIdle();
       });
+
+      /* 外部页跳过来的搜索词：/tags/?q=xxx 落地即自动执行一次，随后清掉参数 */
+      window.StarmapTermSearch = function (q) {
+        if (!q) return;
+        if (input) input.value = q;
+        placeCaret();
+        doSearch(q);
+      };
+      (function bootQuery() {
+        var q = '';
+        try { q = new URLSearchParams(location.search).get('q') || ''; } catch (e) { q = ''; }
+        if (!q) return;
+        try { history.replaceState(null, '', location.pathname + location.hash); } catch (e) {}
+        window.setTimeout(function () { window.StarmapTermSearch(q); }, 260);
+      })();
 
       runIdle();
     })();
@@ -3522,7 +3623,7 @@ if (typeof particlesJS === "undefined") {
           <div class="dock-side">
             <div class="dock-qr">
               <em>WECHAT · 微信</em>
-              <img src="/images/wechat-qr.png" alt="微信二维码">
+              <img loading="lazy" decoding="async" src="/images/wechat-qr.png" alt="微信二维码">
               <span class="dock-qr-tip">扫码添加，备注「来自时空秘境」</span>
             </div>
           </div>
@@ -3598,21 +3699,21 @@ if (typeof particlesJS === "undefined") {
               <span class="dock-hero-halo" aria-hidden="true"></span>
               <span class="dock-hero-ring dock-hero-ring-a" aria-hidden="true"></span>
               <span class="dock-hero-ring dock-hero-ring-b" aria-hidden="true"></span>
-              <img src="/images/donate-boy.png" alt="感谢支持">
+              <img loading="lazy" decoding="async" src="/images/donate-boy.png" alt="感谢支持">
             </div>
             <em>THANKS FOR THE LIGHT</em>
             <span class="dock-hero-tip">愿每一次凌晨，都有人替你留一盏灯</span>
           </div>
           <div class="dock-pay">
             <div class="dock-qr dock-qr-row">
-              <img src="/images/alipay-qr.jpg" alt="支付宝收款码">
+              <img loading="lazy" decoding="async" src="/images/alipay-qr.jpg" alt="支付宝收款码">
               <div class="dock-qr-txt">
                 <b>支付宝 · 星途赞赏</b>
                 <span>请我喝一杯凌晨三点的咖啡</span>
               </div>
             </div>
             <div class="dock-qr dock-qr-row">
-              <img src="/images/wechat-pay-qr.jpg" alt="微信收款码">
+              <img loading="lazy" decoding="async" src="/images/wechat-pay-qr.jpg" alt="微信收款码">
               <div class="dock-qr-txt">
                 <b>微信 · 星河致谢</b>
                 <span>金额随意，心意已经收到</span>
@@ -3664,14 +3765,14 @@ if (typeof particlesJS === "undefined") {
 <div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">象限</div><div class="grid-cell">含义</div><div class="grid-cell">策略</div></div><div class="grid-row"><div class="grid-cell"><strong>Q1</strong> — 重要且紧急</div><div class="grid-cell">必须立即处理</div><div class="grid-cell">立即处理</div></div><div class="grid-row"><div class="grid-cell"><strong>Q2</strong> — 重要不紧急</div><div class="grid-cell">预防性规划</div><div class="grid-cell">计划安排</div></div><div class="grid-row"><div class="grid-cell"><strong>Q3</strong> — 不重要但紧急</div><div class="grid-cell">可委托他人</div><div class="grid-cell">委派处理</div></div><div class="grid-row"><div class="grid-cell"><strong>Q4</strong> — 不重要不紧急</div><div class="grid-cell">尽量避免</div><div class="grid-cell">尽量避免</div></div></div>
 
 <p>每个象限独立展示自己的任务列表，未完成任务在上、已完成任务在下分组显示。</p>
-<h2 id=""><a href="#" class="headerlink" title=""></a><img src="https://wu4yong.github.io/starry-images/assets/img/web/vc-00-keydo-intro/img-01.webp" alt="home"></h2><h3 id="2-2-任务增删改查"><a href="#2-2-任务增删改查" class="headerlink" title="2.2 任务增删改查"></a>2.2 任务增删改查</h3><ul>
+<h2 id=""><a href="#" class="headerlink" title=""></a><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/web/vc-00-keydo-intro/img-01.webp" alt="home"></h2><h3 id="2-2-任务增删改查"><a href="#2-2-任务增删改查" class="headerlink" title="2.2 任务增删改查"></a>2.2 任务增删改查</h3><ul>
 <li><strong>创建任务</strong>：点击象限底部的 <code>+</code> 按钮，弹出表单对话框，支持标题（必填，≤64 字）、详情描述（可选，≤1000 字）、截止日期、时间、重复规则、角色关联</li>
 <li><strong>编辑任务</strong>：点击未完成任务卡片，弹出编辑对话框，支持修改所有字段</li>
 <li><strong>删除任务</strong>：右键菜单选择删除，支持乐观更新（立即从列表移除，失败自动回滚）</li>
 <li><strong>完成&#x2F;取消完成</strong>：点击复选框切换完成状态。取消完成不恢复重复规则</li>
 <li><strong>字符计数</strong>：标题和描述输入框实时显示字符计数，接近上限时颜色变为警告色，超出上限变为红色</li>
 </ul>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/web/vc-00-keydo-intro/img-02.webp" alt="create-task"><br><img src="https://wu4yong.github.io/starry-images/assets/img/web/vc-00-keydo-intro/img-03.webp" alt="delete-task"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/web/vc-00-keydo-intro/img-02.webp" alt="create-task"><br><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/web/vc-00-keydo-intro/img-03.webp" alt="delete-task"></p>
 <hr>
 <h3 id="2-3-拖拽排序与跨象限移动"><a href="#2-3-拖拽排序与跨象限移动" class="headerlink" title="2.3 拖拽排序与跨象限移动"></a>2.3 拖拽排序与跨象限移动</h3><ul>
 <li><strong>象限内排序</strong>：未完成任务支持拖拽排序，拖拽时显示「让位动画」，松手后重新计算 LexoRank 排序值</li>
@@ -3680,7 +3781,7 @@ if (typeof particlesJS === "undefined") {
 <li><strong>DragOverlay</strong>：拖拽时显示半透明任务卡片预览，随鼠标移动</li>
 <li><strong>乐观更新 + 回滚</strong>：拖拽操作即时更新 UI，API 失败时自动恢复到拖拽前状态</li>
 </ul>
-<h2 id="-1"><a href="#-1" class="headerlink" title=""></a><img src="https://wu4yong.github.io/starry-images/assets/img/web/vc-00-keydo-intro/img-04.webp" alt="drag-task"></h2><h3 id="2-4-人生角色管理"><a href="#2-4-人生角色管理" class="headerlink" title="2.4 人生角色管理"></a>2.4 人生角色管理</h3><p>每个用户最多创建 <strong>5 个人生角色</strong>（如「员工」「父亲」「开发者」「博主」），任务可以关联到某个角色。</p>
+<h2 id="-1"><a href="#-1" class="headerlink" title=""></a><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/web/vc-00-keydo-intro/img-04.webp" alt="drag-task"></h2><h3 id="2-4-人生角色管理"><a href="#2-4-人生角色管理" class="headerlink" title="2.4 人生角色管理"></a>2.4 人生角色管理</h3><p>每个用户最多创建 <strong>5 个人生角色</strong>（如「员工」「父亲」「开发者」「博主」），任务可以关联到某个角色。</p>
 <ul>
 <li><strong>角色属性</strong>：<ul>
 <li>名称（≤10 字，同用户下唯一）</li>
@@ -3694,7 +3795,7 @@ if (typeof particlesJS === "undefined") {
 <li><strong>删除角色</strong>：关联的任务 <code>roleId</code> 自动清空，聚焦状态自动清除</li>
 <li><strong>角色标签</strong>：任务卡片上显示对应角色的 emoji + 名称 + 主题色标签</li>
 </ul>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/web/vc-00-keydo-intro/img-05.webp" alt="role-manage"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/web/vc-00-keydo-intro/img-05.webp" alt="role-manage"></p>
 <hr>
 <h3 id="2-5-重复任务（循环任务）"><a href="#2-5-重复任务（循环任务）" class="headerlink" title="2.5 重复任务（循环任务）"></a>2.5 重复任务（循环任务）</h3><p>支持设置任务的重复规则，适用于每日打卡、每周例会、每月还款等场景。</p>
 <ul>
@@ -3707,13 +3808,13 @@ if (typeof particlesJS === "undefined") {
 <li><strong>完成行为</strong>：完成重复任务时，当前任务标记完成并清除重复字段，同时<strong>自动创建下一个实例</strong>（dueDate 根据规则计算）</li>
 <li><strong>新实例位置</strong>：自动创建的下一实例放置在象限未完成任务列表的<strong>顶部</strong></li>
 </ul>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/web/vc-00-keydo-intro/img-06.webp" alt="c-task"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/web/vc-00-keydo-intro/img-06.webp" alt="c-task"></p>
 <hr>
 <h3 id="2-6-用户认证系统"><a href="#2-6-用户认证系统" class="headerlink" title="2.6 用户认证系统"></a>2.6 用户认证系统</h3><ul>
 <li><strong>注册</strong>：用户名（3～20 字）+ 密码（6～20 字）+ 确认密码</li>
 <li><strong>登录</strong>：用户名 + 密码，返回 JWT Token</li>
 </ul>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/web/vc-00-keydo-intro/img-07.webp" alt="login"><br><img src="https://wu4yong.github.io/starry-images/assets/img/web/vc-00-keydo-intro/img-08.webp" alt="sign-in"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/web/vc-00-keydo-intro/img-07.webp" alt="login"><br><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/web/vc-00-keydo-intro/img-08.webp" alt="sign-in"></p>
 <h2 id="三、项目亮点"><a href="#三、项目亮点" class="headerlink" title="三、项目亮点"></a>三、项目亮点</h2><h3 id="3-1-Monorepo-项目架构"><a href="#3-1-Monorepo-项目架构" class="headerlink" title="3.1 Monorepo 项目架构"></a>3.1 Monorepo 项目架构</h3><blockquote>
 <p>KeyDo 的 Monorepo 架构并非简单的「把代码放一起」，而是通过两个共享包在前后端之间建立了<strong>类型安全的契约层</strong></p>
 </blockquote>
@@ -3758,7 +3859,7 @@ if (typeof particlesJS === "undefined") {
   说明：独立页可用 front-matter 的 player: false 关闭
   ============================================
 -->
-<link rel="stylesheet" href="/css/theme/media/star-dock.css?v=20261203a">
+<link rel="stylesheet" href="/css/theme/media/star-dock.css?v=20261204a">
 <div id="starDock" class="star-dock" data-state="open" hidden>
   <div class="sd-panel" role="group" aria-label="星野电台">
     <div class="sd-top">
@@ -3787,6 +3888,16 @@ if (typeof particlesJS === "undefined") {
 
     <div class="sd-foot">
       <span class="sd-time">00:00 / 00:00</span>
+      <button type="button" class="sd-more sd-mode" data-mode="all" aria-pressed="false" aria-label="播放模式：列表循环" title="切换 列表循环 / 单曲循环">
+        <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+          <path d="M3 6.2A4 4 0 0 1 6.9 3H11" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+          <path d="M9.4 1.6 11.5 3 9.4 4.4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M13 9.8A4 4 0 0 1 9.1 13H5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+          <path d="M6.6 14.4 4.5 13 6.6 11.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+          <text class="sd-ico-one" x="8" y="9.4" text-anchor="middle" font-size="6.2" font-weight="700" fill="currentColor">1</text>
+        </svg>
+        <span class="sd-mode-txt">列表</span>
+      </button>
       <button type="button" class="sd-more" aria-expanded="false">曲单</button>
       <button type="button" class="sd-hide" aria-label="收起播放器">收起</button>
     </div>
@@ -3804,7 +3915,7 @@ if (typeof particlesJS === "undefined") {
     <span class="sd-eq" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
   </button>
 </div>
-<script defer src="/js/theme/media/star-dock.js?v=20261203a"></script>
+<script defer src="/js/theme/media/star-dock.js?v=20261204a"></script>
 
 
 

@@ -87,6 +87,11 @@
       el.innerHTML = html;
       el.classList.add('is-tagswap');
       el.scrollTop = 0;
+      /* 结果铺到视口底部为止：够高就全显示，不够才在栏内滚动，绝不撑破右栏被裁掉 */
+      var top = el.getBoundingClientRect().top;
+      var avail = window.innerHeight - top - 26;
+      el.style.maxHeight = (avail > 240 ? avail : 240) + 'px';
+      el.style.overflowY = 'auto';
     };
     if (window.StarryBlinds) window.StarryBlinds.swap(el, apply);
     else apply();
@@ -101,6 +106,8 @@
       delete el.dataset.swapOrigin;
       el.classList.remove('is-tagswap');
       el.scrollTop = 0;
+      el.style.maxHeight = '';
+      el.style.overflowY = '';
       currentName = '';
       if (p.title && el.dataset.prevTitle) p.title.textContent = el.dataset.prevTitle;
       if (p.count && el.dataset.prevCount) p.count.textContent = el.dataset.prevCount;

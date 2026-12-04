@@ -42,11 +42,11 @@
   
   <link rel="stylesheet" href="/css/theme/base/post-layout.css">
   
-  <link rel="stylesheet" href="/css/theme/base/sidebar.css?v=20261205c">
+  <link rel="stylesheet" href="/css/theme/base/sidebar.css?v=20261207e">
   
   <link rel="stylesheet" href="/css/theme/base/post.css?v=20261204a">
   
-  <link rel="stylesheet" href="/css/theme/base/list-rainbow.css?v=20261204c">
+  <link rel="stylesheet" href="/css/theme/base/list-rainbow.css?v=20261207d">
   
   <!-- 全站代码高亮配色（One Dark Pro）：所有版面统一在最外层加载，任意入口进入都生效 -->
   <link rel="stylesheet" href="/css/code-table.css">
@@ -3322,7 +3322,87 @@ if (typeof particlesJS === "undefined") {
           .catch(function () { cb(null); });
       }
 
+      /* ---- 搜索完成提示音：WebAudio 现场合成两音，不加载任何音频文件 ----
+         浏览器要求 AudioContext 在用户手势里创建/恢复，所以在回车与点击
+         搜索键时会先 ensureAudio() 预热一次，异步回调里直接 beep() */
+      var actx = null;
+      function ensureAudio() {
+        try {
+          var AC = window.AudioContext || window.webkitAudioContext;
+          if (!AC) return null;
+          if (!actx) actx = new AC();
+          if (actx.state === 'suspended') actx.resume();
+          return actx;
+        } catch (e) { return null; }
+      }
+      function beep(freqs, gain) {
+        var ac = ensureAudio();
+        if (!ac || ac.state !== 'running') return;
+        var t0 = ac.currentTime + 0.01;
+        freqs.forEach(function (f, i) {
+          var o = ac.createOscillator();
+          var g = ac.createGain();
+          var t = t0 + i * 0.085;
+          o.type = 'triangle';
+          o.frequency.setValueAtTime(f, t);
+          g.gain.setValueAtTime(0.0001, t);
+          g.gain.exponentialRampToValueAtTime(gain || 0.05, t + 0.012);
+          g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
+          o.connect(g);
+          g.connect(ac.destination);
+          o.start(t);
+          o.stop(t + 0.18);
+        });
+      }
+
+      /* 命中排序：同系列按标题编号升序（01 → 02 → …），无编号的沉到最后。
+         终端紧凑列表与右栏清单共用这一份顺序，索引 / 手记两页表现一致。 */
+      function hitGroup(title, url) {
+        /* 优先认 slug 里的 -NN-（hadoop-06-version-lines），标题里的 3.5 之类不会干扰 */
+        var slug = String(url || '').replace(/[?#].*$/, '').replace(/\/+$/, '').split('/').pop() || '';
+        var m = /^(.*?)-(\d{1,3})-/.exec(slug);
+        if (m) return { key: m[1].toLowerCase(), no: parseInt(m[2], 10) };
+        m = /^(.*?)-(\d{1,3})$/.exec(slug);
+        if (m) return { key: m[1].toLowerCase(), no: parseInt(m[2], 10) };
+        /* 退化：标题里的编号 */
+        m = /^(.*?)(\d{1,3})(?!.*\d)/.exec(String(title || ''));
+        if (!m) return null;
+        return { key: m[1].replace(/[\s\-_.:：·]+$/, '').toLowerCase(), no: parseInt(m[2], 10) };
+      }
+      function sortHits(list) {
+        var order = {}, seq = 0;
+        list.forEach(function (h) {
+          var g = hitGroup(h.t, h.u);
+          if (g) {
+            if (!(g.key in order)) order[g.key] = seq++;
+            h.__g = order[g.key];
+          } else {
+            h.__g = null;
+          }
+          h.__n = g ? g.no : 0;
+        });
+        return list.slice().sort(function (a, b) {
+          if (a.__g === null && b.__g === null) return 0;
+          if (a.__g === null) return 1;
+          if (b.__g === null) return -1;
+          if (a.__g !== b.__g) return a.__g - b.__g;
+          return a.__n - b.__n;
+        });
+      }
+
       function doSearch(q) {
+        /* 无论从哪个入口进来（含页内阅读器打开的文章 / 秘境主人等无结果容器的页面），
+           搜索都回到索引页的展示方式：关掉阅读器，结果铺到右栏 */
+        if (window.StarmapReader && window.StarmapReader.isOpen && window.StarmapReader.isOpen()) {
+          try { window.StarmapReader.close(); } catch (e) {}
+        }
+        var readingMain = document.querySelector('.starmap-main.is-reading');
+        if (readingMain) readingMain.classList.remove('is-reading');
+        var canPaint = !!(document.getElementById('feedBody') || document.getElementById('archFeedBody'));
+        if (!canPaint) {
+          location.href = '/tags/?q=' + encodeURIComponent(q);
+          return;
+        }
         gen++;                        /* 掐断在途的待命打字与旧循环 */
         busy = true;
         mode = 'search';
@@ -3356,17 +3436,18 @@ if (typeof particlesJS === "undefined") {
           });
           if (!hits.length) {
             push('<span class="t-err">0 hits · 换个词试试，如 redis / netty / jvm</span>');
+            beep([420], 0.04);           /* 未命中：单声低音，跟命中区分开 */
             resetHint();
             setIdle();
             flag.textContent = 'MISS';
             return;
           }
           /* 命中清单直接铺到右栏数据流；终端里同时给一份紧凑列表 */
+          hits = sortHits(hits);
           var toFeed = (window.StarmapTagSwap && window.StarmapTagSwap.openList)
             ? window.StarmapTagSwap.openList('搜索 · ' + q, hits.slice(0, 80))
             : false;
-          push('<span class="t-hit">' + hits.length + ' hits</span>' +
-            (toFeed ? '<span class="t-dim"> · 右栏已展开</span>' : ''));
+          beep([880, 1320], 0.05);
           var listHtml = '<div class="t-hit-list">';
           hits.slice(0, 5).forEach(function (h, i) {
             listHtml += '<a class="t-hit-list-item" data-swap-item="1" href="' + esc(h.u) + '">' +
@@ -3377,6 +3458,9 @@ if (typeof particlesJS === "undefined") {
           });
           listHtml += '</div>';
           push(listHtml);
+          /* 命中提示放在列表后面，读完列表再看统计 */
+          push('<span class="t-hit t-cue">hits ' + hits.length + ' 条</span>' +
+            (toFeed ? '<span class="t-dim t-cue"> · 内容详情右栏已展开</span>' : ''));
           resetHint();
           setIdle();                    /* 结果留在屏上，不自动恢复打字 */
           flag.textContent = hits.length + ' HITS';
@@ -3418,6 +3502,7 @@ if (typeof particlesJS === "undefined") {
       input.addEventListener('keydown', function (e) {
         if (e.key === 'Escape') { resetTerm(); input.blur(); return; }
         if (e.key !== 'Enter' || e.isComposing) return;  /* 输入法选词的回车不触发搜索 */
+        ensureAudio();                                   /* 手势里预热，提示音才允许出声 */
         submit();
       });
 
@@ -3442,6 +3527,7 @@ if (typeof particlesJS === "undefined") {
       var go = document.getElementById('sbTermGo');
       if (go) {
         go.addEventListener('click', function () {
+          ensureAudio();
           input.focus();
           submit();
         });
@@ -3477,6 +3563,21 @@ if (typeof particlesJS === "undefined") {
         if (paused && seqTimer) { clearTimeout(seqTimer); seqTimer = null; }
         if (!paused && !busy && !seqTimer) runIdle();
       });
+
+      /* 外部页跳过来的搜索词：/tags/?q=xxx 落地即自动执行一次，随后清掉参数 */
+      window.StarmapTermSearch = function (q) {
+        if (!q) return;
+        if (input) input.value = q;
+        placeCaret();
+        doSearch(q);
+      };
+      (function bootQuery() {
+        var q = '';
+        try { q = new URLSearchParams(location.search).get('q') || ''; } catch (e) { q = ''; }
+        if (!q) return;
+        try { history.replaceState(null, '', location.pathname + location.hash); } catch (e) {}
+        window.setTimeout(function () { window.StarmapTermSearch(q); }, 260);
+      })();
 
       runIdle();
     })();
@@ -3522,7 +3623,7 @@ if (typeof particlesJS === "undefined") {
           <div class="dock-side">
             <div class="dock-qr">
               <em>WECHAT · 微信</em>
-              <img src="/images/wechat-qr.png" alt="微信二维码">
+              <img loading="lazy" decoding="async" src="/images/wechat-qr.png" alt="微信二维码">
               <span class="dock-qr-tip">扫码添加，备注「来自时空秘境」</span>
             </div>
           </div>
@@ -3598,21 +3699,21 @@ if (typeof particlesJS === "undefined") {
               <span class="dock-hero-halo" aria-hidden="true"></span>
               <span class="dock-hero-ring dock-hero-ring-a" aria-hidden="true"></span>
               <span class="dock-hero-ring dock-hero-ring-b" aria-hidden="true"></span>
-              <img src="/images/donate-boy.png" alt="感谢支持">
+              <img loading="lazy" decoding="async" src="/images/donate-boy.png" alt="感谢支持">
             </div>
             <em>THANKS FOR THE LIGHT</em>
             <span class="dock-hero-tip">愿每一次凌晨，都有人替你留一盏灯</span>
           </div>
           <div class="dock-pay">
             <div class="dock-qr dock-qr-row">
-              <img src="/images/alipay-qr.jpg" alt="支付宝收款码">
+              <img loading="lazy" decoding="async" src="/images/alipay-qr.jpg" alt="支付宝收款码">
               <div class="dock-qr-txt">
                 <b>支付宝 · 星途赞赏</b>
                 <span>请我喝一杯凌晨三点的咖啡</span>
               </div>
             </div>
             <div class="dock-qr dock-qr-row">
-              <img src="/images/wechat-pay-qr.jpg" alt="微信收款码">
+              <img loading="lazy" decoding="async" src="/images/wechat-pay-qr.jpg" alt="微信收款码">
               <div class="dock-qr-txt">
                 <b>微信 · 星河致谢</b>
                 <span>金额随意，心意已经收到</span>
@@ -3661,14 +3762,14 @@ if (typeof particlesJS === "undefined") {
 <p><a target="_blank" rel="noopener" href="https://docs.langchain.com/">Home - Docs by LangChain</a></p>
 <h3 id="架构体系"><a href="#架构体系" class="headerlink" title="架构体系"></a>架构体系</h3><p><strong>LangChain</strong>并不仅仅是一个框架，而是一整个智能体开发平台，包含很多不同的组件。</p>
 <p>其中，包含一系列开源的<strong>智能体</strong>（Agent）开发框架，而且兼容Python和TypeScript两种语言：</p>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/llmheima/2-1/langchain-core-01.webp" alt="langchain-core-01.webp"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/llmheima/2-1/langchain-core-01.webp" alt="langchain-core-01.webp"></p>
 <ul>
 <li>LangChain：用于快速构建智能体，可兼容任何模型提供商。</li>
 <li>LangGraph：从底层一步步控制智能体的构建，包括记忆（Memory）、人机协同（HITL）等</li>
 <li>Deep Agents：用于构建复杂的、处理多步骤的任务的智能体</li>
 </ul>
 <p>另外，LangChain还包含一套帮助人工智能团队利用实时生产数据进行<strong>持续测试和改进</strong>的平台，叫做LangSmith：</p>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/llmheima/2-1/langchain-core-02.webp" alt="langchain-core-02.webp"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/llmheima/2-1/langchain-core-02.webp" alt="langchain-core-02.webp"></p>
 <blockquote>
 <p>📌 总结：<br>LangChain是智能体开发平台，包含一套各种帮助开发、测试、评估智能体的框架。核心包括：</p>
 <ul>
@@ -3798,9 +3899,9 @@ response <span class="token operator">=</span> agent<span class="token punctuati
 <p>原本大模型不具备查询天气的能力，所以无法回答天气问题。但是，当我们提供了一个查询添加的Tool以后，它就能自动查询天气来回答问题，是不是很神奇。</p>
 <p>那么，Agent是如何做到的呢？</p>
 <p>传统的LLM应用都是一问一答的形式，模型只能根据自己的训练数据来回答，流程非常简单：</p>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/llmheima/2-1/langchain-core-03.webp" alt="langchain-core-03.webp"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/llmheima/2-1/langchain-core-03.webp" alt="langchain-core-03.webp"></p>
 <p>而智能体则可以调用工具与外界交互，获取实时信息，工作流程则要复杂很多，是这样的：</p>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/llmheima/2-1/langchain-core-04.webp" alt="langchain-core-04.webp"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/llmheima/2-1/langchain-core-04.webp" alt="langchain-core-04.webp"></p>
 <p>流程如下：</p>
 <ol>
 <li><p>用户提问（Input）：杭州今天天气如何？</p>
@@ -3820,14 +3921,14 @@ response <span class="token operator">=</span> agent<span class="token punctuati
 </ol>
 <p>那么，模型是如何知道工具的信息的呢？</p>
 <p>其实，在大模型提供的API接口中，有一个tools参数，描述了工具的详细信息：</p>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/llmheima/2-1/langchain-core-05.webp" alt="langchain-core-05.webp"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/llmheima/2-1/langchain-core-05.webp" alt="langchain-core-05.webp"></p>
 <p>所以，LangChain会帮助我们把tool的信息封装为此tool参数，与message一起发送给大模型，大模型就了解tool的详细信息，根据用户需求判断是否需要调用tool，需要调用哪个tool.</p>
 <p>那么问题来了，当大模型决定调用某个tool时，该如何调用呢？毕竟，tool是我们定义的，模型是没有调用能力的。</p>
 <p>模型确实不能直接调用tool，只能返回字符串。但是它可以把要调用的tool信息、参数信息都以Json格式返回：</p>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/llmheima/2-1/langchain-core-06.webp" alt="langchain-core-06.webp"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/llmheima/2-1/langchain-core-06.webp" alt="langchain-core-06.webp"></p>
 <p>这样一来，LangChain就会帮我们解析响应结果中的Function信息，也就是tool信息，就知道了要调用哪个函数，以及参数是什么了。LangChain就会执行该函数，再把得到的结果再次发送给大模型。</p>
 <p>具体的工作流程如图：</p>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/llmheima/2-1/langchain-core-07.webp" alt="langchain-core-07.webp"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/llmheima/2-1/langchain-core-07.webp" alt="langchain-core-07.webp"></p>
 <p>OK，弄明白了Agent的原理，我们不难发现，Agent中最重要的两个部分，就是：</p>
 <ul>
 <li>Model：负责推理分析、思考，相当于Agent的大脑</li>
@@ -3861,7 +3962,7 @@ response <span class="token operator">=</span> agent<span class="token punctuati
 <pre class="line-numbers language-bash" data-language="bash"><code class="language-bash">uv <span class="token function">add</span> langchain-deepseek<span aria-hidden="true" class="line-numbers-rows"><span></span></span></code></pre>
 <ul>
 <li><p><strong>然后</strong>，我们要确保在项目的**.env<strong>环境中配置好</strong>api_key**:</p>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/llmheima/2-1/langchain-core-08.webp" alt="langchain-core-08.webp"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/llmheima/2-1/langchain-core-08.webp" alt="langchain-core-08.webp"></p>
 </li>
 </ul>
 <pre class="line-numbers language-bash" data-language="bash"><code class="language-bash"><span class="token assign-left variable">DEEPSEEK_API_KEY</span><span class="token operator">=</span>sk-your_deepseek_key<span aria-hidden="true" class="line-numbers-rows"><span></span></span></code></pre>
@@ -3900,7 +4001,7 @@ model <span class="token operator">=</span> init_chat_model<span class="token pu
 <p>具体步骤如下：</p>
 <ul>
 <li><p><strong>首先</strong>，在.env中配置好<code>api_key</code>和<code>base_url</code>：</p>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/llmheima/2-1/langchain-core-09.webp" alt="langchain-core-09.webp"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/llmheima/2-1/langchain-core-09.webp" alt="langchain-core-09.webp"></p>
 </li>
 </ul>
 <pre class="line-numbers language-bash" data-language="bash"><code class="language-bash"><span class="token assign-left variable">DASHSCOPE_API_KEY</span><span class="token operator">=</span>sk-your_dashscope_key
@@ -4132,7 +4233,7 @@ response <span class="token operator">=</span> agent<span class="token punctuati
 <p>我们以qwen3.5-plus为例，演示向模型发送图片消息</p>
 <h4 id="在线图片"><a href="#在线图片" class="headerlink" title="在线图片"></a>在线图片</h4><p>首先，我们演示如何发送一个在线图片给模型，也就是指定模型的url地址。</p>
 <p>图片如下：</p>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/llmheima/2-1/langchain-core-10.webp" alt="langchain-core-10.webp"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/llmheima/2-1/langchain-core-10.webp" alt="langchain-core-10.webp"></p>
 <p>消息格式如下：</p>
 <pre class="line-numbers language-json" data-language="json"><code class="language-json"><span class="token punctuation">&#123;</span>
     <span class="token property">"role"</span><span class="token operator">:</span> <span class="token string">"user"</span><span class="token punctuation">,</span>
@@ -4548,7 +4649,7 @@ Current weather <span class="token keyword">in</span> 杭州 <span class="token 
 根据查询结果，杭州今天的天气是晴朗的。天气很好，适合外出活动！<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
 
 <p>流程图：</p>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/llmheima/2-1/langchain-core-11.webp" alt="langchain-core-11.webp"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/llmheima/2-1/langchain-core-11.webp" alt="langchain-core-11.webp"></p>
 <p>由此可见，所谓的工具，本质就是一个<strong>可调用的函数</strong>，要想让Agent知道有哪些工具可调用，该如何调用这些工具，就必须把这个函数的详细信息发送给模型。包括：</p>
 <ul>
 <li>函数名</li>
@@ -4688,7 +4789,7 @@ content: <span class="token punctuation">[</span>&#123;<span class="token string
 <span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
 
 <p>工作流程如图：</p>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/llmheima/2-1/langchain-core-12.webp" alt="langchain-core-12.webp"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/llmheima/2-1/langchain-core-12.webp" alt="langchain-core-12.webp"></p>
 <h3 id="预定义工具"><a href="#预定义工具" class="headerlink" title="预定义工具"></a>预定义工具</h3><p>LangChain中提供了很多预定义好的工具，方便我们使用，可使用的预定义工具列表可参考官网：</p>
 <p><a target="_blank" rel="noopener" href="https://docs.langchain.com/oss/python/integrations/tools">Tool integrations - Docs by LangChain</a></p>
 <p>例如，模型本身只能根据本身的训练数据回答问题，无法获取实时信息。但如果我们给它提供了web搜索的工具，那么你的Agent就如同具备了实时web搜索的能力，回答会更加准确。</p>
@@ -4698,11 +4799,11 @@ content: <span class="token punctuation">[</span>&#123;<span class="token string
 <p><a target="_blank" rel="noopener" href="https://docs.langchain.com/oss/python/integrations/tools/tavily_search">Tavily search integration - Docs by LangChain</a></p>
 <p>要使用这个工具，步骤如下：</p>
 <h4 id="注册账号"><a href="#注册账号" class="headerlink" title="注册账号"></a>注册账号</h4><p>首先，我们要在Tavily官网注册一个账号，可以选择邮箱注册，或者直接用google、github登录：</p>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/llmheima/2-1/langchain-core-13.webp" alt="langchain-core-13.webp"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/llmheima/2-1/langchain-core-13.webp" alt="langchain-core-13.webp"></p>
 <p>注册成功后，我们登录后台（<a target="_blank" rel="noopener" href="https://app.tavily.com/home">https://app.tavily.com/home</a>），即可看到一个默认的API_KEY：</p>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/llmheima/2-1/langchain-core-14.webp" alt="langchain-core-14.webp"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/llmheima/2-1/langchain-core-14.webp" alt="langchain-core-14.webp"></p>
 <h4 id="配置环境变量"><a href="#配置环境变量" class="headerlink" title="配置环境变量"></a>配置环境变量</h4><p>接下来，我们需要把这个KEY配置到我们的.env文件中：</p>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/llmheima/2-1/langchain-core-15.webp" alt="langchain-core-15.webp"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/llmheima/2-1/langchain-core-15.webp" alt="langchain-core-15.webp"></p>
 <h4 id="安装依赖"><a href="#安装依赖" class="headerlink" title="安装依赖"></a>安装依赖</h4><p>然后，我们需要安装langchain-tavily的依赖：</p>
 <pre class="line-numbers language-bash" data-language="bash"><code class="language-bash"><span class="token comment"># 使用uv的环境</span>
 uv <span class="token function">add</span> langchain-tavily<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
@@ -4866,7 +4967,7 @@ Reference(title='蒸蚌什么梗 - 抖音', url='https://www.douyin.com/search/%
 <li><strong>短期记忆</strong>：当前任务或会话的上下文（Working Memory 或 Session Memory）</li>
 <li><strong>长期记忆</strong>：跨任务或会话的<strong>经验与知识</strong>（Persistent Memory）</li>
 </ul>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/llmheima/2-1/langchain-core-16.webp" alt="langchain-core-16.webp"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/llmheima/2-1/langchain-core-16.webp" alt="langchain-core-16.webp"></p>
 <p>比如，一个公司数据分析的Agent。</p>
 <p>用户提出需求：</p>
 <blockquote>
@@ -4899,13 +5000,13 @@ Reference(title='蒸蚌什么梗 - 抖音', url='https://www.douyin.com/search/%
 <ul>
 <li>首先，LangChain把会话记忆（也就是Messages列表）记录为<strong>AgentState</strong>的一部分</li>
 </ul>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/llmheima/2-1/langchain-core-17.webp" alt="langchain-core-17.webp"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/llmheima/2-1/langchain-core-17.webp" alt="langchain-core-17.webp"></p>
 <ul>
 <li>AgentState通过<strong>Checkpointer</strong>对象来保存，每一次与AI的交互都会生成一个快照，记录为一个StateSnapshot，把同一会话的所有StateSnapshot组合在一起，就是完整的会话历史了。</li>
 <li>为了区分不同的会话记忆，不同会话需要设定各自的<code>thread_id</code>，相同会话则使用相同<code>thread_id</code></li>
 <li>向Agent发起会话时必须指定自己的<code>thread_id</code>以唤起对应的会话记忆</li>
 </ul>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/llmheima/2-1/langchain-core-18.webp" alt="langchain-core-18.webp"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/llmheima/2-1/langchain-core-18.webp" alt="langchain-core-18.webp"></p>
 <p>接下来，我们以LangChain提供的基于内存的Checkpointer为例来演示会话记忆。</p>
 <h4 id="InMemorySaver"><a href="#InMemorySaver" class="headerlink" title="InMemorySaver"></a>InMemorySaver</h4><p>具体步骤是这样的：</p>
 <ol>
@@ -4998,11 +5099,11 @@ agent <span class="token operator">=</span> create_agent<span class="token punct
 <h3 id="记忆管理策略"><a href="#记忆管理策略" class="headerlink" title="记忆管理策略"></a>记忆管理策略</h3><p>由于会话记忆要保存会话的历史，并且在调用LLM时携带历史消息列表。而当会话越来越长时，历史消息就可能超过LLM的上下文限制。例如，DeepSeek的上下文不能超过128K.</p>
 <p>一旦会话历史超过上下文窗口，就会出现上下文丢失的情况，从而导致丢失记忆。而且即便不丢失，太长的上下文容易让模型出现“注意力分散”问题，模型的响应速度、回答质量会大大降低。</p>
 <p>未来解决这一问题，通常有以下几种手段：</p>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/llmheima/2-1/langchain-core-19.webp" alt="langchain-core-19.webp"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/llmheima/2-1/langchain-core-19.webp" alt="langchain-core-19.webp"></p>
 <p>具体可参考官网：</p>
 <p><a target="_blank" rel="noopener" href="https://docs.langchain.com/oss/python/langchain/short-term-memory#common-patterns">Short-term memory - Docs by LangChain</a></p>
 <h4 id="修剪消息"><a href="#修剪消息" class="headerlink" title="修剪消息"></a>修剪消息</h4><p>修剪消息并不是真正的删除消息，在AgentState中的消息列表依然是完整的，只不过发送给LLM之前会进行修剪，只保留一部分消息。</p>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/llmheima/2-1/langchain-core-20.webp" alt="langchain-core-20.webp"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/llmheima/2-1/langchain-core-20.webp" alt="langchain-core-20.webp"></p>
 <p>具体示例参考：</p>
 <p><a target="_blank" rel="noopener" href="https://docs.langchain.com/oss/python/langchain/short-term-memory#trim-messages">Short-term memory - Docs by LangChain</a></p>
 <h4 id="删除消息"><a href="#删除消息" class="headerlink" title="删除消息"></a>删除消息</h4><p>删除消息与修剪不同：</p>
@@ -5015,7 +5116,7 @@ agent <span class="token operator">=</span> create_agent<span class="token punct
 <p><a target="_blank" rel="noopener" href="https://docs.langchain.com/oss/python/langchain/short-term-memory#delete-messages">Short-term memory - Docs by LangChain</a></p>
 <h4 id="总结消息"><a href="#总结消息" class="headerlink" title="总结消息"></a>总结消息</h4><p>不管是修剪还是删除，都会导致一部分消息丢失，从而丢失记忆。所以就有了第三种策略：<strong>总结消息（Summarize Messages）</strong></p>
 <p>它的思路很简单，就是把历史的消息利用大模型总结出摘要，然后把最新的消息拼接在一起作为新的消息列表发送给大模型，这样既不会超出模型的上下文窗口限制，还能尽量保留所有的记忆。</p>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/llmheima/2-1/langchain-core-21.webp" alt="langchain-core-21.webp"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/llmheima/2-1/langchain-core-21.webp" alt="langchain-core-21.webp"></p>
 <p>LangChain提供了总结消息的默认实现：<strong>SummarizationMiddleware</strong></p>
 <p>用法很简单：</p>
 <ol>
@@ -5117,7 +5218,7 @@ Here <span class="token keyword">is</span> a summary of the conversation to date
   说明：独立页可用 front-matter 的 player: false 关闭
   ============================================
 -->
-<link rel="stylesheet" href="/css/theme/media/star-dock.css?v=20261203a">
+<link rel="stylesheet" href="/css/theme/media/star-dock.css?v=20261204a">
 <div id="starDock" class="star-dock" data-state="open" hidden>
   <div class="sd-panel" role="group" aria-label="星野电台">
     <div class="sd-top">
@@ -5146,6 +5247,16 @@ Here <span class="token keyword">is</span> a summary of the conversation to date
 
     <div class="sd-foot">
       <span class="sd-time">00:00 / 00:00</span>
+      <button type="button" class="sd-more sd-mode" data-mode="all" aria-pressed="false" aria-label="播放模式：列表循环" title="切换 列表循环 / 单曲循环">
+        <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+          <path d="M3 6.2A4 4 0 0 1 6.9 3H11" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+          <path d="M9.4 1.6 11.5 3 9.4 4.4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M13 9.8A4 4 0 0 1 9.1 13H5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+          <path d="M6.6 14.4 4.5 13 6.6 11.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+          <text class="sd-ico-one" x="8" y="9.4" text-anchor="middle" font-size="6.2" font-weight="700" fill="currentColor">1</text>
+        </svg>
+        <span class="sd-mode-txt">列表</span>
+      </button>
       <button type="button" class="sd-more" aria-expanded="false">曲单</button>
       <button type="button" class="sd-hide" aria-label="收起播放器">收起</button>
     </div>
@@ -5163,7 +5274,7 @@ Here <span class="token keyword">is</span> a summary of the conversation to date
     <span class="sd-eq" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
   </button>
 </div>
-<script defer src="/js/theme/media/star-dock.js?v=20261203a"></script>
+<script defer src="/js/theme/media/star-dock.js?v=20261204a"></script>
 
 
 

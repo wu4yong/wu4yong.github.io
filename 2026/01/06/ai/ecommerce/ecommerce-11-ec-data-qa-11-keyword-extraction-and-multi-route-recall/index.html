@@ -42,11 +42,11 @@
   
   <link rel="stylesheet" href="/css/theme/base/post-layout.css">
   
-  <link rel="stylesheet" href="/css/theme/base/sidebar.css?v=20261205c">
+  <link rel="stylesheet" href="/css/theme/base/sidebar.css?v=20261207e">
   
   <link rel="stylesheet" href="/css/theme/base/post.css?v=20261204a">
   
-  <link rel="stylesheet" href="/css/theme/base/list-rainbow.css?v=20261204c">
+  <link rel="stylesheet" href="/css/theme/base/list-rainbow.css?v=20261207d">
   
   <!-- 全站代码高亮配色（One Dark Pro）：所有版面统一在最外层加载，任意入口进入都生效 -->
   <link rel="stylesheet" href="/css/code-table.css">
@@ -3322,7 +3322,87 @@ if (typeof particlesJS === "undefined") {
           .catch(function () { cb(null); });
       }
 
+      /* ---- 搜索完成提示音：WebAudio 现场合成两音，不加载任何音频文件 ----
+         浏览器要求 AudioContext 在用户手势里创建/恢复，所以在回车与点击
+         搜索键时会先 ensureAudio() 预热一次，异步回调里直接 beep() */
+      var actx = null;
+      function ensureAudio() {
+        try {
+          var AC = window.AudioContext || window.webkitAudioContext;
+          if (!AC) return null;
+          if (!actx) actx = new AC();
+          if (actx.state === 'suspended') actx.resume();
+          return actx;
+        } catch (e) { return null; }
+      }
+      function beep(freqs, gain) {
+        var ac = ensureAudio();
+        if (!ac || ac.state !== 'running') return;
+        var t0 = ac.currentTime + 0.01;
+        freqs.forEach(function (f, i) {
+          var o = ac.createOscillator();
+          var g = ac.createGain();
+          var t = t0 + i * 0.085;
+          o.type = 'triangle';
+          o.frequency.setValueAtTime(f, t);
+          g.gain.setValueAtTime(0.0001, t);
+          g.gain.exponentialRampToValueAtTime(gain || 0.05, t + 0.012);
+          g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
+          o.connect(g);
+          g.connect(ac.destination);
+          o.start(t);
+          o.stop(t + 0.18);
+        });
+      }
+
+      /* 命中排序：同系列按标题编号升序（01 → 02 → …），无编号的沉到最后。
+         终端紧凑列表与右栏清单共用这一份顺序，索引 / 手记两页表现一致。 */
+      function hitGroup(title, url) {
+        /* 优先认 slug 里的 -NN-（hadoop-06-version-lines），标题里的 3.5 之类不会干扰 */
+        var slug = String(url || '').replace(/[?#].*$/, '').replace(/\/+$/, '').split('/').pop() || '';
+        var m = /^(.*?)-(\d{1,3})-/.exec(slug);
+        if (m) return { key: m[1].toLowerCase(), no: parseInt(m[2], 10) };
+        m = /^(.*?)-(\d{1,3})$/.exec(slug);
+        if (m) return { key: m[1].toLowerCase(), no: parseInt(m[2], 10) };
+        /* 退化：标题里的编号 */
+        m = /^(.*?)(\d{1,3})(?!.*\d)/.exec(String(title || ''));
+        if (!m) return null;
+        return { key: m[1].replace(/[\s\-_.:：·]+$/, '').toLowerCase(), no: parseInt(m[2], 10) };
+      }
+      function sortHits(list) {
+        var order = {}, seq = 0;
+        list.forEach(function (h) {
+          var g = hitGroup(h.t, h.u);
+          if (g) {
+            if (!(g.key in order)) order[g.key] = seq++;
+            h.__g = order[g.key];
+          } else {
+            h.__g = null;
+          }
+          h.__n = g ? g.no : 0;
+        });
+        return list.slice().sort(function (a, b) {
+          if (a.__g === null && b.__g === null) return 0;
+          if (a.__g === null) return 1;
+          if (b.__g === null) return -1;
+          if (a.__g !== b.__g) return a.__g - b.__g;
+          return a.__n - b.__n;
+        });
+      }
+
       function doSearch(q) {
+        /* 无论从哪个入口进来（含页内阅读器打开的文章 / 秘境主人等无结果容器的页面），
+           搜索都回到索引页的展示方式：关掉阅读器，结果铺到右栏 */
+        if (window.StarmapReader && window.StarmapReader.isOpen && window.StarmapReader.isOpen()) {
+          try { window.StarmapReader.close(); } catch (e) {}
+        }
+        var readingMain = document.querySelector('.starmap-main.is-reading');
+        if (readingMain) readingMain.classList.remove('is-reading');
+        var canPaint = !!(document.getElementById('feedBody') || document.getElementById('archFeedBody'));
+        if (!canPaint) {
+          location.href = '/tags/?q=' + encodeURIComponent(q);
+          return;
+        }
         gen++;                        /* 掐断在途的待命打字与旧循环 */
         busy = true;
         mode = 'search';
@@ -3356,17 +3436,18 @@ if (typeof particlesJS === "undefined") {
           });
           if (!hits.length) {
             push('<span class="t-err">0 hits · 换个词试试，如 redis / netty / jvm</span>');
+            beep([420], 0.04);           /* 未命中：单声低音，跟命中区分开 */
             resetHint();
             setIdle();
             flag.textContent = 'MISS';
             return;
           }
           /* 命中清单直接铺到右栏数据流；终端里同时给一份紧凑列表 */
+          hits = sortHits(hits);
           var toFeed = (window.StarmapTagSwap && window.StarmapTagSwap.openList)
             ? window.StarmapTagSwap.openList('搜索 · ' + q, hits.slice(0, 80))
             : false;
-          push('<span class="t-hit">' + hits.length + ' hits</span>' +
-            (toFeed ? '<span class="t-dim"> · 右栏已展开</span>' : ''));
+          beep([880, 1320], 0.05);
           var listHtml = '<div class="t-hit-list">';
           hits.slice(0, 5).forEach(function (h, i) {
             listHtml += '<a class="t-hit-list-item" data-swap-item="1" href="' + esc(h.u) + '">' +
@@ -3377,6 +3458,9 @@ if (typeof particlesJS === "undefined") {
           });
           listHtml += '</div>';
           push(listHtml);
+          /* 命中提示放在列表后面，读完列表再看统计 */
+          push('<span class="t-hit t-cue">hits ' + hits.length + ' 条</span>' +
+            (toFeed ? '<span class="t-dim t-cue"> · 内容详情右栏已展开</span>' : ''));
           resetHint();
           setIdle();                    /* 结果留在屏上，不自动恢复打字 */
           flag.textContent = hits.length + ' HITS';
@@ -3418,6 +3502,7 @@ if (typeof particlesJS === "undefined") {
       input.addEventListener('keydown', function (e) {
         if (e.key === 'Escape') { resetTerm(); input.blur(); return; }
         if (e.key !== 'Enter' || e.isComposing) return;  /* 输入法选词的回车不触发搜索 */
+        ensureAudio();                                   /* 手势里预热，提示音才允许出声 */
         submit();
       });
 
@@ -3442,6 +3527,7 @@ if (typeof particlesJS === "undefined") {
       var go = document.getElementById('sbTermGo');
       if (go) {
         go.addEventListener('click', function () {
+          ensureAudio();
           input.focus();
           submit();
         });
@@ -3477,6 +3563,21 @@ if (typeof particlesJS === "undefined") {
         if (paused && seqTimer) { clearTimeout(seqTimer); seqTimer = null; }
         if (!paused && !busy && !seqTimer) runIdle();
       });
+
+      /* 外部页跳过来的搜索词：/tags/?q=xxx 落地即自动执行一次，随后清掉参数 */
+      window.StarmapTermSearch = function (q) {
+        if (!q) return;
+        if (input) input.value = q;
+        placeCaret();
+        doSearch(q);
+      };
+      (function bootQuery() {
+        var q = '';
+        try { q = new URLSearchParams(location.search).get('q') || ''; } catch (e) { q = ''; }
+        if (!q) return;
+        try { history.replaceState(null, '', location.pathname + location.hash); } catch (e) {}
+        window.setTimeout(function () { window.StarmapTermSearch(q); }, 260);
+      })();
 
       runIdle();
     })();
@@ -3522,7 +3623,7 @@ if (typeof particlesJS === "undefined") {
           <div class="dock-side">
             <div class="dock-qr">
               <em>WECHAT · 微信</em>
-              <img src="/images/wechat-qr.png" alt="微信二维码">
+              <img loading="lazy" decoding="async" src="/images/wechat-qr.png" alt="微信二维码">
               <span class="dock-qr-tip">扫码添加，备注「来自时空秘境」</span>
             </div>
           </div>
@@ -3598,21 +3699,21 @@ if (typeof particlesJS === "undefined") {
               <span class="dock-hero-halo" aria-hidden="true"></span>
               <span class="dock-hero-ring dock-hero-ring-a" aria-hidden="true"></span>
               <span class="dock-hero-ring dock-hero-ring-b" aria-hidden="true"></span>
-              <img src="/images/donate-boy.png" alt="感谢支持">
+              <img loading="lazy" decoding="async" src="/images/donate-boy.png" alt="感谢支持">
             </div>
             <em>THANKS FOR THE LIGHT</em>
             <span class="dock-hero-tip">愿每一次凌晨，都有人替你留一盏灯</span>
           </div>
           <div class="dock-pay">
             <div class="dock-qr dock-qr-row">
-              <img src="/images/alipay-qr.jpg" alt="支付宝收款码">
+              <img loading="lazy" decoding="async" src="/images/alipay-qr.jpg" alt="支付宝收款码">
               <div class="dock-qr-txt">
                 <b>支付宝 · 星途赞赏</b>
                 <span>请我喝一杯凌晨三点的咖啡</span>
               </div>
             </div>
             <div class="dock-qr dock-qr-row">
-              <img src="/images/wechat-pay-qr.jpg" alt="微信收款码">
+              <img loading="lazy" decoding="async" src="/images/wechat-pay-qr.jpg" alt="微信收款码">
               <div class="dock-qr-txt">
                 <b>微信 · 星河致谢</b>
                 <span>金额随意，心意已经收到</span>
@@ -3860,7 +3961,7 @@ graph_builder<span class="token punctuation">.</span>add_edge<span class="token 
 
 <p>这里的“并行”不强调三段代码一定在物理线程上同时运行，而是说从图结构上看，它们没有先后依赖。只要 <code>extract_keywords</code> 写入了 <code>keywords</code>，三路召回就都具备了运行条件。</p>
 <hr>
-<h2 id="4、实现关键词抽取节点"><a href="#4、实现关键词抽取节点" class="headerlink" title="4、实现关键词抽取节点"></a>4、实现关键词抽取节点</h2><p><img src="/images/404-image.webp" alt="问数智能体「抽取关键词」步骤：使用 jieba 与 TF-IDF 从用户问题中提炼用于检索的核心词"></p>
+<h2 id="4、实现关键词抽取节点"><a href="#4、实现关键词抽取节点" class="headerlink" title="4、实现关键词抽取节点"></a>4、实现关键词抽取节点</h2><p><img loading="lazy" decoding="async" src="/images/404-image.webp" alt="问数智能体「抽取关键词」步骤：使用 jieba 与 TF-IDF 从用户问题中提炼用于检索的核心词"></p>
 <p><code>extract_keywords</code> 是本章第一个节点。它要做的事情很直接：</p>
 <pre class="line-numbers language-text" data-language="text"><code class="language-text">读取 state["query"]
   -> 使用 jieba 提取关键词
@@ -4056,7 +4157,7 @@ result <span class="token operator">=</span> <span class="token keyword">await</
 </ul>
 <p>这和第 10 章讲过的 <code>LangGraph</code> 有一点相似：它们都在描述“步骤之间怎么连接”。区别在于，<code>LCEL</code> 更适合表达一条较短的模型调用链，比如“提示词 -&gt; 模型 -&gt; 解析器”；<code>LangGraph</code> 更适合表达完整智能体流程，比如多节点、并行召回、条件分支、流式进度输出。</p>
 <hr>
-<h2 id="6、字段信息召回：recall-column"><a href="#6、字段信息召回：recall-column" class="headerlink" title="6、字段信息召回：recall_column"></a>6、字段信息召回：recall_column</h2><p><img src="/images/404-image.webp" alt="问数智能体「召回字段信息」：基于向量索引检索与用户问题相关的 column_info 字段"></p>
+<h2 id="6、字段信息召回：recall-column"><a href="#6、字段信息召回：recall-column" class="headerlink" title="6、字段信息召回：recall_column"></a>6、字段信息召回：recall_column</h2><p><img loading="lazy" decoding="async" src="/images/404-image.webp" alt="问数智能体「召回字段信息」：基于向量索引检索与用户问题相关的 column_info 字段"></p>
 <p>字段召回的目标是找到一批可能相关的 <code>ColumnInfo</code>。它的完整流程如下：</p>
 <pre class="line-numbers language-text" data-language="text"><code class="language-text">读取 query 和 keywords
   -> 使用 LLM 扩展“字段召回”关键词
@@ -4228,7 +4329,7 @@ column_info_map<span class="token punctuation">:</span> <span class="token built
 </ul>
 <p>第 9 章构建字段向量索引时，完整字段信息已经作为 payload 写入 <code>Qdrant</code>。因此这里命中向量点后，可以直接用：<code>ColumnInfo(**point.payload)</code>把 payload 还原成业务层使用的 <code>ColumnInfo</code>。</p>
 <hr>
-<h2 id="7、指标信息召回：recall-metric"><a href="#7、指标信息召回：recall-metric" class="headerlink" title="7、指标信息召回：recall_metric"></a>7、指标信息召回：recall_metric</h2><p><img src="/images/404-image.webp" alt="问数智能体「召回指标信息」：先用 LLM 扩展指标关键词，再到指标向量库中召回 GMV、AOV 等候选指标"></p>
+<h2 id="7、指标信息召回：recall-metric"><a href="#7、指标信息召回：recall-metric" class="headerlink" title="7、指标信息召回：recall_metric"></a>7、指标信息召回：recall_metric</h2><p><img loading="lazy" decoding="async" src="/images/404-image.webp" alt="问数智能体「召回指标信息」：先用 LLM 扩展指标关键词，再到指标向量库中召回 GMV、AOV 等候选指标"></p>
 <p>指标召回的逻辑和字段召回非常像，只是检索目标从字段 collection 换成了指标 collection。</p>
 <p>整体流程如下：</p>
 <pre class="line-numbers language-text" data-language="text"><code class="language-text">读取 query 和 keywords
@@ -4356,7 +4457,7 @@ column_info_map<span class="token punctuation">:</span> <span class="token built
 
 <p>这里最需要关注的是 <code>relevant_columns</code>。第 12 章合并召回信息时，会根据命中的指标，把指标依赖字段也补充到表字段上下文里。</p>
 <hr>
-<h2 id="8、字段取值召回：recall-value"><a href="#8、字段取值召回：recall-value" class="headerlink" title="8、字段取值召回：recall_value"></a>8、字段取值召回：recall_value</h2><p><img src="/images/404-image.webp" alt="问数智能体「召回字段取值」：从用户问题中扩展出字段值关键词，再通过 Elasticsearch 找到真实存在的字段值"></p>
+<h2 id="8、字段取值召回：recall-value"><a href="#8、字段取值召回：recall-value" class="headerlink" title="8、字段取值召回：recall_value"></a>8、字段取值召回：recall_value</h2><p><img loading="lazy" decoding="async" src="/images/404-image.webp" alt="问数智能体「召回字段取值」：从用户问题中扩展出字段值关键词，再通过 Elasticsearch 找到真实存在的字段值"></p>
 <p>字段取值召回和指标召回的目标不同。</p>
 <p>指标召回找的是“业务概念”，字段取值召回找的是“数据库里真实存在的值”。因此它不需要 Embedding，也不查询 Qdrant，而是查询前面已经构建好的 <code>Elasticsearch</code> 字段值索引。</p>
 <p>整体流程如下：</p>
@@ -4691,7 +4792,7 @@ Prefix dict has been built successfully.
   说明：独立页可用 front-matter 的 player: false 关闭
   ============================================
 -->
-<link rel="stylesheet" href="/css/theme/media/star-dock.css?v=20261203a">
+<link rel="stylesheet" href="/css/theme/media/star-dock.css?v=20261204a">
 <div id="starDock" class="star-dock" data-state="open" hidden>
   <div class="sd-panel" role="group" aria-label="星野电台">
     <div class="sd-top">
@@ -4720,6 +4821,16 @@ Prefix dict has been built successfully.
 
     <div class="sd-foot">
       <span class="sd-time">00:00 / 00:00</span>
+      <button type="button" class="sd-more sd-mode" data-mode="all" aria-pressed="false" aria-label="播放模式：列表循环" title="切换 列表循环 / 单曲循环">
+        <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+          <path d="M3 6.2A4 4 0 0 1 6.9 3H11" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+          <path d="M9.4 1.6 11.5 3 9.4 4.4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M13 9.8A4 4 0 0 1 9.1 13H5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+          <path d="M6.6 14.4 4.5 13 6.6 11.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+          <text class="sd-ico-one" x="8" y="9.4" text-anchor="middle" font-size="6.2" font-weight="700" fill="currentColor">1</text>
+        </svg>
+        <span class="sd-mode-txt">列表</span>
+      </button>
       <button type="button" class="sd-more" aria-expanded="false">曲单</button>
       <button type="button" class="sd-hide" aria-label="收起播放器">收起</button>
     </div>
@@ -4737,7 +4848,7 @@ Prefix dict has been built successfully.
     <span class="sd-eq" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
   </button>
 </div>
-<script defer src="/js/theme/media/star-dock.js?v=20261203a"></script>
+<script defer src="/js/theme/media/star-dock.js?v=20261204a"></script>
 
 
 

@@ -42,11 +42,11 @@
   
   <link rel="stylesheet" href="/css/theme/base/post-layout.css">
   
-  <link rel="stylesheet" href="/css/theme/base/sidebar.css?v=20261205c">
+  <link rel="stylesheet" href="/css/theme/base/sidebar.css?v=20261207e">
   
   <link rel="stylesheet" href="/css/theme/base/post.css?v=20261204a">
   
-  <link rel="stylesheet" href="/css/theme/base/list-rainbow.css?v=20261204c">
+  <link rel="stylesheet" href="/css/theme/base/list-rainbow.css?v=20261207d">
   
   <!-- 全站代码高亮配色（One Dark Pro）：所有版面统一在最外层加载，任意入口进入都生效 -->
   <link rel="stylesheet" href="/css/code-table.css">
@@ -3322,7 +3322,87 @@ if (typeof particlesJS === "undefined") {
           .catch(function () { cb(null); });
       }
 
+      /* ---- 搜索完成提示音：WebAudio 现场合成两音，不加载任何音频文件 ----
+         浏览器要求 AudioContext 在用户手势里创建/恢复，所以在回车与点击
+         搜索键时会先 ensureAudio() 预热一次，异步回调里直接 beep() */
+      var actx = null;
+      function ensureAudio() {
+        try {
+          var AC = window.AudioContext || window.webkitAudioContext;
+          if (!AC) return null;
+          if (!actx) actx = new AC();
+          if (actx.state === 'suspended') actx.resume();
+          return actx;
+        } catch (e) { return null; }
+      }
+      function beep(freqs, gain) {
+        var ac = ensureAudio();
+        if (!ac || ac.state !== 'running') return;
+        var t0 = ac.currentTime + 0.01;
+        freqs.forEach(function (f, i) {
+          var o = ac.createOscillator();
+          var g = ac.createGain();
+          var t = t0 + i * 0.085;
+          o.type = 'triangle';
+          o.frequency.setValueAtTime(f, t);
+          g.gain.setValueAtTime(0.0001, t);
+          g.gain.exponentialRampToValueAtTime(gain || 0.05, t + 0.012);
+          g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
+          o.connect(g);
+          g.connect(ac.destination);
+          o.start(t);
+          o.stop(t + 0.18);
+        });
+      }
+
+      /* 命中排序：同系列按标题编号升序（01 → 02 → …），无编号的沉到最后。
+         终端紧凑列表与右栏清单共用这一份顺序，索引 / 手记两页表现一致。 */
+      function hitGroup(title, url) {
+        /* 优先认 slug 里的 -NN-（hadoop-06-version-lines），标题里的 3.5 之类不会干扰 */
+        var slug = String(url || '').replace(/[?#].*$/, '').replace(/\/+$/, '').split('/').pop() || '';
+        var m = /^(.*?)-(\d{1,3})-/.exec(slug);
+        if (m) return { key: m[1].toLowerCase(), no: parseInt(m[2], 10) };
+        m = /^(.*?)-(\d{1,3})$/.exec(slug);
+        if (m) return { key: m[1].toLowerCase(), no: parseInt(m[2], 10) };
+        /* 退化：标题里的编号 */
+        m = /^(.*?)(\d{1,3})(?!.*\d)/.exec(String(title || ''));
+        if (!m) return null;
+        return { key: m[1].replace(/[\s\-_.:：·]+$/, '').toLowerCase(), no: parseInt(m[2], 10) };
+      }
+      function sortHits(list) {
+        var order = {}, seq = 0;
+        list.forEach(function (h) {
+          var g = hitGroup(h.t, h.u);
+          if (g) {
+            if (!(g.key in order)) order[g.key] = seq++;
+            h.__g = order[g.key];
+          } else {
+            h.__g = null;
+          }
+          h.__n = g ? g.no : 0;
+        });
+        return list.slice().sort(function (a, b) {
+          if (a.__g === null && b.__g === null) return 0;
+          if (a.__g === null) return 1;
+          if (b.__g === null) return -1;
+          if (a.__g !== b.__g) return a.__g - b.__g;
+          return a.__n - b.__n;
+        });
+      }
+
       function doSearch(q) {
+        /* 无论从哪个入口进来（含页内阅读器打开的文章 / 秘境主人等无结果容器的页面），
+           搜索都回到索引页的展示方式：关掉阅读器，结果铺到右栏 */
+        if (window.StarmapReader && window.StarmapReader.isOpen && window.StarmapReader.isOpen()) {
+          try { window.StarmapReader.close(); } catch (e) {}
+        }
+        var readingMain = document.querySelector('.starmap-main.is-reading');
+        if (readingMain) readingMain.classList.remove('is-reading');
+        var canPaint = !!(document.getElementById('feedBody') || document.getElementById('archFeedBody'));
+        if (!canPaint) {
+          location.href = '/tags/?q=' + encodeURIComponent(q);
+          return;
+        }
         gen++;                        /* 掐断在途的待命打字与旧循环 */
         busy = true;
         mode = 'search';
@@ -3356,17 +3436,18 @@ if (typeof particlesJS === "undefined") {
           });
           if (!hits.length) {
             push('<span class="t-err">0 hits · 换个词试试，如 redis / netty / jvm</span>');
+            beep([420], 0.04);           /* 未命中：单声低音，跟命中区分开 */
             resetHint();
             setIdle();
             flag.textContent = 'MISS';
             return;
           }
           /* 命中清单直接铺到右栏数据流；终端里同时给一份紧凑列表 */
+          hits = sortHits(hits);
           var toFeed = (window.StarmapTagSwap && window.StarmapTagSwap.openList)
             ? window.StarmapTagSwap.openList('搜索 · ' + q, hits.slice(0, 80))
             : false;
-          push('<span class="t-hit">' + hits.length + ' hits</span>' +
-            (toFeed ? '<span class="t-dim"> · 右栏已展开</span>' : ''));
+          beep([880, 1320], 0.05);
           var listHtml = '<div class="t-hit-list">';
           hits.slice(0, 5).forEach(function (h, i) {
             listHtml += '<a class="t-hit-list-item" data-swap-item="1" href="' + esc(h.u) + '">' +
@@ -3377,6 +3458,9 @@ if (typeof particlesJS === "undefined") {
           });
           listHtml += '</div>';
           push(listHtml);
+          /* 命中提示放在列表后面，读完列表再看统计 */
+          push('<span class="t-hit t-cue">hits ' + hits.length + ' 条</span>' +
+            (toFeed ? '<span class="t-dim t-cue"> · 内容详情右栏已展开</span>' : ''));
           resetHint();
           setIdle();                    /* 结果留在屏上，不自动恢复打字 */
           flag.textContent = hits.length + ' HITS';
@@ -3418,6 +3502,7 @@ if (typeof particlesJS === "undefined") {
       input.addEventListener('keydown', function (e) {
         if (e.key === 'Escape') { resetTerm(); input.blur(); return; }
         if (e.key !== 'Enter' || e.isComposing) return;  /* 输入法选词的回车不触发搜索 */
+        ensureAudio();                                   /* 手势里预热，提示音才允许出声 */
         submit();
       });
 
@@ -3442,6 +3527,7 @@ if (typeof particlesJS === "undefined") {
       var go = document.getElementById('sbTermGo');
       if (go) {
         go.addEventListener('click', function () {
+          ensureAudio();
           input.focus();
           submit();
         });
@@ -3477,6 +3563,21 @@ if (typeof particlesJS === "undefined") {
         if (paused && seqTimer) { clearTimeout(seqTimer); seqTimer = null; }
         if (!paused && !busy && !seqTimer) runIdle();
       });
+
+      /* 外部页跳过来的搜索词：/tags/?q=xxx 落地即自动执行一次，随后清掉参数 */
+      window.StarmapTermSearch = function (q) {
+        if (!q) return;
+        if (input) input.value = q;
+        placeCaret();
+        doSearch(q);
+      };
+      (function bootQuery() {
+        var q = '';
+        try { q = new URLSearchParams(location.search).get('q') || ''; } catch (e) { q = ''; }
+        if (!q) return;
+        try { history.replaceState(null, '', location.pathname + location.hash); } catch (e) {}
+        window.setTimeout(function () { window.StarmapTermSearch(q); }, 260);
+      })();
 
       runIdle();
     })();
@@ -3522,7 +3623,7 @@ if (typeof particlesJS === "undefined") {
           <div class="dock-side">
             <div class="dock-qr">
               <em>WECHAT · 微信</em>
-              <img src="/images/wechat-qr.png" alt="微信二维码">
+              <img loading="lazy" decoding="async" src="/images/wechat-qr.png" alt="微信二维码">
               <span class="dock-qr-tip">扫码添加，备注「来自时空秘境」</span>
             </div>
           </div>
@@ -3598,21 +3699,21 @@ if (typeof particlesJS === "undefined") {
               <span class="dock-hero-halo" aria-hidden="true"></span>
               <span class="dock-hero-ring dock-hero-ring-a" aria-hidden="true"></span>
               <span class="dock-hero-ring dock-hero-ring-b" aria-hidden="true"></span>
-              <img src="/images/donate-boy.png" alt="感谢支持">
+              <img loading="lazy" decoding="async" src="/images/donate-boy.png" alt="感谢支持">
             </div>
             <em>THANKS FOR THE LIGHT</em>
             <span class="dock-hero-tip">愿每一次凌晨，都有人替你留一盏灯</span>
           </div>
           <div class="dock-pay">
             <div class="dock-qr dock-qr-row">
-              <img src="/images/alipay-qr.jpg" alt="支付宝收款码">
+              <img loading="lazy" decoding="async" src="/images/alipay-qr.jpg" alt="支付宝收款码">
               <div class="dock-qr-txt">
                 <b>支付宝 · 星途赞赏</b>
                 <span>请我喝一杯凌晨三点的咖啡</span>
               </div>
             </div>
             <div class="dock-qr dock-qr-row">
-              <img src="/images/wechat-pay-qr.jpg" alt="微信收款码">
+              <img loading="lazy" decoding="async" src="/images/wechat-pay-qr.jpg" alt="微信收款码">
               <div class="dock-qr-txt">
                 <b>微信 · 星河致谢</b>
                 <span>金额随意，心意已经收到</span>
@@ -3655,24 +3756,24 @@ if (typeof particlesJS === "undefined") {
         <div class="article-content"><div class="essay-banner essay-fe"></div>
 
 <h1 id="在-IDEA-中使用"><a href="#在-IDEA-中使用" class="headerlink" title="在 IDEA 中使用"></a><strong>在 IDEA 中使用</strong></h1><p>IDEA 的 Git 面板不是另一套系统，它只是把命令包成按钮。看清每个按钮背后执行的是哪条命令，出问题才能回到命令行处理。</p>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/devops/devops-git-07-idea.webp" alt="IDEA 里的 Git 面板：变更、提交、推送、历史"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/devops/devops-git-07-idea.webp" alt="IDEA 里的 Git 面板：变更、提交、推送、历史"></p>
 <p><em>IDEA 里的 Git 面板：变更、提交、推送、历史</em></p>
 <h2 id="7-1-通俗小故事：遥控器与面板"><a href="#7-1-通俗小故事：遥控器与面板" class="headerlink" title="7.1 通俗小故事：遥控器与面板"></a>7.1 通俗小故事：遥控器与面板</h2><p>IDEA 是一块把 Git 命令做成按钮的控制面板。<br>● 点”Commit”其实是 <code>git add</code> + <code>git commit</code><br>● 点”Push”是 <code>git push &lt;remote&gt; &lt;branch&gt;</code><br>● 点”Update Project”是 <code>git pull</code><br>● 点分支名是 <code>git checkout</code></p>
 <p>面板按错能撤销，但它不告诉你”实际执行了什么”。所以排障时仍要会看命令行输出。</p>
 <h2 id="7-2-配置-Git-路径"><a href="#7-2-配置-Git-路径" class="headerlink" title="7.2 配置 Git 路径"></a>7.2 配置 Git 路径</h2><p>IDEA 用的是本机安装的 Git，先装 Git 再配路径。</p>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/git/5/image49.webp" alt="Git 安装目录"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/git/5/image49.webp" alt="Git 安装目录"></p>
 <p><code>Settings → Version Control → Git</code> 里填 <code>git.exe</code> 路径：</p>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/git/5/image50.webp" alt="IDEA Git 配置"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/git/5/image50.webp" alt="IDEA Git 配置"></p>
 <p>装在默认目录（<code>C:\Program Files\Git</code>）时通常无需手动指定。点 <code>Test</code> 显示版本号即连通。</p>
 <h2 id="7-3-获取仓库：init-与-clone"><a href="#7-3-获取仓库：init-与-clone" class="headerlink" title="7.3 获取仓库：init 与 clone"></a>7.3 获取仓库：init 与 clone</h2><p>本地初始化本质是 <code>git init</code>：</p>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/git/5/image51.webp" alt="创建本地仓库"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/git/5/image51.webp" alt="创建本地仓库"></p>
 <p>选项目根目录后出现 <code>.git</code> 与工具栏图标：</p>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/git/5/image53.webp" alt="本地仓库创建完成"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/git/5/image53.webp" alt="本地仓库创建完成"></p>
 <p>从远程克隆本质是 <code>git clone</code>：</p>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/git/5/image55.webp" alt="Get from Version Control"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/git/5/image55.webp" alt="Get from Version Control"></p>
 <p>填 URL 与本地目录，点 Clone 即可。SSH 地址需要先在 IDEA 里配好密钥（或让 Git 用本机 <code>~/.ssh</code>）。</p>
 <h2 id="7-4-gitignore"><a href="#7-4-gitignore" class="headerlink" title="7.4 .gitignore"></a>7.4 .gitignore</h2><p><code>.gitignore</code> 决定哪些文件不进版本库，是最值得先配好的文件。</p>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/git/5/image57.webp" alt="忽略文件"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/git/5/image57.webp" alt="忽略文件"></p>
 <p>一份可用的 Java 项目模板：</p>
 <pre class="line-numbers language-text" data-language="text"><code class="language-text">.git
 logs
@@ -3689,21 +3790,21 @@ target/
 
 <p>三条纪律：<br>● 文件名固定 <code>.gitignore</code>，不能改<br>● 已提交过的文件加进 <code>.gitignore</code> 不会自动失效，需 <code>git rm --cached 文件</code><br>● <code>target/</code>、<code>node_modules/</code>、日志这类生成物一律忽略，否则仓库越滚越大</p>
 <h2 id="7-5-本地操作：add-→-commit-→-log"><a href="#7-5-本地操作：add-→-commit-→-log" class="headerlink" title="7.5 本地操作：add → commit → log"></a>7.5 本地操作：add → commit → log</h2><p>暂存与提交在 IDEA 里是一个动作（勾选即 add）：</p>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/git/5/image60.webp" alt="提交文件"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/git/5/image60.webp" alt="提交文件"></p>
 <p>单文件用 <code>Commit File...</code>，多文件用 <code>Commit Directory...</code>。工具栏上还有提交快捷键：</p>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/git/5/image62.webp" alt="工具栏按钮"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/git/5/image62.webp" alt="工具栏按钮"></p>
 <p>查看日志：<code>Git → Show History</code>，能看整仓或单个文件：</p>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/git/5/image63.webp" alt="提交日志"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/git/5/image63.webp" alt="提交日志"></p>
 <h2 id="7-6-远程操作"><a href="#7-6-远程操作" class="headerlink" title="7.6 远程操作"></a>7.6 远程操作</h2><p><code>Git → Manage Remotes</code> 管理远程地址（对应 <code>git remote add</code>）：</p>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/git/5/image68.webp" alt="远程仓库管理"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/git/5/image68.webp" alt="远程仓库管理"></p>
 <p>一个本地仓库可以配多个远程。推送上对应 <code>git push</code>：</p>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/git/5/image70.webp" alt="推送提交"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/git/5/image70.webp" alt="推送提交"></p>
 <p>拉取对应 <code>git pull</code>，入口是工具栏的 Update Project：</p>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/git/5/image73.webp" alt="拉取更新"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/git/5/image73.webp" alt="拉取更新"></p>
 <h2 id="7-7-分支操作"><a href="#7-7-分支操作" class="headerlink" title="7.7 分支操作"></a>7.7 分支操作</h2><p>右下角状态栏的分支名是最高频的入口：</p>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/git/5/image78.webp" alt="分支快捷按钮"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/git/5/image78.webp" alt="分支快捷按钮"></p>
 <p>点开能看到本地与远程分支，支持新建、切换、合并、推送：</p>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/git/5/image79.webp" alt="分支管理"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/git/5/image79.webp" alt="分支管理"></p>
 <p>对应命令速查：</p>
 <div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">界面操作</div><div class="grid-cell">实际命令</div></div><div class="grid-row"><div class="grid-cell">查看分支</div><div class="grid-cell"><code>git branch</code> &#x2F; <code>git branch -r</code></div></div><div class="grid-row"><div class="grid-cell">新建分支</div><div class="grid-cell"><code>git branch &lt;name&gt;</code></div></div><div class="grid-row"><div class="grid-cell">切换分支</div><div class="grid-cell"><code>git checkout &lt;name&gt;</code></div></div><div class="grid-row"><div class="grid-cell">推送分支</div><div class="grid-cell"><code>git push &lt;remote&gt; &lt;branch&gt;</code></div></div><div class="grid-row"><div class="grid-cell">合并分支</div><div class="grid-cell"><code>git merge &lt;branch&gt;</code></div></div></div>
 
@@ -3747,7 +3848,7 @@ target/
   说明：独立页可用 front-matter 的 player: false 关闭
   ============================================
 -->
-<link rel="stylesheet" href="/css/theme/media/star-dock.css?v=20261203a">
+<link rel="stylesheet" href="/css/theme/media/star-dock.css?v=20261204a">
 <div id="starDock" class="star-dock" data-state="open" hidden>
   <div class="sd-panel" role="group" aria-label="星野电台">
     <div class="sd-top">
@@ -3776,6 +3877,16 @@ target/
 
     <div class="sd-foot">
       <span class="sd-time">00:00 / 00:00</span>
+      <button type="button" class="sd-more sd-mode" data-mode="all" aria-pressed="false" aria-label="播放模式：列表循环" title="切换 列表循环 / 单曲循环">
+        <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+          <path d="M3 6.2A4 4 0 0 1 6.9 3H11" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+          <path d="M9.4 1.6 11.5 3 9.4 4.4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M13 9.8A4 4 0 0 1 9.1 13H5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+          <path d="M6.6 14.4 4.5 13 6.6 11.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+          <text class="sd-ico-one" x="8" y="9.4" text-anchor="middle" font-size="6.2" font-weight="700" fill="currentColor">1</text>
+        </svg>
+        <span class="sd-mode-txt">列表</span>
+      </button>
       <button type="button" class="sd-more" aria-expanded="false">曲单</button>
       <button type="button" class="sd-hide" aria-label="收起播放器">收起</button>
     </div>
@@ -3793,7 +3904,7 @@ target/
     <span class="sd-eq" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
   </button>
 </div>
-<script defer src="/js/theme/media/star-dock.js?v=20261203a"></script>
+<script defer src="/js/theme/media/star-dock.js?v=20261204a"></script>
 
 
 

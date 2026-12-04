@@ -30,6 +30,7 @@
   var blocked = false;                 /* 被自动播放策略拦下，等一次点击 */
   var saveTimer = 0;
   var booted = false;                  /* 还没还原完状态前不写盘，免得把存档冲掉 */
+  var mode = 'all';                    /* 播放模式：all 列表循环 / one 单曲循环 */
 
   /* 曲单也缓存一份到 localStorage：切页时不用等 /music/playlist.json 回来，
      直接拿缓存里的曲目地址起播，网络请求在后台刷新（跨页续播的卡顿主要来自这一步） */
@@ -63,10 +64,12 @@
   var elBuf = root.querySelector('.sd-bar-buf');
   var elDone = root.querySelector('.sd-bar-done');
   var elList = root.querySelector('.sd-list');
-  var elMore = root.querySelector('.sd-more');
+  var elMore = root.querySelector('.sd-more:not(.sd-mode)');
   var elHide = root.querySelector('.sd-hide');
   var elFab = root.querySelector('.sd-fab');
   var elPlay = root.querySelector('.sd-play');
+  /* 模式键复用了 .sd-more 的底样式，曲单按钮必须排除它 */
+  var elMode = root.querySelector('.sd-mode');
 
   /* ---------------- 状态存取 ---------------- */
 
@@ -84,7 +87,8 @@
         open: root.getAttribute('data-state') !== 'mini',
         idx: idx,
         time: audio.currentTime || 0,
-        want: wantPlay
+        want: wantPlay,
+        mode: mode
       }));
     } catch (e) { /* 隐私模式下写不进去，忽略 */ }
   }
@@ -139,9 +143,21 @@
   }
 
   function paintPlaying() {
-    var playing = !audio.paused && !audio.ended && audio.readyState > 2;
+    /* 去掉 readyState > 2：切歌/跨页起播瞬间不满足，音柱会闪不亮 */
+    var playing = !audio.paused && !audio.ended;
     root.classList.toggle('is-playing', playing);
     elPlay.setAttribute('aria-label', playing ? '暂停' : '播放');
+  }
+
+  function paintMode() {
+    if (!elMode) return;
+    var one = mode === 'one';
+    elMode.classList.toggle('is-one', one);
+    elMode.setAttribute('data-mode', one ? 'one' : 'all');
+    elMode.setAttribute('aria-pressed', String(one));
+    elMode.setAttribute('aria-label', one ? '播放模式：单曲循环' : '播放模式：列表循环');
+    var txt = elMode.querySelector('.sd-mode-txt');
+    if (txt) txt.textContent = one ? '单曲' : '列表';
   }
 
   function buildList() {
@@ -218,8 +234,18 @@
 
   audio.addEventListener('play', function () { blocked = false; root.classList.remove('is-blocked'); paintPlaying(); saveState(); });
   audio.addEventListener('pause', paintPlaying);
+  audio.addEventListener('playing', paintPlaying);
   audio.addEventListener('ended', function () {
-    /* 播完自动下一首；整张歌单放完一圈也继续循环 */
+    /* 单曲循环：原地回 0 秒重放；列表循环：顺下一首 */
+    if (mode === 'one') {
+      wantPlay = true;
+      try { audio.currentTime = 0; } catch (e) {}
+      var rp = audio.play();
+      if (rp && rp.catch) rp.catch(function () { blocked = true; });
+      paintPlaying();
+      saveState();
+      return;
+    }
     var keep = wantPlay;
     loadTrack(idx + 1, keep);
     paintPlaying();
@@ -241,6 +267,14 @@
     paintProgress();
     saveState();
   });
+
+  if (elMode) {
+    elMode.addEventListener('click', function () {
+      mode = mode === 'one' ? 'all' : 'one';
+      paintMode();
+      saveState();
+    });
+  }
 
   elMore.addEventListener('click', function () {
     var open = elList.hasAttribute('hidden');
@@ -310,6 +344,8 @@
   /* 首次进来只露一颗悬浮球，点开才展开面板（状态会记住） */
   setState(st.open === true ? 'open' : 'mini');
   wantPlay = !!st.want;
+  mode = st.mode === 'one' ? 'one' : 'all';
+  paintMode();
 
   /* 用一份曲单起播：缓存命中时同步执行，切页后立刻进入播放，不再等 fetch */
   function bootWith(arr) {

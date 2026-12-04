@@ -42,11 +42,11 @@
   
   <link rel="stylesheet" href="/css/theme/base/post-layout.css">
   
-  <link rel="stylesheet" href="/css/theme/base/sidebar.css?v=20261205c">
+  <link rel="stylesheet" href="/css/theme/base/sidebar.css?v=20261207e">
   
   <link rel="stylesheet" href="/css/theme/base/post.css?v=20261204a">
   
-  <link rel="stylesheet" href="/css/theme/base/list-rainbow.css?v=20261204c">
+  <link rel="stylesheet" href="/css/theme/base/list-rainbow.css?v=20261207d">
   
   <!-- 全站代码高亮配色（One Dark Pro）：所有版面统一在最外层加载，任意入口进入都生效 -->
   <link rel="stylesheet" href="/css/code-table.css">
@@ -3322,7 +3322,87 @@ if (typeof particlesJS === "undefined") {
           .catch(function () { cb(null); });
       }
 
+      /* ---- 搜索完成提示音：WebAudio 现场合成两音，不加载任何音频文件 ----
+         浏览器要求 AudioContext 在用户手势里创建/恢复，所以在回车与点击
+         搜索键时会先 ensureAudio() 预热一次，异步回调里直接 beep() */
+      var actx = null;
+      function ensureAudio() {
+        try {
+          var AC = window.AudioContext || window.webkitAudioContext;
+          if (!AC) return null;
+          if (!actx) actx = new AC();
+          if (actx.state === 'suspended') actx.resume();
+          return actx;
+        } catch (e) { return null; }
+      }
+      function beep(freqs, gain) {
+        var ac = ensureAudio();
+        if (!ac || ac.state !== 'running') return;
+        var t0 = ac.currentTime + 0.01;
+        freqs.forEach(function (f, i) {
+          var o = ac.createOscillator();
+          var g = ac.createGain();
+          var t = t0 + i * 0.085;
+          o.type = 'triangle';
+          o.frequency.setValueAtTime(f, t);
+          g.gain.setValueAtTime(0.0001, t);
+          g.gain.exponentialRampToValueAtTime(gain || 0.05, t + 0.012);
+          g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
+          o.connect(g);
+          g.connect(ac.destination);
+          o.start(t);
+          o.stop(t + 0.18);
+        });
+      }
+
+      /* 命中排序：同系列按标题编号升序（01 → 02 → …），无编号的沉到最后。
+         终端紧凑列表与右栏清单共用这一份顺序，索引 / 手记两页表现一致。 */
+      function hitGroup(title, url) {
+        /* 优先认 slug 里的 -NN-（hadoop-06-version-lines），标题里的 3.5 之类不会干扰 */
+        var slug = String(url || '').replace(/[?#].*$/, '').replace(/\/+$/, '').split('/').pop() || '';
+        var m = /^(.*?)-(\d{1,3})-/.exec(slug);
+        if (m) return { key: m[1].toLowerCase(), no: parseInt(m[2], 10) };
+        m = /^(.*?)-(\d{1,3})$/.exec(slug);
+        if (m) return { key: m[1].toLowerCase(), no: parseInt(m[2], 10) };
+        /* 退化：标题里的编号 */
+        m = /^(.*?)(\d{1,3})(?!.*\d)/.exec(String(title || ''));
+        if (!m) return null;
+        return { key: m[1].replace(/[\s\-_.:：·]+$/, '').toLowerCase(), no: parseInt(m[2], 10) };
+      }
+      function sortHits(list) {
+        var order = {}, seq = 0;
+        list.forEach(function (h) {
+          var g = hitGroup(h.t, h.u);
+          if (g) {
+            if (!(g.key in order)) order[g.key] = seq++;
+            h.__g = order[g.key];
+          } else {
+            h.__g = null;
+          }
+          h.__n = g ? g.no : 0;
+        });
+        return list.slice().sort(function (a, b) {
+          if (a.__g === null && b.__g === null) return 0;
+          if (a.__g === null) return 1;
+          if (b.__g === null) return -1;
+          if (a.__g !== b.__g) return a.__g - b.__g;
+          return a.__n - b.__n;
+        });
+      }
+
       function doSearch(q) {
+        /* 无论从哪个入口进来（含页内阅读器打开的文章 / 秘境主人等无结果容器的页面），
+           搜索都回到索引页的展示方式：关掉阅读器，结果铺到右栏 */
+        if (window.StarmapReader && window.StarmapReader.isOpen && window.StarmapReader.isOpen()) {
+          try { window.StarmapReader.close(); } catch (e) {}
+        }
+        var readingMain = document.querySelector('.starmap-main.is-reading');
+        if (readingMain) readingMain.classList.remove('is-reading');
+        var canPaint = !!(document.getElementById('feedBody') || document.getElementById('archFeedBody'));
+        if (!canPaint) {
+          location.href = '/tags/?q=' + encodeURIComponent(q);
+          return;
+        }
         gen++;                        /* 掐断在途的待命打字与旧循环 */
         busy = true;
         mode = 'search';
@@ -3356,17 +3436,18 @@ if (typeof particlesJS === "undefined") {
           });
           if (!hits.length) {
             push('<span class="t-err">0 hits · 换个词试试，如 redis / netty / jvm</span>');
+            beep([420], 0.04);           /* 未命中：单声低音，跟命中区分开 */
             resetHint();
             setIdle();
             flag.textContent = 'MISS';
             return;
           }
           /* 命中清单直接铺到右栏数据流；终端里同时给一份紧凑列表 */
+          hits = sortHits(hits);
           var toFeed = (window.StarmapTagSwap && window.StarmapTagSwap.openList)
             ? window.StarmapTagSwap.openList('搜索 · ' + q, hits.slice(0, 80))
             : false;
-          push('<span class="t-hit">' + hits.length + ' hits</span>' +
-            (toFeed ? '<span class="t-dim"> · 右栏已展开</span>' : ''));
+          beep([880, 1320], 0.05);
           var listHtml = '<div class="t-hit-list">';
           hits.slice(0, 5).forEach(function (h, i) {
             listHtml += '<a class="t-hit-list-item" data-swap-item="1" href="' + esc(h.u) + '">' +
@@ -3377,6 +3458,9 @@ if (typeof particlesJS === "undefined") {
           });
           listHtml += '</div>';
           push(listHtml);
+          /* 命中提示放在列表后面，读完列表再看统计 */
+          push('<span class="t-hit t-cue">hits ' + hits.length + ' 条</span>' +
+            (toFeed ? '<span class="t-dim t-cue"> · 内容详情右栏已展开</span>' : ''));
           resetHint();
           setIdle();                    /* 结果留在屏上，不自动恢复打字 */
           flag.textContent = hits.length + ' HITS';
@@ -3418,6 +3502,7 @@ if (typeof particlesJS === "undefined") {
       input.addEventListener('keydown', function (e) {
         if (e.key === 'Escape') { resetTerm(); input.blur(); return; }
         if (e.key !== 'Enter' || e.isComposing) return;  /* 输入法选词的回车不触发搜索 */
+        ensureAudio();                                   /* 手势里预热，提示音才允许出声 */
         submit();
       });
 
@@ -3442,6 +3527,7 @@ if (typeof particlesJS === "undefined") {
       var go = document.getElementById('sbTermGo');
       if (go) {
         go.addEventListener('click', function () {
+          ensureAudio();
           input.focus();
           submit();
         });
@@ -3477,6 +3563,21 @@ if (typeof particlesJS === "undefined") {
         if (paused && seqTimer) { clearTimeout(seqTimer); seqTimer = null; }
         if (!paused && !busy && !seqTimer) runIdle();
       });
+
+      /* 外部页跳过来的搜索词：/tags/?q=xxx 落地即自动执行一次，随后清掉参数 */
+      window.StarmapTermSearch = function (q) {
+        if (!q) return;
+        if (input) input.value = q;
+        placeCaret();
+        doSearch(q);
+      };
+      (function bootQuery() {
+        var q = '';
+        try { q = new URLSearchParams(location.search).get('q') || ''; } catch (e) { q = ''; }
+        if (!q) return;
+        try { history.replaceState(null, '', location.pathname + location.hash); } catch (e) {}
+        window.setTimeout(function () { window.StarmapTermSearch(q); }, 260);
+      })();
 
       runIdle();
     })();
@@ -3522,7 +3623,7 @@ if (typeof particlesJS === "undefined") {
           <div class="dock-side">
             <div class="dock-qr">
               <em>WECHAT · 微信</em>
-              <img src="/images/wechat-qr.png" alt="微信二维码">
+              <img loading="lazy" decoding="async" src="/images/wechat-qr.png" alt="微信二维码">
               <span class="dock-qr-tip">扫码添加，备注「来自时空秘境」</span>
             </div>
           </div>
@@ -3598,21 +3699,21 @@ if (typeof particlesJS === "undefined") {
               <span class="dock-hero-halo" aria-hidden="true"></span>
               <span class="dock-hero-ring dock-hero-ring-a" aria-hidden="true"></span>
               <span class="dock-hero-ring dock-hero-ring-b" aria-hidden="true"></span>
-              <img src="/images/donate-boy.png" alt="感谢支持">
+              <img loading="lazy" decoding="async" src="/images/donate-boy.png" alt="感谢支持">
             </div>
             <em>THANKS FOR THE LIGHT</em>
             <span class="dock-hero-tip">愿每一次凌晨，都有人替你留一盏灯</span>
           </div>
           <div class="dock-pay">
             <div class="dock-qr dock-qr-row">
-              <img src="/images/alipay-qr.jpg" alt="支付宝收款码">
+              <img loading="lazy" decoding="async" src="/images/alipay-qr.jpg" alt="支付宝收款码">
               <div class="dock-qr-txt">
                 <b>支付宝 · 星途赞赏</b>
                 <span>请我喝一杯凌晨三点的咖啡</span>
               </div>
             </div>
             <div class="dock-qr dock-qr-row">
-              <img src="/images/wechat-pay-qr.jpg" alt="微信收款码">
+              <img loading="lazy" decoding="async" src="/images/wechat-pay-qr.jpg" alt="微信收款码">
               <div class="dock-qr-txt">
                 <b>微信 · 星河致谢</b>
                 <span>金额随意，心意已经收到</span>
@@ -3657,7 +3758,7 @@ if (typeof particlesJS === "undefined") {
 <h1 id="第2节-常见WorkFlow"><a href="#第2节-常见WorkFlow" class="headerlink" title="第2节. 常见WorkFlow"></a>第2节. 常见WorkFlow</h1><p>上一节学习了LangGraph的Node、Edge、State三要素，知道了如何构建Agent，但LangGraph的能力并不在于构建简单的Agent，而是用图的方式灵活编排任意复杂的工作流。</p>
 <p>本节深入学习各种常见的<strong>流程编排模式。</strong></p>
 <p>本节将学习七种核心编排模式：</p>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/llmheima/5-2/langgraph-workflow-01.webp" alt="langgraph-workflow-01.webp"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/llmheima/5-2/langgraph-workflow-01.webp" alt="langgraph-workflow-01.webp"></p>
 <p>左侧的两个：LLM嵌入到了预定义的工作流当中，用于你明确知道工作流程的场景。</p>
 <p>右侧的三个：由LLM来控制工作流，更智能化。</p>
 <p>本章会用到的依赖和工具：</p>
@@ -3693,7 +3794,7 @@ llm <span class="token operator">=</span> init_chat_model<span class="token punc
 <p><strong>与直接 LLM 调用的区别</strong>: 顺序链可以在步骤之间加入<strong>验证门控（Gate）</strong>——如果某步质量不达标就退回重做，而不是一路到底。</p>
 <p>比如，一个写笑话的工作流。</p>
 <p>示意图：</p>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/llmheima/5-2/langgraph-workflow-02.webp" alt="langgraph-workflow-02.webp"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/llmheima/5-2/langgraph-workflow-02.webp" alt="langgraph-workflow-02.webp"></p>
 <p>代码示例：</p>
 <pre class="line-numbers language-python" data-language="python"><code class="language-python"><span class="token comment"># Prompt Chaining: 生成笑话 → 检查质量 → 润色 → 加梗</span>
 <span class="token keyword">from</span> typing <span class="token keyword">import</span> TypedDict
@@ -3772,7 +3873,7 @@ r <span class="token operator">=</span> chaining_graph<span class="token punctua
 <li>提高效率: 将任务拆分为子任务，让多个LLM同时运行独立的子任务来完成，再汇总结果</li>
 <li>提高准确度: 多个LLM运行相同的任务产生不同的输出，再合并优化结果</li>
 </ul>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/llmheima/5-2/langgraph-workflow-03.webp" alt="langgraph-workflow-03.webp"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/llmheima/5-2/langgraph-workflow-03.webp" alt="langgraph-workflow-03.webp"></p>
 <p>比如，我需要同时基于某个话题写三种题材：</p>
 <ul>
 <li>笑话</li>
@@ -3839,7 +3940,7 @@ parallel_workflow <span class="token operator">=</span> parallel_builder<span cl
 display_graph<span class="token punctuation">(</span>parallel_workflow<span class="token punctuation">)</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
 
 <p>结构图：</p>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/llmheima/5-2/langgraph-workflow-04.webp" alt="langgraph-workflow-04.webp"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/llmheima/5-2/langgraph-workflow-04.webp" alt="langgraph-workflow-04.webp"></p>
 <p>测试：</p>
 <pre class="line-numbers language-python" data-language="python"><code class="language-python"><span class="token comment"># Invoke</span>
 state <span class="token operator">=</span> parallel_workflow<span class="token punctuation">.</span>invoke<span class="token punctuation">(</span><span class="token punctuation">&#123;</span><span class="token string">"topic"</span><span class="token punctuation">:</span> <span class="token string">"程序员"</span><span class="token punctuation">&#125;</span><span class="token punctuation">)</span>
@@ -3901,14 +4002,14 @@ POEM:
 <li>知识问答机器人，首先识别问题知识领域，然后将请求路由到不同领域对应的专业Node上。</li>
 </ul>
 <p>所以路由本质上也是条件分支，让Graph根据问题动态选择下一节点。这是Agent智能决策的核心机制。</p>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/llmheima/5-2/langgraph-workflow-05.webp" alt="langgraph-workflow-05.webp"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/llmheima/5-2/langgraph-workflow-05.webp" alt="langgraph-workflow-05.webp"></p>
 <p>例如，我们写三个<strong>工作节点</strong>：</p>
 <ul>
 <li>天气节点：可以查询天气</li>
 <li>新闻节点：可以查询新闻</li>
 <li>翻译节点：可以翻译</li>
 </ul>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/llmheima/5-2/langgraph-workflow-06.webp" alt="langgraph-workflow-06.webp"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/llmheima/5-2/langgraph-workflow-06.webp" alt="langgraph-workflow-06.webp"></p>
 <p>然后写一个<strong>意图识别节点</strong>，根据用户意图路由到对应的工作节点，执行对应任务：</p>
 <pre class="line-numbers language-python" data-language="python"><code class="language-python"><span class="token keyword">from</span> typing <span class="token keyword">import</span> Literal<span class="token punctuation">,</span> TypedDict
 
@@ -3973,7 +4074,7 @@ routing_graph<span class="token operator">=</span> builder<span class="token pun
     <span class="token keyword">print</span><span class="token punctuation">(</span><span class="token string-interpolation"><span class="token string">f"'</span><span class="token interpolation"><span class="token punctuation">&#123;</span>q<span class="token punctuation">&#125;</span></span><span class="token string">' -> intent=</span><span class="token interpolation"><span class="token punctuation">&#123;</span>r<span class="token punctuation">[</span><span class="token string">'intent'</span><span class="token punctuation">]</span><span class="token punctuation">&#125;</span></span><span class="token string"> -> </span><span class="token interpolation"><span class="token punctuation">&#123;</span>r<span class="token punctuation">[</span><span class="token string">'messages'</span><span class="token punctuation">]</span><span class="token punctuation">[</span><span class="token operator">-</span><span class="token number">1</span><span class="token punctuation">]</span><span class="token punctuation">.</span>content<span class="token punctuation">&#125;</span></span><span class="token string">"</span></span><span class="token punctuation">)</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
 
 <p>结构图：</p>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/llmheima/5-2/langgraph-workflow-07.webp" alt="langgraph-workflow-07.webp"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/llmheima/5-2/langgraph-workflow-07.webp" alt="langgraph-workflow-07.webp"></p>
 <p>测试：</p>
 <pre class="line-numbers language-python" data-language="python"><code class="language-python"><span class="token keyword">for</span> q <span class="token keyword">in</span> <span class="token punctuation">[</span><span class="token string">'今天北京天气如何？'</span><span class="token punctuation">,</span> <span class="token string">'倍儿爽用英文怎么说'</span><span class="token punctuation">,</span> <span class="token string">'你好'</span><span class="token punctuation">]</span><span class="token punctuation">:</span>
     r <span class="token operator">=</span> routing_graph<span class="token punctuation">.</span>invoke<span class="token punctuation">(</span><span class="token punctuation">&#123;</span><span class="token string">'messages'</span><span class="token punctuation">:</span> <span class="token punctuation">[</span>HumanMessage<span class="token punctuation">(</span>content<span class="token operator">=</span>q<span class="token punctuation">)</span><span class="token punctuation">]</span><span class="token punctuation">&#125;</span><span class="token punctuation">)</span>
@@ -3990,7 +4091,7 @@ routing_graph<span class="token operator">=</span> builder<span class="token pun
 <li><strong>工作节点（Worker）</strong>：并行执行任务</li>
 <li><strong>合成器（Synthesizer）</strong>：将worker的输出汇总为最终结果</li>
 </ul>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/llmheima/5-2/langgraph-workflow-08.webp" alt="langgraph-workflow-08.webp"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/llmheima/5-2/langgraph-workflow-08.webp" alt="langgraph-workflow-08.webp"></p>
 <p>这听起来似乎与之前讲的并行模式很像，没错这确实也属于并行模式。但不同之处在于：</p>
 <ul>
 <li>普通并行工作流：任务是需要手动拆分的，且子任务数量是固定的</li>
@@ -4140,7 +4241,7 @@ orchestrator_worker_graph <span class="token operator">=</span> orchestrator_wor
 display_graph<span class="token punctuation">(</span>orchestrator_worker_graph<span class="token punctuation">)</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
 
 <p>结构图：</p>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/llmheima/5-2/langgraph-workflow-09.webp" alt="langgraph-workflow-09.webp"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/llmheima/5-2/langgraph-workflow-09.webp" alt="langgraph-workflow-09.webp"></p>
 <p>这个结构图看起来很奇怪，只有一个worker，但其实worker的数量是动态的，由报告规划的章节数量决定。</p>
 <h4 id="测试"><a href="#测试" class="headerlink" title="测试"></a>测试</h4><pre class="line-numbers language-python" data-language="python"><code class="language-python"><span class="token comment"># Invoke</span>
 state <span class="token operator">=</span> orchestrator_worker_graph<span class="token punctuation">.</span>invoke<span class="token punctuation">(</span><span class="token punctuation">&#123;</span><span class="token string">"topic"</span><span class="token punctuation">:</span> <span class="token string">"创建一份关于LLM scaling laws的报告"</span><span class="token punctuation">&#125;</span><span class="token punctuation">)</span>
@@ -4291,7 +4392,7 @@ LLaMA 系列反向验证了 Chinchilla 缩放定律的正确性，即更小模�
 <span class="token list punctuation">-</span> 坚持伦理先行：在追求能力极限的同时，保持对可解释性、公平性、安全性的持续关注，将对齐研究嵌入模型开发全流程，确保技术向善。<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
 
 <h2 id="Evaluator-Optimizer（评估-优化循环）"><a href="#Evaluator-Optimizer（评估-优化循环）" class="headerlink" title="Evaluator-Optimizer（评估-优化循环）"></a>Evaluator-Optimizer（评估-优化循环）</h2><p>Evaluator-Optimizer 是提升Agent响应质量的重要模式</p>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/llmheima/5-2/langgraph-workflow-10.webp" alt="langgraph-workflow-10.webp"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/llmheima/5-2/langgraph-workflow-10.webp" alt="langgraph-workflow-10.webp"></p>
 <p>两个核心组件：</p>
 <ul>
 <li><strong>生成器（Generator）</strong>：产出内容 </li>
@@ -4371,7 +4472,7 @@ eval_opt_graph <span class="token operator">=</span> <span class="token punctuat
 display_graph<span class="token punctuation">(</span>eval_opt_graph<span class="token punctuation">)</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
 
 <p>结构图：</p>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/llmheima/5-2/langgraph-workflow-11.webp" alt="langgraph-workflow-11.webp"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/llmheima/5-2/langgraph-workflow-11.webp" alt="langgraph-workflow-11.webp"></p>
 <p>测试：</p>
 <pre class="line-numbers language-python" data-language="python"><code class="language-python"><span class="token keyword">print</span><span class="token punctuation">(</span><span class="token string">"=== Evaluator-Optimizer: 广告语生成 ===\n"</span><span class="token punctuation">)</span>
 r <span class="token operator">=</span> eval_opt_graph<span class="token punctuation">.</span>invoke<span class="token punctuation">(</span><span class="token punctuation">&#123;</span>
@@ -4517,7 +4618,7 @@ graph<span class="token operator">=</span> builder<span class="token punctuation
 display<span class="token punctuation">(</span>Image<span class="token punctuation">(</span>graph<span class="token punctuation">.</span>get_graph<span class="token punctuation">(</span>xray<span class="token operator">=</span><span class="token boolean">True</span><span class="token punctuation">)</span><span class="token punctuation">.</span>draw_mermaid_png<span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">)</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
 
 <p>结构：</p>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/llmheima/5-2/langgraph-workflow-12.webp" alt="langgraph-workflow-12.webp"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/llmheima/5-2/langgraph-workflow-12.webp" alt="langgraph-workflow-12.webp"></p>
 <p>可以看到，子图的名字是：<code>weather</code>，子图成为了父的一个节点。</p>
 <p>测试：</p>
 <pre class="line-numbers language-python" data-language="python"><code class="language-python">query <span class="token operator">=</span> <span class="token string">'杭州今天天气如何？'</span>
@@ -4624,7 +4725,7 @@ graph <span class="token operator">=</span> <span class="token punctuation">(</s
 display<span class="token punctuation">(</span>Image<span class="token punctuation">(</span>graph<span class="token punctuation">.</span>get_graph<span class="token punctuation">(</span>xray<span class="token operator">=</span><span class="token boolean">True</span><span class="token punctuation">)</span><span class="token punctuation">.</span>draw_mermaid_png<span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">)</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
 
 <p>结构：</p>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/llmheima/5-2/langgraph-workflow-13.webp" alt="langgraph-workflow-13.webp"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/llmheima/5-2/langgraph-workflow-13.webp" alt="langgraph-workflow-13.webp"></p>
 <p>可以看到，结构与之前并无差别。</p>
 <p>测试：</p>
 <pre class="line-numbers language-python" data-language="python"><code class="language-python">query <span class="token operator">=</span> <span class="token string">'今天北京天气如何？'</span>
@@ -4692,7 +4793,7 @@ result <span class="token operator">=</span> graph<span class="token punctuation
   说明：独立页可用 front-matter 的 player: false 关闭
   ============================================
 -->
-<link rel="stylesheet" href="/css/theme/media/star-dock.css?v=20261203a">
+<link rel="stylesheet" href="/css/theme/media/star-dock.css?v=20261204a">
 <div id="starDock" class="star-dock" data-state="open" hidden>
   <div class="sd-panel" role="group" aria-label="星野电台">
     <div class="sd-top">
@@ -4721,6 +4822,16 @@ result <span class="token operator">=</span> graph<span class="token punctuation
 
     <div class="sd-foot">
       <span class="sd-time">00:00 / 00:00</span>
+      <button type="button" class="sd-more sd-mode" data-mode="all" aria-pressed="false" aria-label="播放模式：列表循环" title="切换 列表循环 / 单曲循环">
+        <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+          <path d="M3 6.2A4 4 0 0 1 6.9 3H11" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+          <path d="M9.4 1.6 11.5 3 9.4 4.4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M13 9.8A4 4 0 0 1 9.1 13H5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+          <path d="M6.6 14.4 4.5 13 6.6 11.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+          <text class="sd-ico-one" x="8" y="9.4" text-anchor="middle" font-size="6.2" font-weight="700" fill="currentColor">1</text>
+        </svg>
+        <span class="sd-mode-txt">列表</span>
+      </button>
       <button type="button" class="sd-more" aria-expanded="false">曲单</button>
       <button type="button" class="sd-hide" aria-label="收起播放器">收起</button>
     </div>
@@ -4738,7 +4849,7 @@ result <span class="token operator">=</span> graph<span class="token punctuation
     <span class="sd-eq" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
   </button>
 </div>
-<script defer src="/js/theme/media/star-dock.js?v=20261203a"></script>
+<script defer src="/js/theme/media/star-dock.js?v=20261204a"></script>
 
 
 

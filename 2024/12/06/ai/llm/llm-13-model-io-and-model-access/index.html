@@ -42,11 +42,11 @@
   
   <link rel="stylesheet" href="/css/theme/base/post-layout.css">
   
-  <link rel="stylesheet" href="/css/theme/base/sidebar.css?v=20261205c">
+  <link rel="stylesheet" href="/css/theme/base/sidebar.css?v=20261207e">
   
   <link rel="stylesheet" href="/css/theme/base/post.css?v=20261204a">
   
-  <link rel="stylesheet" href="/css/theme/base/list-rainbow.css?v=20261204c">
+  <link rel="stylesheet" href="/css/theme/base/list-rainbow.css?v=20261207d">
   
   <!-- 全站代码高亮配色（One Dark Pro）：所有版面统一在最外层加载，任意入口进入都生效 -->
   <link rel="stylesheet" href="/css/code-table.css">
@@ -3322,7 +3322,87 @@ if (typeof particlesJS === "undefined") {
           .catch(function () { cb(null); });
       }
 
+      /* ---- 搜索完成提示音：WebAudio 现场合成两音，不加载任何音频文件 ----
+         浏览器要求 AudioContext 在用户手势里创建/恢复，所以在回车与点击
+         搜索键时会先 ensureAudio() 预热一次，异步回调里直接 beep() */
+      var actx = null;
+      function ensureAudio() {
+        try {
+          var AC = window.AudioContext || window.webkitAudioContext;
+          if (!AC) return null;
+          if (!actx) actx = new AC();
+          if (actx.state === 'suspended') actx.resume();
+          return actx;
+        } catch (e) { return null; }
+      }
+      function beep(freqs, gain) {
+        var ac = ensureAudio();
+        if (!ac || ac.state !== 'running') return;
+        var t0 = ac.currentTime + 0.01;
+        freqs.forEach(function (f, i) {
+          var o = ac.createOscillator();
+          var g = ac.createGain();
+          var t = t0 + i * 0.085;
+          o.type = 'triangle';
+          o.frequency.setValueAtTime(f, t);
+          g.gain.setValueAtTime(0.0001, t);
+          g.gain.exponentialRampToValueAtTime(gain || 0.05, t + 0.012);
+          g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
+          o.connect(g);
+          g.connect(ac.destination);
+          o.start(t);
+          o.stop(t + 0.18);
+        });
+      }
+
+      /* 命中排序：同系列按标题编号升序（01 → 02 → …），无编号的沉到最后。
+         终端紧凑列表与右栏清单共用这一份顺序，索引 / 手记两页表现一致。 */
+      function hitGroup(title, url) {
+        /* 优先认 slug 里的 -NN-（hadoop-06-version-lines），标题里的 3.5 之类不会干扰 */
+        var slug = String(url || '').replace(/[?#].*$/, '').replace(/\/+$/, '').split('/').pop() || '';
+        var m = /^(.*?)-(\d{1,3})-/.exec(slug);
+        if (m) return { key: m[1].toLowerCase(), no: parseInt(m[2], 10) };
+        m = /^(.*?)-(\d{1,3})$/.exec(slug);
+        if (m) return { key: m[1].toLowerCase(), no: parseInt(m[2], 10) };
+        /* 退化：标题里的编号 */
+        m = /^(.*?)(\d{1,3})(?!.*\d)/.exec(String(title || ''));
+        if (!m) return null;
+        return { key: m[1].replace(/[\s\-_.:：·]+$/, '').toLowerCase(), no: parseInt(m[2], 10) };
+      }
+      function sortHits(list) {
+        var order = {}, seq = 0;
+        list.forEach(function (h) {
+          var g = hitGroup(h.t, h.u);
+          if (g) {
+            if (!(g.key in order)) order[g.key] = seq++;
+            h.__g = order[g.key];
+          } else {
+            h.__g = null;
+          }
+          h.__n = g ? g.no : 0;
+        });
+        return list.slice().sort(function (a, b) {
+          if (a.__g === null && b.__g === null) return 0;
+          if (a.__g === null) return 1;
+          if (b.__g === null) return -1;
+          if (a.__g !== b.__g) return a.__g - b.__g;
+          return a.__n - b.__n;
+        });
+      }
+
       function doSearch(q) {
+        /* 无论从哪个入口进来（含页内阅读器打开的文章 / 秘境主人等无结果容器的页面），
+           搜索都回到索引页的展示方式：关掉阅读器，结果铺到右栏 */
+        if (window.StarmapReader && window.StarmapReader.isOpen && window.StarmapReader.isOpen()) {
+          try { window.StarmapReader.close(); } catch (e) {}
+        }
+        var readingMain = document.querySelector('.starmap-main.is-reading');
+        if (readingMain) readingMain.classList.remove('is-reading');
+        var canPaint = !!(document.getElementById('feedBody') || document.getElementById('archFeedBody'));
+        if (!canPaint) {
+          location.href = '/tags/?q=' + encodeURIComponent(q);
+          return;
+        }
         gen++;                        /* 掐断在途的待命打字与旧循环 */
         busy = true;
         mode = 'search';
@@ -3356,17 +3436,18 @@ if (typeof particlesJS === "undefined") {
           });
           if (!hits.length) {
             push('<span class="t-err">0 hits · 换个词试试，如 redis / netty / jvm</span>');
+            beep([420], 0.04);           /* 未命中：单声低音，跟命中区分开 */
             resetHint();
             setIdle();
             flag.textContent = 'MISS';
             return;
           }
           /* 命中清单直接铺到右栏数据流；终端里同时给一份紧凑列表 */
+          hits = sortHits(hits);
           var toFeed = (window.StarmapTagSwap && window.StarmapTagSwap.openList)
             ? window.StarmapTagSwap.openList('搜索 · ' + q, hits.slice(0, 80))
             : false;
-          push('<span class="t-hit">' + hits.length + ' hits</span>' +
-            (toFeed ? '<span class="t-dim"> · 右栏已展开</span>' : ''));
+          beep([880, 1320], 0.05);
           var listHtml = '<div class="t-hit-list">';
           hits.slice(0, 5).forEach(function (h, i) {
             listHtml += '<a class="t-hit-list-item" data-swap-item="1" href="' + esc(h.u) + '">' +
@@ -3377,6 +3458,9 @@ if (typeof particlesJS === "undefined") {
           });
           listHtml += '</div>';
           push(listHtml);
+          /* 命中提示放在列表后面，读完列表再看统计 */
+          push('<span class="t-hit t-cue">hits ' + hits.length + ' 条</span>' +
+            (toFeed ? '<span class="t-dim t-cue"> · 内容详情右栏已展开</span>' : ''));
           resetHint();
           setIdle();                    /* 结果留在屏上，不自动恢复打字 */
           flag.textContent = hits.length + ' HITS';
@@ -3418,6 +3502,7 @@ if (typeof particlesJS === "undefined") {
       input.addEventListener('keydown', function (e) {
         if (e.key === 'Escape') { resetTerm(); input.blur(); return; }
         if (e.key !== 'Enter' || e.isComposing) return;  /* 输入法选词的回车不触发搜索 */
+        ensureAudio();                                   /* 手势里预热，提示音才允许出声 */
         submit();
       });
 
@@ -3442,6 +3527,7 @@ if (typeof particlesJS === "undefined") {
       var go = document.getElementById('sbTermGo');
       if (go) {
         go.addEventListener('click', function () {
+          ensureAudio();
           input.focus();
           submit();
         });
@@ -3477,6 +3563,21 @@ if (typeof particlesJS === "undefined") {
         if (paused && seqTimer) { clearTimeout(seqTimer); seqTimer = null; }
         if (!paused && !busy && !seqTimer) runIdle();
       });
+
+      /* 外部页跳过来的搜索词：/tags/?q=xxx 落地即自动执行一次，随后清掉参数 */
+      window.StarmapTermSearch = function (q) {
+        if (!q) return;
+        if (input) input.value = q;
+        placeCaret();
+        doSearch(q);
+      };
+      (function bootQuery() {
+        var q = '';
+        try { q = new URLSearchParams(location.search).get('q') || ''; } catch (e) { q = ''; }
+        if (!q) return;
+        try { history.replaceState(null, '', location.pathname + location.hash); } catch (e) {}
+        window.setTimeout(function () { window.StarmapTermSearch(q); }, 260);
+      })();
 
       runIdle();
     })();
@@ -3522,7 +3623,7 @@ if (typeof particlesJS === "undefined") {
           <div class="dock-side">
             <div class="dock-qr">
               <em>WECHAT · 微信</em>
-              <img src="/images/wechat-qr.png" alt="微信二维码">
+              <img loading="lazy" decoding="async" src="/images/wechat-qr.png" alt="微信二维码">
               <span class="dock-qr-tip">扫码添加，备注「来自时空秘境」</span>
             </div>
           </div>
@@ -3598,21 +3699,21 @@ if (typeof particlesJS === "undefined") {
               <span class="dock-hero-halo" aria-hidden="true"></span>
               <span class="dock-hero-ring dock-hero-ring-a" aria-hidden="true"></span>
               <span class="dock-hero-ring dock-hero-ring-b" aria-hidden="true"></span>
-              <img src="/images/donate-boy.png" alt="感谢支持">
+              <img loading="lazy" decoding="async" src="/images/donate-boy.png" alt="感谢支持">
             </div>
             <em>THANKS FOR THE LIGHT</em>
             <span class="dock-hero-tip">愿每一次凌晨，都有人替你留一盏灯</span>
           </div>
           <div class="dock-pay">
             <div class="dock-qr dock-qr-row">
-              <img src="/images/alipay-qr.jpg" alt="支付宝收款码">
+              <img loading="lazy" decoding="async" src="/images/alipay-qr.jpg" alt="支付宝收款码">
               <div class="dock-qr-txt">
                 <b>支付宝 · 星途赞赏</b>
                 <span>请我喝一杯凌晨三点的咖啡</span>
               </div>
             </div>
             <div class="dock-qr dock-qr-row">
-              <img src="/images/wechat-pay-qr.jpg" alt="微信收款码">
+              <img loading="lazy" decoding="async" src="/images/wechat-pay-qr.jpg" alt="微信收款码">
               <div class="dock-qr-txt">
                 <b>微信 · 星河致谢</b>
                 <span>金额随意，心意已经收到</span>
@@ -3675,7 +3776,7 @@ if (typeof particlesJS === "undefined") {
 <li><strong>Predict（模型调用）</strong>：通过 LangChain 的统一接口调用不同模型提供商，例如 OpenAI、DeepSeek、阿里百炼、Ollama 等。</li>
 <li><strong>Parse（输出解析）</strong>：把模型返回的自然语言结果转成更稳定、程序更好处理的形式，例如字符串、JSON、结构化对象等。</li>
 </ul>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/llm/11/11-1-1-1.webp" alt="Model I&#x2F;O 三步流程：Format（模板与变量）→ Predict（LLM &#x2F; Chat Model）→ Parse（输出解析为 JSON 等结构化数据）"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/llm/11/11-1-1-1.webp" alt="Model I&#x2F;O 三步流程：Format（模板与变量）→ Predict（LLM &#x2F; Chat Model）→ Parse（输出解析为 JSON 等结构化数据）"></p>
 <p>可以把这张图看作后续几章的总地图：</p>
 <ul>
 <li><strong>Format</strong> 主要会在 <a href="/2023/06/05/llm/1-15-prompts-and-message-templates/">第 15 章 提示词与消息模板</a> 详细展开</li>
@@ -3716,7 +3817,7 @@ if (typeof particlesJS === "undefined") {
 <li><code>ChatDeepSeek(...)</code> 或 <code>init_chat_model(...)</code> 返回的对象，是<strong>你在代码里实际调用的模型对象</strong></li>
 </ul>
 <p>只有把这三层分清楚，后面你才不会把“换模型”“换平台”“换 LangChain 写法”混成一件事。</p>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/llm/11/11-2-1-1.svg" alt="模型名、模型平台、LangChain 模型对象与 AIMessage 返回对象的分层关系"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/llm/11/11-2-1-1.svg" alt="模型名、模型平台、LangChain 模型对象与 AIMessage 返回对象的分层关系"></p>
 <h3 id="2-2-LangChain-常见模型分类"><a href="#2-2-LangChain-常见模型分类" class="headerlink" title="2.2 LangChain 常见模型分类"></a>2.2 LangChain 常见模型分类</h3><p>LangChain 不提供模型权重本身，它提供的是“<strong>如何接这些模型</strong>”的统一抽象。LangChain 将大语言模型按用途分为多种类型，<strong>实际开发中最常用的是「聊天对话模型」</strong>（ChatModel），用于多轮对话、系统角色与用户消息等场景。</p>
 <p>从课程和实际项目的角度看，你最常碰到的是下面三类：</p>
 <div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">模型类型</div><div class="grid-cell">输入形式</div><div class="grid-cell">输出形式</div><div class="grid-cell">主要特点</div><div class="grid-cell">典型场景</div></div><div class="grid-row"><div class="grid-cell"><strong>LLM</strong></div><div class="grid-cell">纯文本字符串</div><div class="grid-cell">文本字符串</div><div class="grid-cell">更偏传统“文本补全”接口，无天然多角色结构</div><div class="grid-cell">单轮生成、摘要、改写、补全</div></div><div class="grid-row"><div class="grid-cell"><strong>Chat Model</strong></div><div class="grid-cell">字符串或消息列表</div><div class="grid-cell"><code>AIMessage</code></div><div class="grid-cell">更贴近对话，支持多角色消息与更丰富元数据</div><div class="grid-cell">智能助手、客服、多轮对话、Agent</div></div><div class="grid-row"><div class="grid-cell"><strong>Embeddings</strong></div><div class="grid-cell">文本或文本列表</div><div class="grid-cell">向量</div><div class="grid-cell">把文本转成语义向量，不负责生成文本</div><div class="grid-cell">RAG、检索、相似度计算、聚类</div></div></div>
@@ -3761,7 +3862,7 @@ if (typeof particlesJS === "undefined") {
 <div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">参数名</div><div class="grid-cell">作用</div><div class="grid-cell">可以怎么理解</div></div><div class="grid-row"><div class="grid-cell"><code>model</code></div><div class="grid-cell">模型名称或标识符</div><div class="grid-cell">你要调哪个模型，例如 <code>qwen-plus</code>、<code>deepseek-v4-flash</code></div></div><div class="grid-row"><div class="grid-cell"><code>model_provider</code></div><div class="grid-cell">提供商 &#x2F; 协议来源</div><div class="grid-cell">按哪种 provider 或协议创建底层客户端，例如 <code>&quot;openai&quot;</code>、<code>&quot;deepseek&quot;</code></div></div><div class="grid-row"><div class="grid-cell"><code>api_key</code></div><div class="grid-cell">接口鉴权凭证</div><div class="grid-cell">没它通常就无法调用</div></div><div class="grid-row"><div class="grid-cell"><code>base_url</code></div><div class="grid-cell">接口根地址</div><div class="grid-cell">请求发到哪里，兼容接口时尤其常见</div></div><div class="grid-row"><div class="grid-cell"><code>temperature</code></div><div class="grid-cell">随机性 &#x2F; 创造性控制</div><div class="grid-cell">越低越稳定，越高越发散</div></div><div class="grid-row"><div class="grid-cell"><code>max_tokens</code></div><div class="grid-cell">最大生成长度</div><div class="grid-cell">回答最多生成多少 token，也影响费用</div></div><div class="grid-row"><div class="grid-cell"><code>timeout</code></div><div class="grid-cell">超时时间</div><div class="grid-cell">请求最长等多久</div></div><div class="grid-row"><div class="grid-cell"><code>max_retries</code></div><div class="grid-cell">失败重试次数</div><div class="grid-cell">临时异常时自动重试几次</div></div><div class="grid-row"><div class="grid-cell"><code>stop</code></div><div class="grid-cell">停止词</div><div class="grid-cell">生成到某些位置时强制停止</div></div></div>
 
 <p>下面这张图很适合入门建立直觉：</p>
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/llm/11/11-2-5-1.webp" alt="模型常用参数示意：Temperature 控制随机性&#x2F;发散度，Max Tokens 控制单次生成长度与费用上限"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/llm/11/11-2-5-1.webp" alt="模型常用参数示意：Temperature 控制随机性&#x2F;发散度，Max Tokens 控制单次生成长度与费用上限"></p>
 <ul>
 <li><strong><code>temperature</code></strong> 管“风格和发散度”</li>
 <li><strong><code>max_tokens</code></strong> 管“长度和成本”</li>
@@ -4057,7 +4158,7 @@ model <span class="token operator">=</span> ChatZhipuAI<span class="token punctu
 <p>常见用途如下：</p>
 <div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">配置项</div><div class="grid-cell">作用</div><div class="grid-cell">常见场景</div></div><div class="grid-row"><div class="grid-cell"><code>tags</code></div><div class="grid-cell">给本次调用打标签</div><div class="grid-cell">区分 <code>rag</code>、<code>agent</code>、<code>demo</code> 等不同链路</div></div><div class="grid-row"><div class="grid-cell"><code>metadata</code></div><div class="grid-cell">记录额外上下文</div><div class="grid-cell">记录用户、业务、实验版本等信息</div></div><div class="grid-row"><div class="grid-cell"><code>callbacks</code></div><div class="grid-cell">挂接回调处理器</div><div class="grid-cell">调试、日志、观察调用过程</div></div><div class="grid-row"><div class="grid-cell"><code>configurable</code></div><div class="grid-cell">运行时切换配置</div><div class="grid-cell">在同一段代码里切换模型或参数</div></div></div>
 
-<p><img src="https://wu4yong.github.io/starry-images/assets/img/llm/11/11-3-8-1.svg" alt="LangChain 调用时业务输入与 config 的分工：业务输入给模型理解，config 给运行时管理、观测和切换使用"></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/llm/11/11-3-8-1.svg" alt="LangChain 调用时业务输入与 config 的分工：业务输入给模型理解，config 给运行时管理、观测和切换使用"></p>
 <p>一个最小例子：</p>
 <pre class="line-numbers language-python" data-language="python"><code class="language-python">response <span class="token operator">=</span> model<span class="token punctuation">.</span>invoke<span class="token punctuation">(</span>
     <span class="token string">"用一句话解释 LangChain 的作用"</span><span class="token punctuation">,</span>
@@ -4128,7 +4229,7 @@ response <span class="token operator">=</span> configurable_model<span class="to
   说明：独立页可用 front-matter 的 player: false 关闭
   ============================================
 -->
-<link rel="stylesheet" href="/css/theme/media/star-dock.css?v=20261203a">
+<link rel="stylesheet" href="/css/theme/media/star-dock.css?v=20261204a">
 <div id="starDock" class="star-dock" data-state="open" hidden>
   <div class="sd-panel" role="group" aria-label="星野电台">
     <div class="sd-top">
@@ -4157,6 +4258,16 @@ response <span class="token operator">=</span> configurable_model<span class="to
 
     <div class="sd-foot">
       <span class="sd-time">00:00 / 00:00</span>
+      <button type="button" class="sd-more sd-mode" data-mode="all" aria-pressed="false" aria-label="播放模式：列表循环" title="切换 列表循环 / 单曲循环">
+        <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+          <path d="M3 6.2A4 4 0 0 1 6.9 3H11" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+          <path d="M9.4 1.6 11.5 3 9.4 4.4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M13 9.8A4 4 0 0 1 9.1 13H5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+          <path d="M6.6 14.4 4.5 13 6.6 11.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+          <text class="sd-ico-one" x="8" y="9.4" text-anchor="middle" font-size="6.2" font-weight="700" fill="currentColor">1</text>
+        </svg>
+        <span class="sd-mode-txt">列表</span>
+      </button>
       <button type="button" class="sd-more" aria-expanded="false">曲单</button>
       <button type="button" class="sd-hide" aria-label="收起播放器">收起</button>
     </div>
@@ -4174,7 +4285,7 @@ response <span class="token operator">=</span> configurable_model<span class="to
     <span class="sd-eq" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
   </button>
 </div>
-<script defer src="/js/theme/media/star-dock.js?v=20261203a"></script>
+<script defer src="/js/theme/media/star-dock.js?v=20261204a"></script>
 
 
 
