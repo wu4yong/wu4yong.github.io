@@ -1,0 +1,77 @@
+/* ============================================================
+   侧栏「星轨年鉴 / 星云标签」横向胶囊带
+   - 内容超出容器时自动克隆一份，做无缝的从右向左流动
+   - 鼠标悬停暂停，滚轮可手动横滚，点单个胶囊进矩阵
+   - 只有超出宽度才克隆与流动，内容少时保持静态，避免无谓重绘
+   - 顺带处理 /archives/#year-2026：滚到该年份并短暂高亮
+   ============================================================ */
+(function () {
+  'use strict';
+
+  function initTracks() {
+    var tracks = document.querySelectorAll('.sb-track');
+    Array.prototype.forEach.call(tracks, function (track) {
+      var inner = track.querySelector('.sb-track-inner');
+      if (!inner || track.dataset.trackReady === '1') return;
+      track.dataset.trackReady = '1';
+
+      var half = 0;
+      var paused = false;
+
+      function measure() {
+        var need = inner.scrollWidth > track.clientWidth + 8;
+        if (need && inner.dataset.cloned !== '1') {
+          inner.innerHTML += inner.innerHTML;
+          inner.dataset.cloned = '1';
+        }
+        half = need ? inner.scrollWidth / 2 : 0;
+      }
+
+      measure();
+      window.addEventListener('resize', measure);
+
+      track.addEventListener('mouseenter', function () { paused = true; });
+      track.addEventListener('mouseleave', function () { paused = false; });
+      track.addEventListener('touchstart', function () { paused = true; }, { passive: true });
+      track.addEventListener('touchend', function () { paused = false; }, { passive: true });
+
+      track.addEventListener('wheel', function (e) {
+        if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+        track.scrollLeft += e.deltaY;
+        e.preventDefault();
+      }, { passive: false });
+
+      /* 40ms 走 1px ≈ 25px/s，比 rAF 每帧改 scroll 便宜得多 */
+      setInterval(function () {
+        if (paused || !half) return;
+        track.scrollLeft += 1;
+        if (track.scrollLeft >= half) track.scrollLeft -= half;
+      }, 40);
+    });
+  }
+
+  function openYearHash() {
+    var h = (location.hash || '').replace(/^#/, '');
+    if (!h) return;
+    try { h = decodeURIComponent(h); } catch (err) { /* 保持原样 */ }
+    var m = h.match(/^year-(\d{4})$/);
+    if (!m) return;
+    var el = document.getElementById('year-' + m[1]);
+    if (!el) return;
+    el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    el.classList.add('is-hit');
+    setTimeout(function () { el.classList.remove('is-hit'); }, 1800);
+  }
+
+  function boot() {
+    initTracks();
+    openYearHash();
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', boot);
+  } else {
+    boot();
+  }
+  window.addEventListener('hashchange', openYearHash);
+})();

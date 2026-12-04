@@ -954,13 +954,15 @@
     if (!list || !text) return;
     var d = new Date();
     var item = document.createElement('div');
-    item.className = 'log-item log-item-user' + (cls ? ' log-item-' + cls : '');
+    item.className = 'log-item log-item-user ' + (cls ? 'log-item-' + cls : 'log-item-normal');
     item.innerHTML = '<span class="log-time">' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds()) +
-      '</span><span class="log-tag">操作</span><span class="log-text"></span>';
+      '</span><span class="log-tag">操作</span><span class="log-text"></span>' +
+      '<span class="log-date">' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds()) + '</span>';
     item.querySelector('.log-text').textContent = text;
     /* 模拟日志都在 .log-scroller 里循环滚，真实点击也挂进去，视觉上连着往下排 */
     var host = list.querySelector('.log-scroller') || list;
-    host.appendChild(item);
+    if (window.StarmapLogAppend) window.StarmapLogAppend(item);
+    else host.appendChild(item);
 
     /* 只保留最近 12 条点击，避免长时间挂页把滚动队列撑爆 */
     var users = host.querySelectorAll('.log-item-user');
@@ -1025,14 +1027,14 @@
       var rt = t.closest('.rt-node');
       if (rt) {
         var ttl = labelOf(rt, '.rt-label', 'data-title');
-        if (ttl) logUser('打开文章：' + ttl);
+        if (ttl) logUser('打开 ' + ttl);
         return;
       }
 
       var row = t.closest('.coord-item, .coord-child');
       if (row) {
         var title = labelOf(row, null, 'data-title') || (row.querySelector('a') ? row.querySelector('a').textContent.trim() : '');
-        if (title) logUser('打开文章：' + title);
+        if (title) logUser('打开 ' + title);
       }
     }, true);
 

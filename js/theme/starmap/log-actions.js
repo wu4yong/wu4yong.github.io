@@ -92,6 +92,8 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initTimes);
   else initTimes();
   setTimeout(initTimes, 600);
+  /* 别的模块随时可能再写完整日期，低频补压一次，宽度不会被顶开 */
+  setInterval(compactAll, 3000);
 
   document.addEventListener('click', function (e) {
     var t = e.target;

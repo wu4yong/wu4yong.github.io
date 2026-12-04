@@ -859,7 +859,7 @@
           logUser('定位标签 · ' + (b.label || b.tagName) + '（' + ((tagPosts[b.tagName] || []).length) + ' 篇）', 'TAG');
           openRainPanel(b);
         } else if (b.href && b.href !== '#') {
-          logUser('打开文章 · ' + (b.label || b.href), 'READ');
+          logUser('打开 ' + (b.label || b.href), 'normal');
           if (window.StarmapReader) {
             window.StarmapReader.open({ url: b.href, title: b.label || '', meta: b.sub || '' });
           } else {
@@ -910,19 +910,21 @@
     var full = d.getFullYear() + '.' + pad2(d.getMonth() + 1) + '.' + pad2(d.getDate()) +
       ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
     var item = document.createElement('div');
-    item.className = 'log-item log-item-user log-item-info';
+    item.className = 'log-item log-item-user log-item-normal';
     item.dataset.ts = full;
     item.innerHTML =
       '<span class="log-time" title="' + full + '">' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds()) + '</span>' +
       '<span class="log-sep"></span>' +
       '<span class="log-tag">' + (level || '操作') + '</span>' +
       '<span class="log-text"></span>' +
+      '<span class="log-date">' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds()) + '</span>' +
       '<span class="log-actions">' +
         '<button type="button" class="log-act" data-act="view">查看详情</button>' +
         '<button type="button" class="log-act" data-act="copy">复制</button>' +
       '</span>';
     item.querySelector('.log-text').textContent = text;
-    host.appendChild(item);
+    if (window.StarmapLogAppend) window.StarmapLogAppend(item);
+    else host.appendChild(item);
     var rows = host.querySelectorAll('.log-item-user');
     if (rows.length > 12) rows[0].remove();
     if (typeof host.scrollTop === 'number') host.scrollTop = host.scrollHeight;
