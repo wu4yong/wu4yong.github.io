@@ -30,9 +30,11 @@
   function collectPosts() {
     var out = [];
     var seen = {};
-    document.querySelectorAll('[data-title][data-url]').forEach(function (el) {
-      var t = el.dataset.title;
+    /* data-title 已从坐标行上摘掉（省 HTML 体积）：标题回落到行内 <a> 的文本。
+       选择器改为按容器类名取，覆盖归档坐标行 / 子菜单 / 索引页数据流 / 星屿乐园列表 */
+    document.querySelectorAll('.coord-item[data-url], .coord-child[data-url], .feed-item[data-url], .fun-post[data-url]').forEach(function (el) {
       var u = el.dataset.url;
+      var t = el.dataset.title || (el.querySelector('a') ? el.querySelector('a').textContent.trim() : '');
       if (!t || !u || seen[u]) return;
       seen[u] = 1;
       out.push({ title: t, url: u, date: el.dataset.date || '' });
