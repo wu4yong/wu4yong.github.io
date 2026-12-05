@@ -124,12 +124,13 @@
 
   var lastOpen = { name: '', at: 0 };
 
-  function open(name) {
+  /* done(ok)：清单铺开后回报，调用方据此决定「打开了」还是「该换条路」 */
+  function open(name, done) {
     var el = host();
-    if (!el || !name) return false;
+    if (!el || !name) { if (done) done(false); return false; }
     /* 同一标签在 400ms 内被两个监听器各调一次，只认第一次，否则会叠两层过渡 */
     var now = Date.now();
-    if (name === lastOpen.name && now - lastOpen.at < 400) return true;
+    if (name === lastOpen.name && now - lastOpen.at < 400) { if (done) done(true); return true; }
     lastOpen = { name: name, at: now };
     load(function (map) {
       var list = map[name] || [];
@@ -142,12 +143,13 @@
         });
       }
       if (!list.length) {
-        /* 没有清单：按站点 404 处理 */
-        location.href = '/404.html';
+        /* 没有清单：保持原样，不把用户甩去 404 —— 调用方多半还有别的话要说 */
+        if (done) done(false);
         return;
       }
       render(el, '标签 · ' + name, list);
       currentName = name;
+      if (done) done(true);
     });
     return true;
   }
