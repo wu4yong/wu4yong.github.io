@@ -444,17 +444,14 @@
 
   /* 共现：同一篇文章同时属于两个标签 → 一条关联 */
   function computeCooccurrence() {
-    var dataset = document.querySelector('.tag-dataset');
-    if (!dataset) return [];
+    /* 数据来自 tags.njk 解析出的 window.STARMAP_POSTS（页面里不再有 .tag-dataset 节点） */
+    var SP = window.STARMAP_POSTS;
+    if (!SP || !SP.all) return [];
 
     var postTags = {};
-    dataset.querySelectorAll('.tag-posts').forEach(function (box) {
-      var tag = box.getAttribute('data-tag');
-      box.querySelectorAll('.tag-post-data').forEach(function (p) {
-        var url = p.getAttribute('data-url');
-        if (!url) return;
-        (postTags[url] || (postTags[url] = [])).push(tag);
-      });
+    SP.all.forEach(function (p) {
+      if (!p.url) return;
+      (postTags[p.url] || (postTags[p.url] = [])).push(p.tag);
     });
 
     var weights = {};
@@ -520,17 +517,8 @@
     starLinks = [];
     if (!stars.length) return;
 
-    var tagOfPost = {};
-    var dataset = document.querySelector('.tag-dataset');
-    if (dataset) {
-      dataset.querySelectorAll('.tag-posts').forEach(function (box) {
-        var tag = box.getAttribute('data-tag');
-        box.querySelectorAll('.tag-post-data').forEach(function (p) {
-          var u = p.getAttribute('data-url');
-          if (u) tagOfPost[u] = tag;
-        });
-      });
-    }
+    /* 文章 → 主归属标签：直接读内存里的全局表，不再遍历隐藏 DOM */
+    var tagOfPost = (window.STARMAP_POSTS && window.STARMAP_POSTS.tagOfUrl) || {};
 
     var used = {};                       /* 每个宿主节点已吸了几颗，避免糊成一团 */
 
@@ -840,16 +828,7 @@
     }
 
     if (VIEW === 'graph' && store.articleUrl) {
-      var dataset = document.querySelector('.tag-dataset');
-      var hitTag = '';
-      if (dataset) {
-        dataset.querySelectorAll('.tag-posts').forEach(function (box) {
-          if (hitTag) return;
-          box.querySelectorAll('.tag-post-data').forEach(function (p) {
-            if (!hitTag && p.getAttribute('data-url') === store.articleUrl) hitTag = box.getAttribute('data-tag');
-          });
-        });
-      }
+      var hitTag = (window.STARMAP_POSTS && window.STARMAP_POSTS.tagOfUrl[store.articleUrl]) || '';
       if (hitTag) {
         var tagNode = focusById(hitTag);
         if (tagNode) tagNode.el.classList.add('rv-anchor-pulse');
