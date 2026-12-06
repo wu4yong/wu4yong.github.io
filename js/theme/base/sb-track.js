@@ -15,6 +15,9 @@
       if (!inner || track.dataset.trackReady === '1') return;
       track.dataset.trackReady = '1';
 
+      /* 2026-12-06 星云标签双行也走同一套：整块 inner（两行网格）克隆一份，
+         滚动半程后回绕，形成双行无缝跑马灯；悬停 / 按下时暂停 */
+
       var half = 0;
       var paused = false;
 
