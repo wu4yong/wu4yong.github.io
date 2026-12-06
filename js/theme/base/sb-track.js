@@ -30,10 +30,25 @@
       measure();
       window.addEventListener('resize', measure);
 
+      var holdTimer = 0;
+
       track.addEventListener('mouseenter', function () { paused = true; });
       track.addEventListener('mouseleave', function () { paused = false; });
       track.addEventListener('touchstart', function () { paused = true; }, { passive: true });
       track.addEventListener('touchend', function () { paused = false; }, { passive: true });
+
+      /* 按下到抬起之间胶囊带继续滚动，会让 mousedown / mouseup 落在不同胶囊上，
+         浏览器就不派发 click——表现为「点了没反应」。按下即锁住 1.2s，等这次点击落定。 */
+      function hold() {
+        paused = true;
+        if (holdTimer) window.clearTimeout(holdTimer);
+        holdTimer = window.setTimeout(function () {
+          holdTimer = 0;
+          if (!track.matches(':hover')) paused = false;
+        }, 1200);
+      }
+      track.addEventListener('pointerdown', hold, { passive: true });
+      track.addEventListener('focusin', hold);
 
       track.addEventListener('wheel', function (e) {
         if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;

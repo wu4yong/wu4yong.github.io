@@ -5,7 +5,7 @@
   作用：点侧栏「星芒热榜 / 星云标签」时，不跳页也不弹小窗，把右侧数据流卡片
         换成该标签的文章清单；左栏坐标矩阵从此只读，不再被整块替换。
         头部（标题 / 计数 / 返回）单独更新，内容区只换列表，布局高度恒定。
-  依赖：scripts/tag-index.js 生成的 /tag-index.json；页面里带 data-tag-swap 的容器
+  依赖：scripts/cat-index.js 生成的 /cat-index.json（按二级技术分类索引）；页面里带 data-tag-swap 的容器
   最后修改：2026-12-04
   ============================================
 */
@@ -25,14 +25,30 @@
     waiting.push(cb);
     if (loading) return;
     loading = true;
-    fetch('/tag-index.json', { credentials: 'same-origin' })
+    /* 请求万一挂住（预览服务在重建、网络抖动），不能让 loading 永久为 true：
+       否则之后每次点标签都只往 waiting 里排队，页面表现为「点什么都没反应」 */
+    var settled = false;
+    var timer = window.setTimeout(function () {
+      if (settled) return;
+      settled = true;
+      loading = false;
+      /* 不写 cache，下次点击还能重试 */
+      waiting.splice(0).forEach(function (fn) { fn({}); });
+    }, 5000);
+    fetch('/cat-index.json', { credentials: 'same-origin' })
       .then(function (r) { return r.json(); })
       .then(function (json) {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
         cache = json || {};
         loading = false;
         waiting.splice(0).forEach(function (fn) { fn(cache); });
       })
       .catch(function () {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
         cache = {};
         loading = false;
         waiting.splice(0).forEach(function (fn) { fn(cache); });
@@ -58,6 +74,19 @@
     });
   }
 
+  /* 展示名：分类 slug / 标签名统一成正式写法（js → JavaScript、面试 → Interview），
+     映射表由 scripts/display-name.js 注入到 window.STAR_DISPLAY */
+  function disp(name) {
+    var m = window.STAR_DISPLAY || {};
+    if (m[name]) return m[name];
+    var low = String(name || '').toLowerCase();
+    var keys = Object.keys(m);
+    for (var i = 0; i < keys.length; i++) {
+      if (keys[i].toLowerCase() === low) return m[keys[i]];
+    }
+    return name;
+  }
+
   function render(el, title, list) {
     /* 首次切换前把「上一视图」的内容与头部文案存下来：返回时原样还原，
        所以从热榜点进标签、再返回，回到的是热榜而不是默认的最近更新 */
@@ -78,7 +107,7 @@
     list.forEach(function (post) {
       html += '<a class="feed-item" data-swap-item="1" href="' + esc(post.u) + '">';
       html += '<span class="feed-dot"></span>';
-      html += '<span class="feed-item-title tagswap-title">' + esc(post.t) + '</span>';
+      html += '<span class="feed-item-title tagswap-title">' + esc(post.s || post.t) + '</span>';
       html += '<span class="feed-item-date tagswap-date">' + esc(post.d) + '</span>';
       html += '</a>';
     });
@@ -147,7 +176,7 @@
         if (done) done(false);
         return;
       }
-      render(el, '标签 · ' + name, list);
+      render(el, '技术 · ' + disp(name), list);
       currentName = name;
       if (done) done(true);
     });
@@ -214,5 +243,12 @@
      页面有数据流容器就预取标签清单，点下去直接播动画。 */
   if (host()) load(function () {});
 
-  window.StarmapTagSwap = { open: open, load: load, openList: openList };
+  window.StarmapTagSwap = {
+    open: open,
+    load: load,
+    openList: openList,
+    /* 右栏是否正停在某个标签的清单上（矩阵要展开时用来判断是否需要退回默认视图） */
+    isTagView: function () { var el = host(); return !!(el && el.dataset.swapOrigin); },
+    reset: function () { reset(host()); }
+  };
 })();
