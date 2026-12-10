@@ -1,0 +1,520 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>theory-05-ReentrantLock 与读写锁：条件变量与两种计数 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2018-01-07</span>
+  </div>
+
+  <h1 class="mb-title">theory-05-ReentrantLock 与读写锁：条件变量与两种计数</h1>
+  <div class="mb-sub">
+    分类：java · concurrency
+     ｜ 标签：Java
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-concurrency"></div>
+
+<h1 id="05-ReentrantLock-与读写锁：条件变量与两种计数"><a href="#05-ReentrantLock-与读写锁：条件变量与两种计数" class="headerlink" title="05 ReentrantLock 与读写锁：条件变量与两种计数"></a>05 ReentrantLock 与读写锁：条件变量与两种计数</h1><p>上一篇把 AQS 的骨架拆完了：一个 <code>state</code>、一条双向队列、一对 <code>park/unpark</code>。这一篇看两件在骨架上长出来的东西——<code>ReentrantLock</code> 怎么在 <code>state</code> 上做「重入计数」，<code>ReentrantReadWriteLock</code> 怎么把<strong>一个</strong> <code>state</code> 拆成读、写两个计数器，让读读并行、读写互斥。</p>
+<p>外加一个常被忽略的部件：<code>ConditionObject</code>。它和 <code>synchronized</code> 的 WaitSet 位置相同，但实现是<strong>另一条独立的单向队列</strong>，<code>signal</code> 干的其实是「搬家」——把节点从条件队列搬进 AQS 队列。</p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/java/concurrency/theory-05-rw-four-waiting.webp" alt="两读两写挤在一条队列里"></p>
+<p><em>读写锁和 ReentrantLock 用的是同一个 Sync，队列、state 共用；浅蓝是共享节点，灰色是独占节点｜依据讲义第 64 页重绘</em></p>
+
+<div class="ver-note"><p><strong>版本口径说明</strong></p>
+<ul>
+<li>源码以 JDK 11 为准；<code>state</code> 高 16 位记读锁、低 16 位记写锁的布局从未变过；</li>
+<li>条件队列的 <code>waitStatus</code> 用 <code>-2</code>（<code>CONDITION</code>）标记「我在等条件」，搬进 AQS 队列时改回 <code>0</code>；</li>
+<li>图里的 <code>state = 1_0</code> 表示「读计数 1、写计数 0」，与源码里 <code>c &gt;&gt;&gt; 16</code> &#x2F; <code>c &amp; 0xFFFF</code> 的取法对应。</li>
+</ul>
+</div>
+
+
+<h2 id="一、这一讲要达到什么"><a href="#一、这一讲要达到什么" class="headerlink" title="一、这一讲要达到什么"></a>一、这一讲要达到什么</h2><ol>
+<li>说清可重入是怎么靠 <code>state</code> 累加实现的，以及重入几次就要 <code>unlock</code> 几次；</li>
+<li>区分「不可打断的排队」与 <code>lockInterruptibly</code> 的差别——一个醒来标记中断，一个直接抛异常；</li>
+<li>指出公平锁与非公平锁的<strong>唯一</strong>分歧点：<code>tryAcquire</code> 里那句 <code>hasQueuedPredecessors()</code>；</li>
+<li>讲完 <code>await</code> → <code>signal</code> → 重新竞争的完整搬运过程；</li>
+<li>用 <code>state</code> 的高低 16 位解释读写锁的三种阻塞关系，以及读锁的<strong>传播唤醒</strong>。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><ul>
+<li>AQS 的 <code>state</code>、双向队列与 <code>Node.waitStatus</code> 五个取值（见 <a href="/2018/01/07/java/concurrency/theory-04-park-aqs/">THEORY04</a>）；</li>
+<li><code>ReentrantLock</code> 的基本用法、<code>Condition</code> 的 <code>await/signal</code> 语义；</li>
+<li>位运算：<code>c &gt;&gt;&gt; 16</code>、<code>c &amp; 0xFFFF</code>、<code>SHARED_UNIT = 1 &lt;&lt; 16</code>。</li>
+</ul>
+<h2 id="三、可重入：state-就是计数器"><a href="#三、可重入：state-就是计数器" class="headerlink" title="三、可重入：state 就是计数器"></a>三、可重入：state 就是计数器</h2><p><code>ReentrantLock</code> 的重入靠一句话：<strong>owner 是自己，就把 <code>state</code> 加一</strong>。</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">final</span> <span class="token keyword">boolean</span> <span class="token function">nonfairTryAcquire</span><span class="token punctuation">(</span><span class="token keyword">int</span> acquires<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+    <span class="token keyword">final</span> <span class="token class-name">Thread</span> current <span class="token operator">=</span> <span class="token class-name">Thread</span><span class="token punctuation">.</span><span class="token function">currentThread</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token keyword">int</span> c <span class="token operator">=</span> <span class="token function">getState</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token keyword">if</span> <span class="token punctuation">(</span>c <span class="token operator">==</span> <span class="token number">0</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+        <span class="token keyword">if</span> <span class="token punctuation">(</span><span class="token function">compareAndSetState</span><span class="token punctuation">(</span><span class="token number">0</span><span class="token punctuation">,</span> acquires<span class="token punctuation">)</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+            <span class="token function">setExclusiveOwnerThread</span><span class="token punctuation">(</span>current<span class="token punctuation">)</span><span class="token punctuation">;</span>
+            <span class="token keyword">return</span> <span class="token boolean">true</span><span class="token punctuation">;</span>
+        <span class="token punctuation">&#125;</span>
+    <span class="token punctuation">&#125;</span> <span class="token keyword">else</span> <span class="token keyword">if</span> <span class="token punctuation">(</span>current <span class="token operator">==</span> <span class="token function">getExclusiveOwnerThread</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>   <span class="token comment">// 重入</span>
+        <span class="token keyword">int</span> nextc <span class="token operator">=</span> c <span class="token operator">+</span> acquires<span class="token punctuation">;</span>
+        <span class="token keyword">if</span> <span class="token punctuation">(</span>nextc <span class="token operator">&lt;</span> <span class="token number">0</span><span class="token punctuation">)</span> <span class="token keyword">throw</span> <span class="token keyword">new</span> <span class="token class-name">Error</span><span class="token punctuation">(</span><span class="token string">"Maximum lock count exceeded"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token function">setState</span><span class="token punctuation">(</span>nextc<span class="token punctuation">)</span><span class="token punctuation">;</span>   <span class="token comment">// 已持锁，直接 set，无需 CAS</span>
+        <span class="token keyword">return</span> <span class="token boolean">true</span><span class="token punctuation">;</span>
+    <span class="token punctuation">&#125;</span>
+    <span class="token keyword">return</span> <span class="token boolean">false</span><span class="token punctuation">;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>两个细节值得记住：</p>
+<ul>
+<li>重入分支用 <code>setState</code> 而不是 <code>compareAndSetState</code>——锁已经在自己手里，不存在竞争，少了 CAS 的失败重试；</li>
+<li><code>nextc &lt; 0</code> 是溢出检查，<code>state</code> 是 <code>int</code>，理论上限 2³¹−1，实际打不到，但代码不许沉默。</li>
+</ul>
+<p>释放侧的对称逻辑是：<code>state</code> 减到 0 才算真正释放。</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">protected</span> <span class="token keyword">final</span> <span class="token keyword">boolean</span> <span class="token function">tryRelease</span><span class="token punctuation">(</span><span class="token keyword">int</span> releases<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+    <span class="token keyword">int</span> c <span class="token operator">=</span> <span class="token function">getState</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">-</span> releases<span class="token punctuation">;</span>
+    <span class="token keyword">if</span> <span class="token punctuation">(</span><span class="token class-name">Thread</span><span class="token punctuation">.</span><span class="token function">currentThread</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">!=</span> <span class="token function">getExclusiveOwnerThread</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">)</span>
+        <span class="token keyword">throw</span> <span class="token keyword">new</span> <span class="token class-name">IllegalMonitorStateException</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token keyword">boolean</span> free <span class="token operator">=</span> <span class="token boolean">false</span><span class="token punctuation">;</span>
+    <span class="token keyword">if</span> <span class="token punctuation">(</span>c <span class="token operator">==</span> <span class="token number">0</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>                 <span class="token comment">// 只有减到 0 才放行后继</span>
+        free <span class="token operator">=</span> <span class="token boolean">true</span><span class="token punctuation">;</span>
+        <span class="token function">setExclusiveOwnerThread</span><span class="token punctuation">(</span><span class="token keyword">null</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token punctuation">&#125;</span>
+    <span class="token function">setState</span><span class="token punctuation">(</span>c<span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token keyword">return</span> free<span class="token punctuation">;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<blockquote>
+<p>所以「加锁几次就要解锁几次」不是约定，是计数器的直接后果。少解一次，后续线程永远 park 在队列里。</p>
+</blockquote>
+<h2 id="四、可打断：两种模式差一个-throw"><a href="#四、可打断：两种模式差一个-throw" class="headerlink" title="四、可打断：两种模式差一个 throw"></a>四、可打断：两种模式差一个 <code>throw</code></h2><p>AQS 内部排队等待的线程是 <code>park</code> 状态，而 <code>park</code> 能被 <code>interrupt</code> 打断。打断之后怎么处理，就是两种模式的分界：</p>
+<p><strong>不可打断模式</strong>（<code>lock()</code>）：醒来发现是中断唤醒的，把 <code>interrupted</code> 记成 true，<strong>继续循环抢锁</strong>，直到拿到锁才返回；返回后由 <code>acquire</code> 调 <code>selfInterrupt()</code> 把中断标记补回去。</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token comment">// acquireQueued 里</span>
+<span class="token keyword">if</span> <span class="token punctuation">(</span><span class="token function">shouldParkAfterFailedAcquire</span><span class="token punctuation">(</span>p<span class="token punctuation">,</span> node<span class="token punctuation">)</span> <span class="token operator">&amp;&amp;</span> <span class="token function">parkAndCheckInterrupt</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+    interrupted <span class="token operator">=</span> <span class="token boolean">true</span><span class="token punctuation">;</span>      <span class="token comment">// 只记标记，不停循环</span>
+<span class="token punctuation">&#125;</span>
+<span class="token punctuation">.</span><span class="token punctuation">.</span><span class="token punctuation">.</span>
+<span class="token keyword">return</span> interrupted<span class="token punctuation">;</span>          <span class="token comment">// 拿到锁之后才返回</span>
+
+<span class="token comment">// acquire 里</span>
+<span class="token keyword">if</span> <span class="token punctuation">(</span><span class="token operator">!</span><span class="token function">tryAcquire</span><span class="token punctuation">(</span>arg<span class="token punctuation">)</span> <span class="token operator">&amp;&amp;</span> <span class="token function">acquireQueued</span><span class="token punctuation">(</span><span class="token function">addWaiter</span><span class="token punctuation">(</span><span class="token class-name">Node</span><span class="token punctuation">.</span><span class="token constant">EXCLUSIVE</span><span class="token punctuation">)</span><span class="token punctuation">,</span> arg<span class="token punctuation">)</span><span class="token punctuation">)</span>
+    <span class="token function">selfInterrupt</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>         <span class="token comment">// 重新产生一次中断</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p><strong>可打断模式</strong>（<code>lockInterruptibly()</code>）：同一位置直接 <code>throw new InterruptedException()</code>，<code>finally</code> 里 <code>cancelAcquire(node)</code> 把自己标成 <code>CANCELLED</code> 并修好前后指针。</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">if</span> <span class="token punctuation">(</span><span class="token function">shouldParkAfterFailedAcquire</span><span class="token punctuation">(</span>p<span class="token punctuation">,</span> node<span class="token punctuation">)</span> <span class="token operator">&amp;&amp;</span> <span class="token function">parkAndCheckInterrupt</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+    <span class="token keyword">throw</span> <span class="token keyword">new</span> <span class="token class-name">InterruptedException</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>   <span class="token comment">// 不再回到 for(;;)</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<p>差别就一行 <code>throw</code>，但语义完全不同：前者保证「拿不到锁绝不返回」，后者保证「随时能撤」。这也是 <code>ReentrantLock</code> 相对 <code>synchronized</code> 唯一无法被替代的能力——<code>synchronized</code> 的 <code>BLOCKED</code> 状态打断不了。</p>
+<h2 id="五、公平与非公平：一句-hasQueuedPredecessors"><a href="#五、公平与非公平：一句-hasQueuedPredecessors" class="headerlink" title="五、公平与非公平：一句 hasQueuedPredecessors"></a>五、公平与非公平：一句 <code>hasQueuedPredecessors</code></h2><p>非公平锁的 <code>lock()</code> 先抢一次 CAS，<strong>不问队列</strong>：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">final</span> <span class="token keyword">void</span> <span class="token function">lock</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>                 <span class="token comment">// NonfairSync</span>
+    <span class="token keyword">if</span> <span class="token punctuation">(</span><span class="token function">compareAndSetState</span><span class="token punctuation">(</span><span class="token number">0</span><span class="token punctuation">,</span> <span class="token number">1</span><span class="token punctuation">)</span><span class="token punctuation">)</span>
+        <span class="token function">setExclusiveOwnerThread</span><span class="token punctuation">(</span><span class="token class-name">Thread</span><span class="token punctuation">.</span><span class="token function">currentThread</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token keyword">else</span>
+        <span class="token function">acquire</span><span class="token punctuation">(</span><span class="token number">1</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>公平锁的 <code>lock()</code> 连这第一步都不做，直接 <code>acquire(1)</code>，并在 <code>tryAcquire</code> 里加一句前置检查：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">protected</span> <span class="token keyword">final</span> <span class="token keyword">boolean</span> <span class="token function">tryAcquire</span><span class="token punctuation">(</span><span class="token keyword">int</span> acquires<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>   <span class="token comment">// FairSync</span>
+    <span class="token keyword">final</span> <span class="token class-name">Thread</span> current <span class="token operator">=</span> <span class="token class-name">Thread</span><span class="token punctuation">.</span><span class="token function">currentThread</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token keyword">int</span> c <span class="token operator">=</span> <span class="token function">getState</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token keyword">if</span> <span class="token punctuation">(</span>c <span class="token operator">==</span> <span class="token number">0</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+        <span class="token keyword">if</span> <span class="token punctuation">(</span><span class="token operator">!</span><span class="token function">hasQueuedPredecessors</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">&amp;&amp;</span> <span class="token function">compareAndSetState</span><span class="token punctuation">(</span><span class="token number">0</span><span class="token punctuation">,</span> acquires<span class="token punctuation">)</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+            <span class="token function">setExclusiveOwnerThread</span><span class="token punctuation">(</span>current<span class="token punctuation">)</span><span class="token punctuation">;</span>
+            <span class="token keyword">return</span> <span class="token boolean">true</span><span class="token punctuation">;</span>
+        <span class="token punctuation">&#125;</span>
+    <span class="token punctuation">&#125;</span>
+    <span class="token comment">// 重入分支与非公平完全一致</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p><code>hasQueuedPredecessors()</code> 判断的是「队列里有没有比我更早的等待者」，逻辑是：队列非空（<code>h != tail</code>），并且「老二为空」或「老二不是我」——两个条件合起来就是「除了我，还有人在排队」。</p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/java/concurrency/theory-05-rw-fair-vs-unfair.webp" alt="公平与非公平的分歧点"></p>
+<p><em>ReentrantLock 只差一个 <code>hasQueuedPredecessors()</code>；读写锁要多两个 <code>shouldBlock</code>｜依据讲义第 54、71 页源码整理</em></p>
+<h2 id="六、条件变量：signal-其实是在搬家"><a href="#六、条件变量：signal-其实是在搬家" class="headerlink" title="六、条件变量：signal 其实是在搬家"></a>六、条件变量：signal 其实是在搬家</h2><p><code>ConditionObject</code> 的官方描述是「每个条件变量对应一个等待队列」，但这句话容易让人以为它就是 AQS 队列的一部分。<strong>不是</strong>——它是独立的一条单向链，用 <code>firstWaiter</code> &#x2F; <code>lastWaiter</code> 两个指针维护，节点用 <code>nextWaiter</code> 串起来，完全不参与 <code>head</code> &#x2F; <code>tail</code>。</p>
+<h3 id="6-1-await-三步"><a href="#6-1-await-三步" class="headerlink" title="6.1 await 三步"></a>6.1 await 三步</h3><pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">public</span> <span class="token keyword">final</span> <span class="token keyword">void</span> <span class="token function">await</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token keyword">throws</span> <span class="token class-name">InterruptedException</span> <span class="token punctuation">&#123;</span>
+    <span class="token class-name">Node</span> node <span class="token operator">=</span> <span class="token function">addConditionWaiter</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>           <span class="token comment">// ① 挂到条件队列尾部，waitStatus = -2</span>
+    <span class="token keyword">int</span> savedState <span class="token operator">=</span> <span class="token function">fullyRelease</span><span class="token punctuation">(</span>node<span class="token punctuation">)</span><span class="token punctuation">;</span>        <span class="token comment">// ② 一次把锁放干净</span>
+    <span class="token keyword">int</span> interruptMode <span class="token operator">=</span> <span class="token number">0</span><span class="token punctuation">;</span>
+    <span class="token keyword">while</span> <span class="token punctuation">(</span><span class="token operator">!</span><span class="token function">isOnSyncQueue</span><span class="token punctuation">(</span>node<span class="token punctuation">)</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>              <span class="token comment">// ③ 只要还没搬进 AQS 队列就睡</span>
+        <span class="token class-name">LockSupport</span><span class="token punctuation">.</span><span class="token function">park</span><span class="token punctuation">(</span><span class="token keyword">this</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token keyword">if</span> <span class="token punctuation">(</span><span class="token punctuation">(</span>interruptMode <span class="token operator">=</span> <span class="token function">checkInterruptWhileWaiting</span><span class="token punctuation">(</span>node<span class="token punctuation">)</span><span class="token punctuation">)</span> <span class="token operator">!=</span> <span class="token number">0</span><span class="token punctuation">)</span> <span class="token keyword">break</span><span class="token punctuation">;</span>
+    <span class="token punctuation">&#125;</span>
+    <span class="token keyword">if</span> <span class="token punctuation">(</span><span class="token function">acquireQueued</span><span class="token punctuation">(</span>node<span class="token punctuation">,</span> savedState<span class="token punctuation">)</span> <span class="token operator">&amp;&amp;</span> interruptMode <span class="token operator">!=</span> <span class="token constant">THROW_IE</span><span class="token punctuation">)</span>
+        interruptMode <span class="token operator">=</span> <span class="token constant">REINTERRUPT</span><span class="token punctuation">;</span>
+    <span class="token keyword">if</span> <span class="token punctuation">(</span>interruptMode <span class="token operator">!=</span> <span class="token number">0</span><span class="token punctuation">)</span> <span class="token function">reportInterruptAfterWait</span><span class="token punctuation">(</span>interruptMode<span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>第一步 <code>addConditionWaiter</code> 建节点，<code>waitStatus = -2</code>：</p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/java/concurrency/theory-05-await-cond-queue.webp" alt="await 第一步：进条件队列"></p>
+<p><em><code>-2</code> 的语义是「我在等条件」，这个值只在条件队列里有效｜依据讲义第 55 页重绘</em></p>
+<p>第二步 <code>fullyRelease</code> 把 <code>state</code> 一次性清零（重入三次就减三次，所以它返回 <code>savedState</code> 供后续恢复），并唤醒 AQS 队列老二：</p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/java/concurrency/theory-05-await-release.webp" alt="await 第二步：释放锁"></p>
+<p><em>注意这时 <code>Thread-0</code> 已经不在 AQS 队列里了，它的节点只在条件队列中｜依据讲义第 55–56 页重绘</em></p>
+<p>第三步 park 自己。此后它只等两件事：被 <code>signal</code> 搬进 AQS 队列，或被中断&#x2F;超时。</p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/java/concurrency/theory-05-await-park.webp" alt="await 第三步：park"></p>
+<p><em>循环条件 <code>!isOnSyncQueue(node)</code> 是自旋判断，搬过去了就跳出循环去抢锁｜依据讲义第 56 页重绘</em></p>
+<p>多个线程等待时，条件队列是一条队列：</p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/java/concurrency/theory-05-await-multi-waiter.webp" alt="多个等待者"></p>
+<p><em><code>signal</code> 只取队首，<code>signalAll</code> 全取；同一条链上混着不同 <code>Condition</code> 的节点是不可能的——一个 <code>Condition</code> 一条链｜依据讲义第 57 页重绘</em></p>
+<h3 id="6-2-signal-两步"><a href="#6-2-signal-两步" class="headerlink" title="6.2 signal 两步"></a>6.2 signal 两步</h3><p><code>signal()</code> 里有一句强前置：<code>if (!isHeldExclusively()) throw new IllegalMonitorStateException();</code>——<strong>必须持有锁才能唤醒</strong>，这也是它内部不需要额外加锁的原因（与 <code>notify</code> 必须持锁同理）。</p>
+<p><code>doSignal</code> 把队首摘下、<code>nextWaiter</code> 断开：</p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/java/concurrency/theory-05-signal-take.webp" alt="signal 取队首"></p>
+<p><em>取的是 <code>firstWaiter</code>，不是「第一个有效的」——被取消的节点会在 <code>addConditionWaiter</code> 时顺手清理｜依据讲义第 57 页重绘</em></p>
+<p><code>transferForSignal</code> 才是搬运：CAS 把 <code>-2</code> 改成 <code>0</code>（改不成功说明已被取消，直接返回 false 换下一个），<code>enq</code> 挂到 AQS 队尾，再把新前驱置为 <code>-1</code>：</p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/java/concurrency/theory-05-signal-transfer.webp" alt="transferForSignal：搬进 AQS 队列"></p>
+<p><em>搬完这个线程仍未持有锁，它得在 AQS 队列里排队，等前驱释放时被 unpark｜依据讲义第 57 页重绘</em></p>
+<p>一个容易踩的点：<code>signal</code> 之后线程<strong>未必马上跑</strong>。它只是从「等条件」变成「等锁」，如果此时队列前面还有人在排队，依旧要 park。这就是「<code>signal</code> 不等于恢复执行」的准确表述。</p>
+<p>超时版本走的是同一条路，只是睡变成了 <code>parkNanos</code>，醒来后自己调 <code>transferAfterCancelledWait</code> 搬回 AQS 队列：</p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/java/concurrency/theory-05-await-timeout.webp" alt="awaitNanos 超时"></p>
+<p><em>超时不是「直接返回」，仍要排队拿锁；<code>savedState</code> 会在 <code>acquireQueued</code> 时被还回去｜依据讲义第 61 页重绘</em></p>
+<h2 id="七、读写锁：一个-state-装两个计数器"><a href="#七、读写锁：一个-state-装两个计数器" class="headerlink" title="七、读写锁：一个 state 装两个计数器"></a>七、读写锁：一个 state 装两个计数器</h2><p><code>ReentrantReadWriteLock</code> 的 <code>Sync</code> 继承 AQS，<code>state</code> 的 32 位被切成两半：</p>
+<pre class="line-numbers language-text" data-language="text"><code class="language-text"> 31            16 15             0
++----------------+---------------+
+|   读锁计数 r    |  写锁计数 w    |
++----------------+---------------+
+  r = c >>> 16        w = c &amp; 0xFFFF<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>三条互斥规则由这两个计数直接表达：</p>
+<table>
+<thead>
+<tr>
+<th>当前持有</th>
+<th>新请求读锁</th>
+<th>新请求写锁</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>无</td>
+<td>允许（r+1）</td>
+<td>允许（w+1）</td>
+</tr>
+<tr>
+<td>读锁（r&gt;0）</td>
+<td>允许（r+1）</td>
+<td>阻塞</td>
+</tr>
+<tr>
+<td>写锁（w&gt;0）</td>
+<td>阻塞（除非自己已持写锁，可降级）</td>
+<td>允许重入（w+1）</td>
+</tr>
+</tbody></table>
+<h3 id="7-1-写锁：与非公平锁一致"><a href="#7-1-写锁：与非公平锁一致" class="headerlink" title="7.1 写锁：与非公平锁一致"></a>7.1 写锁：与非公平锁一致</h3><p><code>t1</code> 先 <code>w.lock()</code>，走的是 <code>acquire(1)</code>，只是计数取低 16 位：</p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/java/concurrency/theory-05-rw-t1-write.webp" alt="t1 拿到写锁"></p>
+<p><em>写锁的 <code>tryAcquire</code> 多了两个判断：<code>w == 0</code>（有读锁则失败）和 owner 是否自己｜依据讲义第 62 页重绘</em></p>
+<h3 id="7-2-读锁：三级返回值的含义"><a href="#7-2-读锁：三级返回值的含义" class="headerlink" title="7.2 读锁：三级返回值的含义"></a>7.2 读锁：三级返回值的含义</h3><p><code>t2</code> 来 <code>r.lock()</code>，走 <code>acquireShared(1)</code>，<code>tryAcquireShared</code> 有三种返回值：</p>
+<ul>
+<li><code>-1</code>：失败（有别人持有写锁）；</li>
+<li><code>0</code>：成功，但不向后传播唤醒；</li>
+<li>正数：成功，且还有这么多个后继需要唤醒，读写锁固定返回 <code>1</code>。</li>
+</ul>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/java/concurrency/theory-05-rw-t2-shared-fail.webp" alt="t2 读锁失败"></p>
+<p><em><code>exclusiveCount(c) != 0 &amp;&amp; owner != current</code> 就返回 -1；如果自己持有写锁，允许降级拿读锁｜依据讲义第 62 页重绘</em></p>
+<p>失败后 <code>doAcquireShared</code> 建的是 <strong>SHARED 模式</strong>节点，注意此时线程还在跑，没有 park：</p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/java/concurrency/theory-05-rw-t2-enqueue.webp" alt="t2 入队（SHARED）"></p>
+<p><em><code>Node.SHARED</code> 与 <code>Node.EXCLUSIVE</code> 只是构造时的一个标记，出队时靠它决定要不要继续传播｜依据讲义第 63 页重绘</em></p>
+<p>再循环一次仍失败，就把前驱置 <code>-1</code>、自己 park。<code>t3</code> 读、<code>t4</code> 写也来排队，队形是「两读一写」：</p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/java/concurrency/theory-05-rw-four-waiting.webp" alt="四线程排队"></p>
+<p><em>写节点与读节点混排，顺序就是请求锁的顺序｜依据讲义第 64 页重绘</em></p>
+<h3 id="7-3-释放与传播"><a href="#7-3-释放与传播" class="headerlink" title="7.3 释放与传播"></a>7.3 释放与传播</h3><p><code>t1</code> 释放写锁：写计数归零、owner 清空，<code>unparkSuccessor</code> 唤醒老二 <code>t2</code>。</p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/java/concurrency/theory-05-rw-release-write.webp" alt="t1 释放写锁"></p>
+<p><em>只有写计数为 0 才算释放成功，这与 <code>ReentrantLock</code> 判 <code>state == 0</code> 是同一套逻辑｜依据讲义第 64 页重绘</em></p>
+<p><code>t2</code> 醒来重试 <code>tryAcquireShared</code> 成功，读计数加一：</p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/java/concurrency/theory-05-rw-t2-acquire.webp" alt="t2 拿到读锁"></p>
+<p><em>此时 <code>state = 1_0</code>，读计数 1、写计数 0｜依据讲义第 65 页重绘</em></p>
+<p>真正精妙的地方在 <code>setHeadAndPropagate</code>：<code>t2</code> 成为新 head 之后，<strong>发现下一个节点也是 Shared，就顺手唤醒它</strong>。</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">private</span> <span class="token keyword">void</span> <span class="token function">setHeadAndPropagate</span><span class="token punctuation">(</span><span class="token class-name">Node</span> node<span class="token punctuation">,</span> <span class="token keyword">int</span> propagate<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+    <span class="token function">setHead</span><span class="token punctuation">(</span>node<span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token keyword">if</span> <span class="token punctuation">(</span>propagate <span class="token operator">></span> <span class="token number">0</span> <span class="token operator">||</span> h <span class="token operator">==</span> <span class="token keyword">null</span> <span class="token operator">||</span> h<span class="token punctuation">.</span>waitStatus <span class="token operator">&lt;</span> <span class="token number">0</span> <span class="token operator">||</span> <span class="token punctuation">.</span><span class="token punctuation">.</span><span class="token punctuation">.</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+        <span class="token class-name">Node</span> s <span class="token operator">=</span> node<span class="token punctuation">.</span>next<span class="token punctuation">;</span>
+        <span class="token keyword">if</span> <span class="token punctuation">(</span>s <span class="token operator">==</span> <span class="token keyword">null</span> <span class="token operator">||</span> s<span class="token punctuation">.</span><span class="token function">isShared</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+            <span class="token function">doReleaseShared</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>      <span class="token comment">// 继续唤醒后面的读者</span>
+        <span class="token punctuation">&#125;</span>
+    <span class="token punctuation">&#125;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/java/concurrency/theory-05-rw-t2-sethead.webp" alt="t2 成为 head 并传播"></p>
+<p><em>读锁的「批量唤醒」不是一次叫醒全部，而是一个醒了看下一个，连续传递｜依据讲义第 65 页重绘</em></p>
+<p><code>t3</code> 同样成为 head，但它后面是 Ex 节点，<code>isShared()</code> 为 false，传播到此为止：</p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/java/concurrency/theory-05-rw-t3-sethead.webp" alt="t3 成为 head，传播停止"></p>
+<p><em>这就是「读到写要停」的实现方式——不是靠计数判断，而是靠节点模式判断｜依据讲义第 65 页重绘</em></p>
+<p>两个读者并存时 <code>state = 2_0</code>：</p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/java/concurrency/theory-05-rw-t3-acquired.webp" alt="两读者共存"></p>
+<p><em>高 16 位是读者数量，读者之间互不阻塞｜依据讲义第 66 页重绘</em></p>
+<p>释放侧的关键是「最后一个走才算释放」：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">protected</span> <span class="token keyword">final</span> <span class="token keyword">boolean</span> <span class="token function">tryReleaseShared</span><span class="token punctuation">(</span><span class="token keyword">int</span> unused<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+    <span class="token keyword">for</span> <span class="token punctuation">(</span><span class="token punctuation">;</span><span class="token punctuation">;</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+        <span class="token keyword">int</span> c <span class="token operator">=</span> <span class="token function">getState</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token keyword">int</span> nextc <span class="token operator">=</span> c <span class="token operator">-</span> <span class="token constant">SHARED_UNIT</span><span class="token punctuation">;</span>
+        <span class="token keyword">if</span> <span class="token punctuation">(</span><span class="token function">compareAndSetState</span><span class="token punctuation">(</span>c<span class="token punctuation">,</span> nextc<span class="token punctuation">)</span><span class="token punctuation">)</span>
+            <span class="token keyword">return</span> nextc <span class="token operator">==</span> <span class="token number">0</span><span class="token punctuation">;</span>      <span class="token comment">// 计数归零才通知排队者</span>
+    <span class="token punctuation">&#125;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p><code>t2</code> 先走，计数变 <code>1_0</code>，什么都不唤醒：</p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/java/concurrency/theory-05-rw-partial-unlock.webp" alt="部分释放，不唤醒"></p>
+<p><em>如果每次读锁释放都去唤醒写者，读写锁的并发读就白设计了｜依据讲义第 66 页重绘</em></p>
+<p><code>t3</code> 再走，计数归零，<code>doReleaseShared</code> 唤醒 <code>t4</code>：</p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/java/concurrency/theory-05-rw-t2-t3-unlock.webp" alt="计数归零，唤醒写者"></p>
+<p><em><code>doReleaseShared</code> 里还有 <code>PROPAGATE</code> 分支，专治「唤醒丢失」的竞态，属于修 bug 的补丁｜依据讲义第 67 页重绘</em></p>
+<p><code>t4</code> 拿到写锁出队，队列回到只有一个 Dummy：</p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/java/concurrency/theory-05-rw-t4-acquire.webp" alt="t4 拿到写锁"></p>
+<p><em>独占节点出队后仍是「自己变 head、旧 head 断开」那一套｜依据讲义第 67 页重绘</em></p>
+<p>写锁重入就是低 16 位累加：</p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/java/concurrency/theory-05-rw-t4-reentrant.webp" alt="写锁重入"></p>
+<p><em>重入两次 <code>state = 0_2</code>，要 <code>unlock</code> 两次才真正放开｜依据讲义第 68–69 页重绘</em></p>
+<h2 id="八、常见坑清单"><a href="#八、常见坑清单" class="headerlink" title="八、常见坑清单"></a>八、常见坑清单</h2><ol>
+<li><strong><code>signal</code> 之后以为立刻执行</strong>。被唤醒的线程只是从条件队列搬进 AQS 队列，还得排队抢锁。</li>
+<li><strong><code>await</code> 不写在 <code>while</code> 里</strong>。条件可能在唤醒后再次为假，必须循环判断（<code>await</code> 内部虽已循环，但业务条件要用 <code>while</code>）。</li>
+<li><strong>不持锁调 <code>signal</code></strong>。直接 <code>IllegalMonitorStateException</code>，这点与 <code>notify</code> 一致。</li>
+<li><strong>读写锁当万能解</strong>。<code>ReentrantReadWriteLock</code> 的读锁有写者饥饿风险，读多写少且锁持有时间短时，<code>StampedLock</code> 或直接无锁往往更划算。</li>
+<li><strong>以为读锁可升级</strong>。读锁<strong>不能</strong>升级为写锁（会死锁），写锁可以降级为读锁。</li>
+<li><strong>忽略 <code>tryLock(timeout)</code> 的中断</strong>。它抛 <code>InterruptedException</code>，且超时返回 false 仍需处理状态。</li>
+</ol>
+<h2 id="九、课堂练习"><a href="#九、课堂练习" class="headerlink" title="九、课堂练习"></a>九、课堂练习</h2><ol>
+<li>写一段重入两次的代码，在第二次 <code>lock()</code> 后打印 <code>((ReentrantLock) lock).getHoldCount()</code>，确认输出 2；随后只 <code>unlock()</code> 一次，用另一个线程验证它仍然阻塞。</li>
+<li>用 <code>lockInterruptibly()</code> 排队，主线程 <code>interrupt</code> 它，打印栈确认抛的是 <code>InterruptedException</code> 而不是继续等待。</li>
+<li>用两个 <code>Condition</code> 实现「生产者&#x2F;消费者」双队列，验证 <code>signal</code> 只唤醒对应条件的等待者。</li>
+<li>用 <code>ReentrantReadWriteLock</code> 跑 10 个读线程 + 1 个写线程，打印读写耗时比，再换成写线程优先的公平模式对比差异。</li>
+</ol>
+<h2 id="十、课后小结"><a href="#十、课后小结" class="headerlink" title="十、课后小结"></a>十、课后小结</h2><ul>
+<li>可重入就是 <code>state</code> 累加，<code>state == 0</code> 才是真释放；</li>
+<li>打断的差别只有一行 <code>throw</code>，但它决定了「能不能撤」；</li>
+<li>公平与非公平的分歧收敛到 <code>hasQueuedPredecessors()</code> 一处；</li>
+<li>条件变量是<strong>独立</strong>的单向队列，<code>signal</code> 的实质是 <code>transferForSignal</code> 搬家；</li>
+<li>读写锁用高低 16 位共存两个计数，读锁靠 <code>setHeadAndPropagate</code> 链式传播，读到写自动停。</li>
+</ul>
+<h2 id="十一、思考题"><a href="#十一、思考题" class="headerlink" title="十一、思考题"></a>十一、思考题</h2><p><strong>1、<code>await</code> 为什么要用 <code>fullyRelease</code> 而不是 <code>release(1)</code>？</strong></p>
+<p>参考回答：线程可能重入多次，<code>state</code> 大于 1。若只减 1，锁还握在自己手里，别的线程永远进不来，自己又在等 <code>signal</code>——死锁。<code>fullyRelease</code> 返回 <code>savedState</code>，醒来后由 <code>acquireQueued(node, savedState)</code> 把重入次数一次性恢复。</p>
+<p><strong>2、读写锁的读锁为什么不能升级成写锁？</strong></p>
+<p>参考回答：升级需要「等所有读者退出」，而自己就是读者之一，且升级过程无法原子地与「其他读者也在尝试升级」互斥，两边互等即死锁。降级没问题：持有写锁时拿读锁是允许的，因为写锁本身排他，不会有人跟自己抢。</p>
+<p><strong>3、<code>setHeadAndPropagate</code> 里的 <code>propagate &gt; 0</code> 和 <code>h.waitStatus &lt; 0</code> 两个条件为什么都要？</strong></p>
+<p>参考回答：<code>propagate &gt; 0</code> 表示「本次释放还有资源」，可以直接传播；<code>waitStatus &lt; 0</code> 覆盖另一种情况——释放发生在别的线程里，本线程只是碰巧出队，此时要靠 head 的状态判断「后面确实有人在等」。两者是互补路径，缺一个就会漏唤醒。</p>
+<h2 id="十二、下一篇预告"><a href="#十二、下一篇预告" class="headerlink" title="十二、下一篇预告"></a>十二、下一篇预告</h2><p><strong>下一篇标题</strong>：06 Semaphore 与并发容器：从许可到分段。</p>
+<p><strong>一句话内容</strong>：<code>Semaphore</code> 怎么用同一个 <code>state</code> 当停车位计数，以及 JDK 7 的 <code>HashMap</code> 死链、<code>ConcurrentHashMap</code> 从分段锁到 CAS 的演进。</p>
+<h2 id="十三、参考资料"><a href="#十三、参考资料" class="headerlink" title="十三、参考资料"></a>十三、参考资料</h2><ul>
+<li>讲义《并发编程·原理篇》第 47–73 页（ReentrantLock 重入&#x2F;打断&#x2F;公平、条件变量、读写锁流程与源码）；</li>
+<li>Doug Lea, <em>The java.util.concurrent Synchronizer Framework</em>；</li>
+<li>OpenJDK 源码 <code>java.util.concurrent.locks.ReentrantReadWriteLock</code>、<code>AbstractQueuedSynchronizer.ConditionObject</code>；</li>
+<li>《Java 并发编程实战》第 13 章（显式锁）。</li>
+</ul>
+<p>相关篇目：<a href="/2018/01/07/java/concurrency/theory-04-park-aqs/">THEORY04 park&#x2F;unpark 与 AQS</a> ｜ <a href="/2018/01/04/java/concurrency/concurrency-10-aqs-reentrantlock/">CON10 AQS 与 ReentrantLock</a> ｜ 下一篇：<a href="/2018/01/08/java/concurrency/theory-06-semaphore-collections/">THEORY06 Semaphore 与并发容器</a> ｜ <a href="/2018/01/07/java/concurrency/theory-00-series-index/">原理篇总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

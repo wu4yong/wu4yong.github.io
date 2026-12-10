@@ -1,0 +1,570 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>apply-02-同步异步与缓存一致性：要不要等结果 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2018-01-06</span>
+  </div>
+
+  <h1 class="mb-title">apply-02-同步异步与缓存一致性：要不要等结果</h1>
+  <div class="mb-sub">
+    分类：java · concurrency
+     ｜ 标签：Java
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-concurrency"></div>
+
+<h1 id="02-同步异步与缓存一致性：要不要等结果"><a href="#02-同步异步与缓存一致性：要不要等结果" class="headerlink" title="02 同步异步与缓存一致性：要不要等结果"></a>02 同步异步与缓存一致性：要不要等结果</h1><p>「用同步还是异步」这个问题，落在代码上其实只有一句话：<strong>调用方拿不拿得到、需不需要立刻拿到那个结果。</strong></p>
+<p>拿得到但不必等，就是异步；必须等，就是同步。本篇把这两种情况各自的所有写法摊开，并用一个真实场景（读一个 4MB 的 mp4）标出每种写法的耗时位置。第二半讲缓存：更新缓存与更新数据库谁先谁后，四种顺序里没有一种绝对安全，这一节把「脏数据能活多久」讲清楚。</p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/java/concurrency/apply-02-cache-order.webp" alt="缓存更新顺序：两种写法，各有一个坏时序"></p>
+<p><em>先清缓存会留下「旧值被写回缓存」的窗口；先更新数据库会留下「两步之间读到旧值」的窗口｜依据讲义第 17–18 页时序描述重绘</em></p>
+
+<div class="ver-note"><p><strong>版本口径说明</strong></p>
+<ul>
+<li><code>CompletableFuture</code> 的默认执行器是 <code>ForkJoinPool.commonPool()</code>，其并行度为 <code>CPU 核数 - 1</code>；Java 9 起 <code>commonPool</code> 支持自定义并行度，本文按 JDK 8&#x2F;17 的默认行为描述。</li>
+<li><code>SynchronousQueue</code> 没有容量，<code>put</code> 必须有消费者在 <code>take</code> 才能完成配对。</li>
+<li>缓存一致性那一节的结论与 JDK 版本无关，属架构问题。</li>
+</ul>
+</div>
+
+
+<h2 id="一、这一讲要达到什么"><a href="#一、这一讲要达到什么" class="headerlink" title="一、这一讲要达到什么"></a>一、这一讲要达到什么</h2><ol>
+<li>列出「需要等结果」的六种写法，并说清各自的缺点；</li>
+<li>列出「不需要等结果」的三种写法，知道 <code>runAsync</code> 与 <code>execute</code> 的差别；</li>
+<li>讲清缓存更新四种顺序各自的坏时序，以及为什么不能只靠顺序解决；</li>
+<li>用读写锁写出一个按需加载缓存，并列出它的六条缺口；</li>
+<li>判断什么时候该上分布式缓存&#x2F;消息队列，而不是继续在单机上优化锁。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><ul>
+<li><code>Thread.join</code>、<code>FutureTask</code>、<code>ExecutorService.submit</code> 的用法；</li>
+<li><code>CompletableFuture.supplyAsync</code> &#x2F; <code>thenAcceptAsync</code>；</li>
+<li><code>ReentrantReadWriteLock</code> 的读写互斥与降级限制（不能从读锁升级为写锁）；</li>
+<li>缓存与数据库的基本读写路径。</li>
+</ul>
+<h2 id="三、同步：需要等结果的六种写法"><a href="#三、同步：需要等结果的六种写法" class="headerlink" title="三、同步：需要等结果的六种写法"></a>三、同步：需要等结果的六种写法</h2><h3 id="1-join（同步）"><a href="#1-join（同步）" class="headerlink" title="1. join（同步）"></a>1. join（同步）</h3><pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">static</span> <span class="token keyword">int</span> result <span class="token operator">=</span> <span class="token number">0</span><span class="token punctuation">;</span>
+
+<span class="token keyword">private</span> <span class="token keyword">static</span> <span class="token keyword">void</span> <span class="token function">test1</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token keyword">throws</span> <span class="token class-name">InterruptedException</span> <span class="token punctuation">&#123;</span>
+    log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"开始"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token class-name">Thread</span> t1 <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">Thread</span><span class="token punctuation">(</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">-></span> <span class="token punctuation">&#123;</span>
+        log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"开始"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token function">sleep</span><span class="token punctuation">(</span><span class="token number">1</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"结束"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        result <span class="token operator">=</span> <span class="token number">10</span><span class="token punctuation">;</span>
+    <span class="token punctuation">&#125;</span><span class="token punctuation">,</span> <span class="token string">"t1"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    t1<span class="token punctuation">.</span><span class="token function">start</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    t1<span class="token punctuation">.</span><span class="token function">join</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"结果为:&#123;&#125;"</span><span class="token punctuation">,</span> result<span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-text" data-language="text"><code class="language-text">20:30:40.453 [main] c.TestJoin - 开始
+20:30:40.541 [Thread-0] c.TestJoin - 开始
+20:30:41.543 [Thread-0] c.TestJoin - 结束
+20:30:41.551 [main] c.TestJoin - 结果为:10<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>评价两条：<strong>需要外部共享变量</strong>（<code>static int result</code>），不符合面向对象封装；<strong>必须等线程结束</strong>，不能配合线程池使用（线程池里的线程不会结束）。</p>
+<h3 id="2-FutureTask（同步）"><a href="#2-FutureTask（同步）" class="headerlink" title="2. FutureTask（同步）"></a>2. FutureTask（同步）</h3><pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">private</span> <span class="token keyword">static</span> <span class="token keyword">void</span> <span class="token function">test2</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token keyword">throws</span> <span class="token class-name">ExecutionException</span><span class="token punctuation">,</span> <span class="token class-name">InterruptedException</span> <span class="token punctuation">&#123;</span>
+    log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"开始"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token class-name">FutureTask</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token class-name">Integer</span><span class="token punctuation">></span></span> result <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">FutureTask</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token punctuation">></span></span><span class="token punctuation">(</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">-></span> <span class="token punctuation">&#123;</span>
+        log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"开始"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token function">sleep</span><span class="token punctuation">(</span><span class="token number">1</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"结束"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token keyword">return</span> <span class="token number">10</span><span class="token punctuation">;</span>
+    <span class="token punctuation">&#125;</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token keyword">new</span> <span class="token class-name">Thread</span><span class="token punctuation">(</span>result<span class="token punctuation">,</span> <span class="token string">"t1"</span><span class="token punctuation">)</span><span class="token punctuation">.</span><span class="token function">start</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"结果为:&#123;&#125;"</span><span class="token punctuation">,</span> result<span class="token punctuation">.</span><span class="token function">get</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-text" data-language="text"><code class="language-text">10:11:57.880 c.TestSync [main] - 开始
+10:11:57.942 c.TestSync [t1] - 开始
+10:11:58.943 c.TestSync [t1] - 结束
+10:11:58.943 c.TestSync [main] - 结果为:10<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>评价：<strong>规避了 <code>join</code> 的两个缺点</strong>——结果由 <code>FutureTask</code> 自己持有，不需要外部变量；可以配合线程池使用（下一段就换成了 <code>submit</code>）。</p>
+<h3 id="3-线程池-submit（同步）"><a href="#3-线程池-submit（同步）" class="headerlink" title="3. 线程池 submit（同步）"></a>3. 线程池 submit（同步）</h3><pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">private</span> <span class="token keyword">static</span> <span class="token keyword">void</span> <span class="token function">test3</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token keyword">throws</span> <span class="token class-name">ExecutionException</span><span class="token punctuation">,</span> <span class="token class-name">InterruptedException</span> <span class="token punctuation">&#123;</span>
+    <span class="token class-name">ExecutorService</span> service <span class="token operator">=</span> <span class="token class-name">Executors</span><span class="token punctuation">.</span><span class="token function">newFixedThreadPool</span><span class="token punctuation">(</span><span class="token number">1</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"开始"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token class-name">Future</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token class-name">Integer</span><span class="token punctuation">></span></span> result <span class="token operator">=</span> service<span class="token punctuation">.</span><span class="token function">submit</span><span class="token punctuation">(</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">-></span> <span class="token punctuation">&#123;</span>
+        log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"开始"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token function">sleep</span><span class="token punctuation">(</span><span class="token number">1</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"结束"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token keyword">return</span> <span class="token number">10</span><span class="token punctuation">;</span>
+    <span class="token punctuation">&#125;</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"结果为:&#123;&#125;, result 的类型:&#123;&#125;"</span><span class="token punctuation">,</span> result<span class="token punctuation">.</span><span class="token function">get</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">,</span> result<span class="token punctuation">.</span><span class="token function">getClass</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    service<span class="token punctuation">.</span><span class="token function">shutdown</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-text" data-language="text"><code class="language-text">10:17:40.090 c.TestSync [main] - 开始
+10:17:40.150 c.TestSync [pool-1-thread-1] - 开始
+10:17:41.151 c.TestSync [pool-1-thread-1] - 结束
+10:17:41.151 c.TestSync [main] - 结果为:10, result 的类型:class java.util.concurrent.FutureTask<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>评价：<strong>仍然是 main 线程接收结果</strong>，<code>get()</code> 让调用线程同步等待；<code>result.getClass()</code> 打印出来是 <code>FutureTask</code>，因为 <code>submit</code> 内部就是把 <code>Callable</code> 包成 <code>FutureTask</code>。</p>
+<h3 id="4-自定义实现（同步）"><a href="#4-自定义实现（同步）" class="headerlink" title="4. 自定义实现（同步）"></a>4. 自定义实现（同步）</h3><p>就是模式篇的保护性暂停：自己写一个 <code>GuardedObject</code>，<code>get()</code> 里 <code>while</code> 等到结果不为空。好处是能顺手加上超时与「多任务按 id 取」，代价是要自己处理等待与唤醒。</p>
+<h3 id="5-CompletableFuture（异步）"><a href="#5-CompletableFuture（异步）" class="headerlink" title="5. CompletableFuture（异步）"></a>5. CompletableFuture（异步）</h3><pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">private</span> <span class="token keyword">static</span> <span class="token keyword">void</span> <span class="token function">test4</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+    <span class="token comment">// 进行计算的线程池</span>
+    <span class="token class-name">ExecutorService</span> computeService <span class="token operator">=</span> <span class="token class-name">Executors</span><span class="token punctuation">.</span><span class="token function">newFixedThreadPool</span><span class="token punctuation">(</span><span class="token number">1</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token comment">// 接收结果的线程池</span>
+    <span class="token class-name">ExecutorService</span> resultService <span class="token operator">=</span> <span class="token class-name">Executors</span><span class="token punctuation">.</span><span class="token function">newFixedThreadPool</span><span class="token punctuation">(</span><span class="token number">1</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"开始"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token class-name">CompletableFuture</span><span class="token punctuation">.</span><span class="token function">supplyAsync</span><span class="token punctuation">(</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">-></span> <span class="token punctuation">&#123;</span>
+        log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"开始"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token function">sleep</span><span class="token punctuation">(</span><span class="token number">1</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"结束"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token keyword">return</span> <span class="token number">10</span><span class="token punctuation">;</span>
+    <span class="token punctuation">&#125;</span><span class="token punctuation">,</span> computeService<span class="token punctuation">)</span><span class="token punctuation">.</span><span class="token function">thenAcceptAsync</span><span class="token punctuation">(</span><span class="token punctuation">(</span>result<span class="token punctuation">)</span> <span class="token operator">-></span> <span class="token punctuation">&#123;</span>
+        log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"结果为:&#123;&#125;"</span><span class="token punctuation">,</span> result<span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token punctuation">&#125;</span><span class="token punctuation">,</span> resultService<span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-text" data-language="text"><code class="language-text">10:36:28.114 c.TestSync [main] - 开始
+10:36:28.164 c.TestSync [pool-1-thread-1] - 开始
+10:36:29.165 c.TestSync [pool-1-thread-1] - 结束
+10:36:29.165 c.TestSync [pool-2-thread-1] - 结果为:10<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>三条评价值得记住：</p>
+<ul>
+<li><strong>可以让调用线程异步处理结果</strong>——main 打印完「开始」就走了，结果由 <code>pool-2-thread-1</code> 处理；「同步」体现在<strong>池 2 的那个线程</strong>去等池 1 的结果；</li>
+<li><strong>可以方便地分离不同职责的线程池</strong>：计算一个池、结果处理一个池，互不挤占；</li>
+<li><strong>以任务为中心，而不是以线程为中心</strong>：你描述的是「算完以后做什么」，不是「起哪个线程等」。</li>
+</ul>
+<h3 id="6-BlockingQueue（异步）"><a href="#6-BlockingQueue（异步）" class="headerlink" title="6. BlockingQueue（异步）"></a>6. BlockingQueue（异步）</h3><pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">private</span> <span class="token keyword">static</span> <span class="token keyword">void</span> <span class="token function">test6</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+    <span class="token class-name">ExecutorService</span> consumer <span class="token operator">=</span> <span class="token class-name">Executors</span><span class="token punctuation">.</span><span class="token function">newFixedThreadPool</span><span class="token punctuation">(</span><span class="token number">1</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token class-name">ExecutorService</span> producer <span class="token operator">=</span> <span class="token class-name">Executors</span><span class="token punctuation">.</span><span class="token function">newFixedThreadPool</span><span class="token punctuation">(</span><span class="token number">1</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token class-name">BlockingQueue</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token class-name">Integer</span><span class="token punctuation">></span></span> queue <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">SynchronousQueue</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token punctuation">></span></span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"开始"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    producer<span class="token punctuation">.</span><span class="token function">submit</span><span class="token punctuation">(</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">-></span> <span class="token punctuation">&#123;</span>
+        log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"开始"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token function">sleep</span><span class="token punctuation">(</span><span class="token number">1</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"结束"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token keyword">try</span> <span class="token punctuation">&#123;</span>
+            queue<span class="token punctuation">.</span><span class="token function">put</span><span class="token punctuation">(</span><span class="token number">10</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token punctuation">&#125;</span> <span class="token keyword">catch</span> <span class="token punctuation">(</span><span class="token class-name">InterruptedException</span> e<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+            e<span class="token punctuation">.</span><span class="token function">printStackTrace</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token punctuation">&#125;</span>
+    <span class="token punctuation">&#125;</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    consumer<span class="token punctuation">.</span><span class="token function">submit</span><span class="token punctuation">(</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">-></span> <span class="token punctuation">&#123;</span>
+        <span class="token keyword">try</span> <span class="token punctuation">&#123;</span>
+            <span class="token class-name">Integer</span> result <span class="token operator">=</span> queue<span class="token punctuation">.</span><span class="token function">take</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+            log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"结果为:&#123;&#125;"</span><span class="token punctuation">,</span> result<span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token punctuation">&#125;</span> <span class="token keyword">catch</span> <span class="token punctuation">(</span><span class="token class-name">InterruptedException</span> e<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+            e<span class="token punctuation">.</span><span class="token function">printStackTrace</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token punctuation">&#125;</span>
+    <span class="token punctuation">&#125;</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p><code>SynchronousQueue</code> 是无容量队列：<code>put</code> 必须等到有人 <code>take</code>，两者配对的瞬间完成交接。这就是模式篇生产者&#x2F;消费者的最小形态——<strong>发送方与接收方完全不知道对方是谁</strong>。</p>
+<h3 id="7-六种写法横向对比"><a href="#7-六种写法横向对比" class="headerlink" title="7. 六种写法横向对比"></a>7. 六种写法横向对比</h3><div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">写法</div><div class="grid-cell">结果载体</div><div class="grid-cell">能否配线程池</div><div class="grid-cell">谁在等</div><div class="grid-cell">适合</div></div><div class="grid-row"><div class="grid-cell">join</div><div class="grid-cell">外部共享变量</div><div class="grid-cell">否</div><div class="grid-cell">调用线程</div><div class="grid-cell">简单的两线程协同</div></div><div class="grid-row"><div class="grid-cell">FutureTask + Thread</div><div class="grid-cell">FutureTask 自身</div><div class="grid-cell">是</div><div class="grid-cell">调用线程</div><div class="grid-cell">一次性并行任务</div></div><div class="grid-row"><div class="grid-cell">线程池 submit</div><div class="grid-cell">Future</div><div class="grid-cell">是</div><div class="grid-cell">调用线程</div><div class="grid-cell">常规并行计算</div></div><div class="grid-row"><div class="grid-cell">保护性暂停</div><div class="grid-cell">自建 GuardedObject</div><div class="grid-cell">是</div><div class="grid-cell">调用线程</div><div class="grid-cell">需要超时 &#x2F; 多任务按 id 取</div></div><div class="grid-row"><div class="grid-cell">CompletableFuture</div><div class="grid-cell">回调</div><div class="grid-cell">是</div><div class="grid-cell"><strong>另一个池的线程</strong></div><div class="grid-cell">计算与结果处理职责分离</div></div><div class="grid-row"><div class="grid-cell">BlockingQueue</div><div class="grid-cell">队列元素</div><div class="grid-cell">是</div><div class="grid-cell">消费线程</div><div class="grid-cell">生产消费解耦</div></div></div>
+
+<h2 id="四、异步：不需要等结果"><a href="#四、异步：不需要等结果" class="headerlink" title="四、异步：不需要等结果"></a>四、异步：不需要等结果</h2><p>这里的场景是「发起一件耗时的活，我自己继续干别的」。讲义用读一个 4MB 的 mp4 来量化。</p>
+<h3 id="1-没有用线程：调用是同步的"><a href="#1-没有用线程：调用是同步的" class="headerlink" title="1. 没有用线程：调用是同步的"></a>1. 没有用线程：调用是同步的</h3><pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">public</span> <span class="token keyword">class</span> <span class="token class-name">Sync</span> <span class="token punctuation">&#123;</span>
+    <span class="token keyword">public</span> <span class="token keyword">static</span> <span class="token keyword">void</span> <span class="token function">main</span><span class="token punctuation">(</span><span class="token class-name">String</span><span class="token punctuation">[</span><span class="token punctuation">]</span> args<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+        <span class="token class-name">String</span> fullPath <span class="token operator">=</span> <span class="token string">"E:\\1.mp4"</span><span class="token punctuation">;</span>
+        <span class="token class-name">FileReader</span><span class="token punctuation">.</span><span class="token function">read</span><span class="token punctuation">(</span>fullPath<span class="token punctuation">)</span><span class="token punctuation">;</span>
+        log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"do other things ..."</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token punctuation">&#125;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-text" data-language="text"><code class="language-text">18:39:15 [main] c.FileReader - read [1.mp4] start ...
+18:39:19 [main] c.FileReader - read [1.mp4] end ... cost: 4090 ms
+18:39:19 [main] c.Sync - do other things ...<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<p><code>do other things</code> 被压到 4090ms 之后，主线程完全被占住。</p>
+<h3 id="2-普通线程"><a href="#2-普通线程" class="headerlink" title="2. 普通线程"></a>2. 普通线程</h3><pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">private</span> <span class="token keyword">static</span> <span class="token keyword">void</span> <span class="token function">test1</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+    <span class="token keyword">new</span> <span class="token class-name">Thread</span><span class="token punctuation">(</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">-></span> <span class="token class-name">FileReader</span><span class="token punctuation">.</span><span class="token function">read</span><span class="token punctuation">(</span><span class="token class-name">Constants</span><span class="token punctuation">.</span><span class="token constant">MP4_FULL_PATH</span><span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">.</span><span class="token function">start</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"do other things ..."</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-text" data-language="text"><code class="language-text">18:41:53 [main] c.Async - do other things ...
+18:41:53 [Thread-0] c.FileReader - read [1.mp4] start ...
+18:41:57 [Thread-0] c.FileReader - read [1.mp4] end ... cost: 4197 ms<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<p><code>do other things</code> 立刻打印，读文件在 <code>Thread-0</code> 上跑（这次 4197ms，比同步版略慢，属磁盘缓存差异）。</p>
+<h3 id="3-线程池"><a href="#3-线程池" class="headerlink" title="3. 线程池"></a>3. 线程池</h3><pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">private</span> <span class="token keyword">static</span> <span class="token keyword">void</span> <span class="token function">test2</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+    <span class="token class-name">ExecutorService</span> service <span class="token operator">=</span> <span class="token class-name">Executors</span><span class="token punctuation">.</span><span class="token function">newFixedThreadPool</span><span class="token punctuation">(</span><span class="token number">1</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    service<span class="token punctuation">.</span><span class="token function">execute</span><span class="token punctuation">(</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">-></span> <span class="token class-name">FileReader</span><span class="token punctuation">.</span><span class="token function">read</span><span class="token punctuation">(</span><span class="token class-name">Constants</span><span class="token punctuation">.</span><span class="token constant">MP4_FULL_PATH</span><span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"do other things ..."</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    service<span class="token punctuation">.</span><span class="token function">shutdown</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-text" data-language="text"><code class="language-text">11:03:31.245 [main] c.TestAsyc - do other things ...
+11:03:31.245 [pool-1-thread-1] c.FileReader - read [1.mp4] start ...
+11:03:33.479 [pool-1-thread-1] c.FileReader - read [1.mp4] end ... cost: 2235 ms<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<p>同一次读，2235ms——因为池里的线程是复用线程，且这次文件已进页缓存。<strong>注意 <code>execute</code> 不返回结果</strong>，这是它与 <code>submit</code> 的分界线。</p>
+<h3 id="4-CompletableFuture"><a href="#4-CompletableFuture" class="headerlink" title="4. CompletableFuture"></a>4. CompletableFuture</h3><pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">private</span> <span class="token keyword">static</span> <span class="token keyword">void</span> <span class="token function">test3</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token keyword">throws</span> <span class="token class-name">IOException</span> <span class="token punctuation">&#123;</span>
+    <span class="token class-name">CompletableFuture</span><span class="token punctuation">.</span><span class="token function">runAsync</span><span class="token punctuation">(</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">-></span> <span class="token class-name">FileReader</span><span class="token punctuation">.</span><span class="token function">read</span><span class="token punctuation">(</span><span class="token class-name">Constants</span><span class="token punctuation">.</span><span class="token constant">MP4_FULL_PATH</span><span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"do other things ..."</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token class-name">System</span><span class="token punctuation">.</span>in<span class="token punctuation">.</span><span class="token function">read</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-text" data-language="text"><code class="language-text">11:09:38.145 c.TestAsyc [main] - do other things ...
+11:09:38.145 c.FileReader [ForkJoinPool.commonPool-worker-1] - read [1.mp4] start ...
+11:09:40.514 c.FileReader [ForkJoinPool.commonPool-worker-1] - read [1.mp4] end ... cost: 2369 ms<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<p><code>runAsync</code> 不带返回值，跑在 <code>ForkJoinPool.commonPool()</code> 上。那个 <code>System.in.read()</code> 很关键：<strong><code>commonPool</code> 的线程是守护线程</strong>，main 一退出 JVM 就结束，任务会被直接掐掉。</p>
+<h3 id="5-三种异步写法对比"><a href="#5-三种异步写法对比" class="headerlink" title="5. 三种异步写法对比"></a>5. 三种异步写法对比</h3><div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">写法</div><div class="grid-cell">返回值</div><div class="grid-cell">执行线程</div><div class="grid-cell">风险</div></div><div class="grid-row"><div class="grid-cell"><code>new Thread(runnable)</code></div><div class="grid-cell">无</div><div class="grid-cell">新线程</div><div class="grid-cell">无限制创建线程，任务多了直接 OOM</div></div><div class="grid-row"><div class="grid-cell"><code>service.execute(runnable)</code></div><div class="grid-cell">无</div><div class="grid-cell">池内线程</div><div class="grid-cell">队列无界时会堆积任务</div></div><div class="grid-row"><div class="grid-cell"><code>CompletableFuture.runAsync(runnable)</code></div><div class="grid-cell"><code>CompletableFuture&lt;Void&gt;</code></div><div class="grid-cell">commonPool</div><div class="grid-cell">守护线程，主线程退出即终止；公共池被全应用共享</div></div></div>
+
+<p>选型口径：<strong>能不能接受「结果丢了」</strong>。能接受（写日志、埋点、刷新缓存）用异步；不能接受（要展示、要校验、要落库返回）就必须同步取回结果。</p>
+<h2 id="五、缓存：更新顺序的两难"><a href="#五、缓存：更新顺序的两难" class="headerlink" title="五、缓存：更新顺序的两难"></a>五、缓存：更新顺序的两难</h2><h3 id="1-先清缓存"><a href="#1-先清缓存" class="headerlink" title="1. 先清缓存"></a>1. 先清缓存</h3><div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">步</div><div class="grid-cell">线程 A（写）</div><div class="grid-cell">线程 B（读）</div></div><div class="grid-row"><div class="grid-cell">1</div><div class="grid-cell">清空缓存</div><div class="grid-cell">—</div></div><div class="grid-row"><div class="grid-cell">2</div><div class="grid-cell">—</div><div class="grid-cell">查询数据库（x&#x3D;1）</div></div><div class="grid-row"><div class="grid-cell">3</div><div class="grid-cell">—</div><div class="grid-cell">把查询结果放入缓存（x&#x3D;1）</div></div><div class="grid-row"><div class="grid-cell">4</div><div class="grid-cell">把新数据写入数据库（x&#x3D;2）</div><div class="grid-cell">—</div></div><div class="grid-row"><div class="grid-cell">5</div><div class="grid-cell">—</div><div class="grid-cell"><strong>后续查询一直是旧值 x&#x3D;1</strong></div></div></div>
+
+<p>问题就在第 3 步：B 把「旧值」写回缓存，而 A 已经在第 4 步把库里改成了新值，但缓存里躺着的是 x&#x3D;1，且<strong>再没人来清它</strong>。</p>
+<h3 id="2-先更新数据库"><a href="#2-先更新数据库" class="headerlink" title="2. 先更新数据库"></a>2. 先更新数据库</h3><div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">步</div><div class="grid-cell">线程 A（写）</div><div class="grid-cell">线程 B（读）</div></div><div class="grid-row"><div class="grid-cell">1</div><div class="grid-cell">把新数据写入数据库（x&#x3D;2）</div><div class="grid-cell">—</div></div><div class="grid-row"><div class="grid-cell">2</div><div class="grid-cell">—</div><div class="grid-cell">查询缓存（x&#x3D;1）</div></div><div class="grid-row"><div class="grid-cell">3</div><div class="grid-cell">清空缓存</div><div class="grid-cell">—</div></div><div class="grid-row"><div class="grid-cell">4</div><div class="grid-cell">—</div><div class="grid-cell">查询数据库（x&#x3D;2）</div></div><div class="grid-row"><div class="grid-cell">5</div><div class="grid-cell">—</div><div class="grid-cell">后续查询得到新值 x&#x3D;2</div></div></div>
+
+<p>这里 B 在第 2 步读到旧值，但第 3 步缓存被清掉、第 4 步会重新查库拿到新值，所以<strong>最终一致</strong>。剩下的小窗口：B 在第 2 步之后可能把 x&#x3D;1 用于业务逻辑，只是它不会把 x&#x3D;1 写回缓存。</p>
+<p>还有一种更隐蔽的情况：缓存刚好<strong>到期失效</strong>或这是<strong>首次查询</strong>，那 A 的「清空」什么都没清到，B 的旧值照样会进缓存。讲义说这种情况概率很小，并指向 Facebook 的缓存论文——它讨论的正是这类「删除失败 &#x2F; 删除丢失」的边界。</p>
+<h3 id="3-结论"><a href="#3-结论" class="headerlink" title="3. 结论"></a>3. 结论</h3><p><strong>两种顺序都不能保证强一致</strong>，能选的只是「脏数据存活多久、影响多大」。工程上通常选<strong>先更新数据库、再删除缓存</strong>，并配合：</p>
+<ul>
+<li>延迟双删（写完等一小段时间再删一次）；</li>
+<li>给缓存设 TTL，让脏数据有寿命上限；</li>
+<li>对一致性敏感的数据干脆不走缓存，或走 binlog 订阅异步失效。</li>
+</ul>
+<h2 id="六、读写锁实现一致性缓存"><a href="#六、读写锁实现一致性缓存" class="headerlink" title="六、读写锁实现一致性缓存"></a>六、读写锁实现一致性缓存</h2><p>用 <code>ReentrantReadWriteLock</code> 写一个按需加载的缓存：读时加读锁（并发读），未命中时加写锁（只让一个线程去查库）。</p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/java/concurrency/apply-02-cache-readwrite.webp" alt="读写锁缓存：一次 queryOne 的完整路径"></p>
+<p><em>读锁查缓存 → 命中直接返回；未命中释放读锁 → 加写锁 → 二次检查 → 为空才查库并写入缓存｜依据讲义第 18–19 页代码重绘</em></p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">class</span> <span class="token class-name">GenericCachedDao</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token class-name">T</span><span class="token punctuation">></span></span> <span class="token punctuation">&#123;</span>
+    <span class="token comment">// HashMap 作为缓存非线程安全, 需要保护</span>
+    <span class="token class-name">HashMap</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token class-name">SqlPair</span><span class="token punctuation">,</span> <span class="token class-name">T</span><span class="token punctuation">></span></span> map <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">HashMap</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token punctuation">></span></span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token class-name">ReentrantReadWriteLock</span> lock <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">ReentrantReadWriteLock</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token class-name">GenericDao</span> genericDao <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">GenericDao</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+
+    <span class="token keyword">public</span> <span class="token keyword">int</span> <span class="token function">update</span><span class="token punctuation">(</span><span class="token class-name">String</span> sql<span class="token punctuation">,</span> <span class="token class-name">Object</span><span class="token punctuation">.</span><span class="token punctuation">.</span><span class="token punctuation">.</span> params<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+        <span class="token class-name">SqlPair</span> key <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">SqlPair</span><span class="token punctuation">(</span>sql<span class="token punctuation">,</span> params<span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token comment">// 加写锁, 防止其它线程对缓存读取和更改</span>
+        lock<span class="token punctuation">.</span><span class="token function">writeLock</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">.</span><span class="token function">lock</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token keyword">try</span> <span class="token punctuation">&#123;</span>
+            <span class="token keyword">int</span> rows <span class="token operator">=</span> genericDao<span class="token punctuation">.</span><span class="token function">update</span><span class="token punctuation">(</span>sql<span class="token punctuation">,</span> params<span class="token punctuation">)</span><span class="token punctuation">;</span>
+            map<span class="token punctuation">.</span><span class="token function">clear</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+            <span class="token keyword">return</span> rows<span class="token punctuation">;</span>
+        <span class="token punctuation">&#125;</span> <span class="token keyword">finally</span> <span class="token punctuation">&#123;</span>
+            lock<span class="token punctuation">.</span><span class="token function">writeLock</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">.</span><span class="token function">unlock</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token punctuation">&#125;</span>
+    <span class="token punctuation">&#125;</span>
+
+    <span class="token keyword">public</span> <span class="token class-name">T</span> <span class="token function">queryOne</span><span class="token punctuation">(</span><span class="token class-name">Class</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token class-name">T</span><span class="token punctuation">></span></span> beanClass<span class="token punctuation">,</span> <span class="token class-name">String</span> sql<span class="token punctuation">,</span> <span class="token class-name">Object</span><span class="token punctuation">.</span><span class="token punctuation">.</span><span class="token punctuation">.</span> params<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+        <span class="token class-name">SqlPair</span> key <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">SqlPair</span><span class="token punctuation">(</span>sql<span class="token punctuation">,</span> params<span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token comment">// 加读锁, 防止其它线程对缓存更改</span>
+        lock<span class="token punctuation">.</span><span class="token function">readLock</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">.</span><span class="token function">lock</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token keyword">try</span> <span class="token punctuation">&#123;</span>
+            <span class="token class-name">T</span> value <span class="token operator">=</span> map<span class="token punctuation">.</span><span class="token function">get</span><span class="token punctuation">(</span>key<span class="token punctuation">)</span><span class="token punctuation">;</span>
+            <span class="token keyword">if</span> <span class="token punctuation">(</span>value <span class="token operator">!=</span> <span class="token keyword">null</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+                <span class="token keyword">return</span> value<span class="token punctuation">;</span>
+            <span class="token punctuation">&#125;</span>
+        <span class="token punctuation">&#125;</span> <span class="token keyword">finally</span> <span class="token punctuation">&#123;</span>
+            lock<span class="token punctuation">.</span><span class="token function">readLock</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">.</span><span class="token function">unlock</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token punctuation">&#125;</span>
+
+        <span class="token comment">// 加写锁, 防止其它线程对缓存读取和更改</span>
+        lock<span class="token punctuation">.</span><span class="token function">writeLock</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">.</span><span class="token function">lock</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token keyword">try</span> <span class="token punctuation">&#123;</span>
+            <span class="token comment">// get 方法上面部分是可能多个线程进来的, 可能已经向缓存填充了数据</span>
+            <span class="token comment">// 为防止重复查询数据库, 再次验证</span>
+            <span class="token class-name">T</span> value <span class="token operator">=</span> map<span class="token punctuation">.</span><span class="token function">get</span><span class="token punctuation">(</span>key<span class="token punctuation">)</span><span class="token punctuation">;</span>
+            <span class="token keyword">if</span> <span class="token punctuation">(</span>value <span class="token operator">==</span> <span class="token keyword">null</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+                value <span class="token operator">=</span> genericDao<span class="token punctuation">.</span><span class="token function">queryOne</span><span class="token punctuation">(</span>beanClass<span class="token punctuation">,</span> sql<span class="token punctuation">,</span> params<span class="token punctuation">)</span><span class="token punctuation">;</span>
+                map<span class="token punctuation">.</span><span class="token function">put</span><span class="token punctuation">(</span>key<span class="token punctuation">,</span> value<span class="token punctuation">)</span><span class="token punctuation">;</span>
+            <span class="token punctuation">&#125;</span>
+            <span class="token keyword">return</span> value<span class="token punctuation">;</span>
+        <span class="token punctuation">&#125;</span> <span class="token keyword">finally</span> <span class="token punctuation">&#123;</span>
+            lock<span class="token punctuation">.</span><span class="token function">writeLock</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">.</span><span class="token function">unlock</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token punctuation">&#125;</span>
+    <span class="token punctuation">&#125;</span>
+
+    <span class="token comment">// 作为 key 保证其是不可变的</span>
+    <span class="token keyword">class</span> <span class="token class-name">SqlPair</span> <span class="token punctuation">&#123;</span>
+        <span class="token keyword">private</span> <span class="token class-name">String</span> sql<span class="token punctuation">;</span>
+        <span class="token keyword">private</span> <span class="token class-name">Object</span><span class="token punctuation">[</span><span class="token punctuation">]</span> params<span class="token punctuation">;</span>
+
+        <span class="token keyword">public</span> <span class="token class-name">SqlPair</span><span class="token punctuation">(</span><span class="token class-name">String</span> sql<span class="token punctuation">,</span> <span class="token class-name">Object</span><span class="token punctuation">[</span><span class="token punctuation">]</span> params<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+            <span class="token keyword">this</span><span class="token punctuation">.</span>sql <span class="token operator">=</span> sql<span class="token punctuation">;</span>
+            <span class="token keyword">this</span><span class="token punctuation">.</span>params <span class="token operator">=</span> params<span class="token punctuation">;</span>
+        <span class="token punctuation">&#125;</span>
+
+        <span class="token annotation punctuation">@Override</span>
+        <span class="token keyword">public</span> <span class="token keyword">boolean</span> <span class="token function">equals</span><span class="token punctuation">(</span><span class="token class-name">Object</span> o<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+            <span class="token keyword">if</span> <span class="token punctuation">(</span><span class="token keyword">this</span> <span class="token operator">==</span> o<span class="token punctuation">)</span> <span class="token keyword">return</span> <span class="token boolean">true</span><span class="token punctuation">;</span>
+            <span class="token keyword">if</span> <span class="token punctuation">(</span>o <span class="token operator">==</span> <span class="token keyword">null</span> <span class="token operator">||</span> <span class="token function">getClass</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">!=</span> o<span class="token punctuation">.</span><span class="token function">getClass</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">)</span> <span class="token keyword">return</span> <span class="token boolean">false</span><span class="token punctuation">;</span>
+            <span class="token class-name">SqlPair</span> sqlPair <span class="token operator">=</span> <span class="token punctuation">(</span><span class="token class-name">SqlPair</span><span class="token punctuation">)</span> o<span class="token punctuation">;</span>
+            <span class="token keyword">return</span> sql<span class="token punctuation">.</span><span class="token function">equals</span><span class="token punctuation">(</span>sqlPair<span class="token punctuation">.</span>sql<span class="token punctuation">)</span> <span class="token operator">&amp;&amp;</span> <span class="token class-name">Arrays</span><span class="token punctuation">.</span><span class="token function">equals</span><span class="token punctuation">(</span>params<span class="token punctuation">,</span> sqlPair<span class="token punctuation">.</span>params<span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token punctuation">&#125;</span>
+
+        <span class="token annotation punctuation">@Override</span>
+        <span class="token keyword">public</span> <span class="token keyword">int</span> <span class="token function">hashCode</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+            <span class="token keyword">int</span> result <span class="token operator">=</span> <span class="token class-name">Objects</span><span class="token punctuation">.</span><span class="token function">hash</span><span class="token punctuation">(</span>sql<span class="token punctuation">)</span><span class="token punctuation">;</span>
+            result <span class="token operator">=</span> <span class="token number">31</span> <span class="token operator">*</span> result <span class="token operator">+</span> <span class="token class-name">Arrays</span><span class="token punctuation">.</span><span class="token function">hashCode</span><span class="token punctuation">(</span>params<span class="token punctuation">)</span><span class="token punctuation">;</span>
+            <span class="token keyword">return</span> result<span class="token punctuation">;</span>
+        <span class="token punctuation">&#125;</span>
+    <span class="token punctuation">&#125;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>三个设计点：</p>
+<ol>
+<li><strong>读锁只包住 <code>map.get</code></strong>，一旦未命中立刻释放——否则多个读者持读锁去等写锁，写锁永远拿不到（读锁不能升级为写锁，只能先放再抢）；</li>
+<li><strong>写锁里做二次检查</strong>：多个线程可能同时发现未命中，排队进写锁后第一个查了库，后面的不该再查一遍；</li>
+<li><strong><code>SqlPair</code> 作为 key 必须不可变且正确实现 <code>equals/hashCode</code></strong>：<code>Object[]</code> 的相等要用 <code>Arrays.equals</code>，<code>hashCode</code> 用 <code>Arrays.hashCode</code>，否则同样的 SQL 永远命中不了。</li>
+</ol>
+<h3 id="讲义自己列出的六条缺口"><a href="#讲义自己列出的六条缺口" class="headerlink" title="讲义自己列出的六条缺口"></a>讲义自己列出的六条缺口</h3><div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">缺口</div><div class="grid-cell">后果</div><div class="grid-cell">对策</div></div><div class="grid-row"><div class="grid-cell">适合读多写少</div><div class="grid-cell">写频繁时读锁也要排队，性能低于直查库</div><div class="grid-cell">换本地缓存库（Caffeine）或降低写频率</div></div><div class="grid-row"><div class="grid-cell">没有考虑缓存容量</div><div class="grid-cell">map 只增不减，最终 OOM</div><div class="grid-cell">加 LRU &#x2F; 最大条数</div></div><div class="grid-row"><div class="grid-cell">没有考虑缓存过期</div><div class="grid-cell">数据变更后可能长期脏</div><div class="grid-cell">TTL + 主动失效</div></div><div class="grid-row"><div class="grid-cell">只适合单机</div><div class="grid-cell">多实例各自缓存，彼此不一致</div><div class="grid-cell">集中式缓存（Redis）+ 消息广播失效</div></div><div class="grid-row"><div class="grid-cell">并发性还是低</div><div class="grid-cell">全程只用一把锁</div><div class="grid-cell">分段锁 &#x2F; 分区缓存</div></div><div class="grid-row"><div class="grid-cell">更新时清空所有 key</div><div class="grid-cell">一个 update 导致全部缓存失效</div><div class="grid-cell">按类型分区，或精细到 key 级失效</div></div></div>
+
+<h3 id="乐观锁版本"><a href="#乐观锁版本" class="headerlink" title="乐观锁版本"></a>乐观锁版本</h3><p>讲义的补充方向是「用 CAS 去更新」：把 <code>map</code> 换成 <code>ConcurrentHashMap</code>，<code>update</code> 时用版本号或 <code>compute</code> 保证一致，从而去掉全局写锁。代价是要接受「弱一致窗口」——缓存可能在极短时间内与库不一致，这与「顺序」那节的取舍本质相同。</p>
+<h2 id="七、常见坑清单"><a href="#七、常见坑清单" class="headerlink" title="七、常见坑清单"></a>七、常见坑清单</h2><ol>
+<li><strong><code>join</code> 里用外部 <code>static</code> 变量传结果</strong>：违反封装，且多线程复用时互相污染。</li>
+<li><strong>线程池里用 <code>join</code> 等方式等结果</strong>：池内线程互等，直接饥饿（见上一系列的工作线程）。</li>
+<li><strong><code>runAsync</code> 后 main 立刻退出</strong>：<code>commonPool</code> 是守护线程，任务被掐断，必须加 <code>System.in.read()</code> 之类的等待或 <code>get()</code>。</li>
+<li><strong>把阻塞任务丢进 <code>commonPool</code></strong>：<code>parallelStream</code> 与所有 <code>runAsync</code> 一起变慢。</li>
+<li><strong>缓存更新用「先清缓存」</strong>：旧值被回写后长期不失效。</li>
+<li><strong>读写锁里「读锁升级为写锁」</strong>：<code>ReentrantReadWriteLock</code> 不支持升级，会死锁。</li>
+<li><strong><code>SqlPair</code> 不重写 <code>equals/hashCode</code></strong>：缓存永远不命中，等于没缓存。</li>
+<li><strong><code>update</code> 时 <code>map.clear()</code></strong>：一次写入让全表缓存失效，读流量瞬间打穿到数据库（缓存雪崩的放大版）。</li>
+<li><strong>以为加了读写锁就「强一致」</strong>：它只保证单机内存里的读写互斥，库与缓存之间仍有两个写操作的窗口。</li>
+</ol>
+<h2 id="八、课堂练习"><a href="#八、课堂练习" class="headerlink" title="八、课堂练习"></a>八、课堂练习</h2><p><strong>题目</strong>：把 <code>test4</code>（CompletableFuture 双池版）改成「两个线程池都是 1 个线程，且结果处理线程必须与计算线程不同」，怎么验证？</p>
+<p><strong>参考答案</strong>：打印线程名即可，<code>computeService</code> 与 <code>resultService</code> 各起一个 <code>newFixedThreadPool(1)</code> 时，日志里会分别出现 <code>pool-1-thread-1</code> 与 <code>pool-2-thread-1</code>：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java">log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"结果为:&#123;&#125;"</span><span class="token punctuation">,</span> result<span class="token punctuation">)</span><span class="token punctuation">;</span>   <span class="token comment">// 运行在 pool-2-thread-1</span><span aria-hidden="true" class="line-numbers-rows"><span></span></span></code></pre>
+
+<p>若要更严格，可以用 <code>Thread.currentThread().getName()</code> 断言前缀不同。<strong>注意</strong>：如果两个 <code>thenAcceptAsync</code> 复用同一个池，就会出现「结果处理把计算线程占满」的隐患。</p>
+<h2 id="九、课后小结"><a href="#九、课后小结" class="headerlink" title="九、课后小结"></a>九、课后小结</h2><ul>
+<li>需要等结果时：<code>join</code> 最原始，<code>FutureTask</code> 最通用，<code>CompletableFuture</code> 最适合职责分离，阻塞队列最适合生产消费解耦。</li>
+<li>不需要等结果时：优先线程池，而不是 <code>new Thread</code>；<code>runAsync</code> 要小心守护线程与公共池。</li>
+<li>缓存更新没有绝对安全的顺序，只能选「脏数据活多久」，并用 TTL 与延迟双删兜底。</li>
+<li>读写锁缓存适合读多写少，六条缺口说明它只是教学实现，生产要上 Caffeine &#x2F; Redis。</li>
+</ul>
+<h2 id="十、思考题"><a href="#十、思考题" class="headerlink" title="十、思考题"></a>十、思考题</h2><p><strong>1、<code>CompletableFuture</code> 那条日志里，主线程打印「开始」后为什么还能保持程序不退出？</strong></p>
+<p>参考回答：<code>computeService</code> 与 <code>resultService</code> 都是 <code>Executors.newFixedThreadPool</code> 创建的<strong>非守护线程</strong>，只要池里还有非守护线程存活，JVM 就不会退出。反过来，<code>runAsync</code> 用的 <code>commonPool</code> 是守护线程，就必须自己 <code>System.in.read()</code> 或 <code>get()</code> 挡住主线程。</p>
+<p><strong>2、「先更新数据库、再删缓存」为什么比「先删缓存、再更新数据库」更好？</strong></p>
+<p>参考回答：先删缓存时，读线程可能在删完之后、更新之前把旧值查出来并写回缓存，而更新完成后没有第二次删除，旧值就长期驻留。先更新库时，最坏情况只是读线程短暂读到旧值，最终会被下一次失效刷掉，脏数据的生命周期更短。</p>
+<p><strong>3、读写锁缓存里的「二次检查」能不能省掉？</strong></p>
+<p>参考回答：不能。第一次 <code>map.get</code> 在释放读锁后到获取写锁之间，其他线程可能已经完成查库并写入，若不二次检查就会重复查库，写频繁时这部分重复查询会把数据库打满。</p>
+<h2 id="十一、下一篇预告"><a href="#十一、下一篇预告" class="headerlink" title="十一、下一篇预告"></a>十一、下一篇预告</h2><p><strong>下一篇标题</strong>：03 分治、统筹与定时：拆开算、交叉等、按点跑。</p>
+<p><strong>一句话内容</strong>：26 个文件的单词计数两种写法、ForkJoin 求和的分治树、烧水泡茶的三种协作方式，以及每周四 18:00 的定时任务怎么算准。</p>
+<h2 id="十二、参考资料"><a href="#十二、参考资料" class="headerlink" title="十二、参考资料"></a>十二、参考资料</h2><ul>
+<li>讲义《并发编程·应用篇》第 12–20 页（同步异步、缓存）；</li>
+<li><code>CompletableFuture</code> javadoc：<a target="_blank" rel="noopener" href="https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/CompletableFuture.html">https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/CompletableFuture.html</a></li>
+<li><code>ReentrantReadWriteLock</code> javadoc（含升级限制说明）：<a target="_blank" rel="noopener" href="https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/locks/ReentrantReadWriteLock.html">https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/locks/ReentrantReadWriteLock.html</a></li>
+<li>Facebook 缓存一致性论文线索见讲义第 18 页脚注。</li>
+</ul>
+<p>相关篇目：<a href="/2018/01/04/java/concurrency/concurrency-13-completablefuture/">CON13 CompletableFuture</a> ｜ <a href="/2018/01/05/java/concurrency/pattern-01-sync-patterns/">PATTERN01 保护性暂停</a> ｜ 下一篇：<a href="/2018/01/06/java/concurrency/apply-03-divide-coordinate-timer/">APPLY03 分治统筹与定时</a> ｜ <a href="/2018/01/06/java/concurrency/apply-00-series-index/">应用篇总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

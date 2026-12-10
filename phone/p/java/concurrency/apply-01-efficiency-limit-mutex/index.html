@@ -1,0 +1,579 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>apply-01-效率、限制与互斥：多线程到底快多少 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2018-01-06</span>
+  </div>
+
+  <h1 class="mb-title">apply-01-效率、限制与互斥：多线程到底快多少</h1>
+  <div class="mb-sub">
+    分类：java · concurrency
+     ｜ 标签：Java
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-concurrency"></div>
+
+<h1 id="01-效率、限制与互斥：多线程到底快多少"><a href="#01-效率、限制与互斥：多线程到底快多少" class="headerlink" title="01 效率、限制与互斥：多线程到底快多少"></a>01 效率、限制与互斥：多线程到底快多少</h1><p>前面所有篇目都在讲「怎么用对」，这一篇换成另一个问题：<strong>用对了，到底快多少；用错了，到底浪费在哪。</strong></p>
+<p>答案要靠测，不能靠感觉。所以这里先用 JMH 把「4 线程求和比单线程快多少」这件事量出来（双核 2 倍、单核 0 倍），再讲三层「限制」——不占 CPU、不挤资源、不超速率，最后落到互斥的两种思路：悲观加锁与乐观重试。</p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/java/concurrency/apply-01-three-limits.webp" alt="限制的三层：从 CPU 到资源到速率"></p>
+<p><em>sleep &#x2F; wait 让出 CPU，Semaphore 卡住并发进池的数量，RateLimiter 卡住单位时间放行的请求数｜依据讲义第 5–10 页归纳自绘</em></p>
+
+<div class="ver-note"><p><strong>版本口径说明</strong></p>
+<ul>
+<li>基准测试用 JMH 1.x + JDK 11 运行；JMH 的输出格式与 JDK 版本无关，结论在 JDK 17 上同样成立。</li>
+<li>「双核 CPU、4 个逻辑 CPU」指 2 物理核 + 超线程；单核场景通过 msconfig 限制核数或虚拟机分配得到。</li>
+<li><code>guava RateLimiter</code> 属于 Guava 的 <code>com.google.common.util.concurrent</code>，本文只讲用法与实测，不推导令牌桶实现。</li>
+<li>压测工具为 <code>ab</code>（ApacheBench 2.3）。</li>
+</ul>
+</div>
+
+
+<h2 id="一、这一讲要达到什么"><a href="#一、这一讲要达到什么" class="headerlink" title="一、这一讲要达到什么"></a>一、这一讲要达到什么</h2><ol>
+<li>会用 JMH 写一个能看的结果基准，知道 <code>@Warmup</code> 与 <code>@Measurement</code> 为什么不能省；</li>
+<li>能用数据回答「多线程一定更快吗」——答案是<strong>只在能真并行的时候更快</strong>；</li>
+<li>分清三种限制：限制 CPU、限制共享资源、限制单位时间速率，各自的工具与适用面；</li>
+<li>用 <code>Semaphore</code> 重写连接池，并与模式篇「享元 + wait&#x2F;notify」版做对照；</li>
+<li>说清悲观互斥与乐观重试的差别，以及各自在什么量级下更合适。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><ul>
+<li><code>Executors</code> 与 <code>FutureTask</code> 的基本用法；</li>
+<li><code>Semaphore</code> 的许可语义（<code>acquire</code> &#x2F; <code>release</code>）；</li>
+<li><code>AtomicIntegerArray</code> 的 CAS 操作；</li>
+<li>看得懂 <code>ab</code> 的输出：Requests per second 与 Time per request。</li>
+</ul>
+<h2 id="三、效率：多线程充分利用-CPU"><a href="#三、效率：多线程充分利用-CPU" class="headerlink" title="三、效率：多线程充分利用 CPU"></a>三、效率：多线程充分利用 CPU</h2><h3 id="1-环境：为什么要用-JMH"><a href="#1-环境：为什么要用-JMH" class="headerlink" title="1. 环境：为什么要用 JMH"></a>1. 环境：为什么要用 JMH</h3><p><code>System.currentTimeMillis()</code> 前后包一段代码，是<strong>测不出真相</strong>的：JIT 还没预热、只跑一次结果抖动巨大、解释执行与编译执行混在一起。JMH 的做法是：</p>
+<ul>
+<li><strong>预热</strong>若干轮，让 JIT 把热点方法编译完；</li>
+<li><strong>多次测量</strong>取平均，并给出置信区间与标准差；</li>
+<li>默认<strong>每个 benchmark 起一个新 fork</strong>，避免互相污染。</li>
+</ul>
+<p>建一个 JMH 工程：</p>
+<pre class="line-numbers language-bash" data-language="bash"><code class="language-bash">mvn archetype:generate <span class="token parameter variable">-DinteractiveMode</span><span class="token operator">=</span>false <span class="token parameter variable">-DarchetypeGroupId</span><span class="token operator">=</span>org.openjdk.jmh <span class="token punctuation">\</span>
+  <span class="token parameter variable">-DarchetypeArtifactId</span><span class="token operator">=</span>jmh-java-benchmark-archetype <span class="token punctuation">\</span>
+  <span class="token parameter variable">-DgroupId</span><span class="token operator">=</span>org.sample <span class="token parameter variable">-DartifactId</span><span class="token operator">=</span>test <span class="token parameter variable">-Dversion</span><span class="token operator">=</span><span class="token number">1.0</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="2-限制核数的两种办法"><a href="#2-限制核数的两种办法" class="headerlink" title="2. 限制核数的两种办法"></a>2. 限制核数的两种办法</h3><ol>
+<li><strong>虚拟机</strong>：分配固定核数，最干净，不影响主机；</li>
+<li><strong>msconfig</strong>：<code>引导 → 高级选项 → 处理器个数</code>，改完要重启，麻烦但直接。</li>
+</ol>
+<p>测「多核是否更快」必须能控制核数，否则你永远不知道加速比来自并行还是来自别处。</p>
+<h3 id="3-并行计算：不用-parallel-stream"><a href="#3-并行计算：不用-parallel-stream" class="headerlink" title="3. 并行计算：不用 parallel stream"></a>3. 并行计算：不用 parallel stream</h3><p>讲义的取舍是：最初想直接用 <code>parallelStream()</code>，发现它有自己的一堆问题（公共 ForkJoinPool 被全应用共享、任务切分不可控、阻塞型任务会把公共池占满），于是改成<strong>手动控制线程</strong>做简单并行。</p>
+<p>测试类：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token annotation punctuation">@Fork</span><span class="token punctuation">(</span><span class="token number">1</span><span class="token punctuation">)</span>
+<span class="token annotation punctuation">@BenchmarkMode</span><span class="token punctuation">(</span><span class="token class-name">Mode<span class="token punctuation">.</span>AverageTime</span><span class="token punctuation">)</span>
+<span class="token annotation punctuation">@Warmup</span><span class="token punctuation">(</span>iterations <span class="token operator">=</span> <span class="token number">3</span><span class="token punctuation">)</span>
+<span class="token annotation punctuation">@Measurement</span><span class="token punctuation">(</span>iterations <span class="token operator">=</span> <span class="token number">5</span><span class="token punctuation">)</span>
+<span class="token keyword">public</span> <span class="token keyword">class</span> <span class="token class-name">MyBenchmark</span> <span class="token punctuation">&#123;</span>
+    <span class="token keyword">static</span> <span class="token keyword">int</span><span class="token punctuation">[</span><span class="token punctuation">]</span> <span class="token constant">ARRAY</span> <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token keyword">int</span><span class="token punctuation">[</span><span class="token number">1000_000_00</span><span class="token punctuation">]</span><span class="token punctuation">;</span>
+    <span class="token keyword">static</span> <span class="token punctuation">&#123;</span>
+        <span class="token class-name">Arrays</span><span class="token punctuation">.</span><span class="token function">fill</span><span class="token punctuation">(</span><span class="token constant">ARRAY</span><span class="token punctuation">,</span> <span class="token number">1</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token punctuation">&#125;</span>
+
+    <span class="token annotation punctuation">@Benchmark</span>
+    <span class="token keyword">public</span> <span class="token keyword">int</span> <span class="token function">c</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token keyword">throws</span> <span class="token class-name">Exception</span> <span class="token punctuation">&#123;</span>          <span class="token comment">// 4 线程各算 2500 万</span>
+        <span class="token keyword">int</span><span class="token punctuation">[</span><span class="token punctuation">]</span> array <span class="token operator">=</span> <span class="token constant">ARRAY</span><span class="token punctuation">;</span>
+        <span class="token class-name">FutureTask</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token class-name">Integer</span><span class="token punctuation">></span></span> t1 <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">FutureTask</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token punctuation">></span></span><span class="token punctuation">(</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">-></span> <span class="token punctuation">&#123;</span>
+            <span class="token keyword">int</span> sum <span class="token operator">=</span> <span class="token number">0</span><span class="token punctuation">;</span>
+            <span class="token keyword">for</span> <span class="token punctuation">(</span><span class="token keyword">int</span> i <span class="token operator">=</span> <span class="token number">0</span><span class="token punctuation">;</span> i <span class="token operator">&lt;</span> <span class="token number">250_000_00</span><span class="token punctuation">;</span> i<span class="token operator">++</span><span class="token punctuation">)</span> sum <span class="token operator">+=</span> array<span class="token punctuation">[</span><span class="token number">0</span> <span class="token operator">+</span> i<span class="token punctuation">]</span><span class="token punctuation">;</span>
+            <span class="token keyword">return</span> sum<span class="token punctuation">;</span>
+        <span class="token punctuation">&#125;</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token class-name">FutureTask</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token class-name">Integer</span><span class="token punctuation">></span></span> t2 <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">FutureTask</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token punctuation">></span></span><span class="token punctuation">(</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">-></span> <span class="token punctuation">&#123;</span>
+            <span class="token keyword">int</span> sum <span class="token operator">=</span> <span class="token number">0</span><span class="token punctuation">;</span>
+            <span class="token keyword">for</span> <span class="token punctuation">(</span><span class="token keyword">int</span> i <span class="token operator">=</span> <span class="token number">0</span><span class="token punctuation">;</span> i <span class="token operator">&lt;</span> <span class="token number">250_000_00</span><span class="token punctuation">;</span> i<span class="token operator">++</span><span class="token punctuation">)</span> sum <span class="token operator">+=</span> array<span class="token punctuation">[</span><span class="token number">250_000_00</span> <span class="token operator">+</span> i<span class="token punctuation">]</span><span class="token punctuation">;</span>
+            <span class="token keyword">return</span> sum<span class="token punctuation">;</span>
+        <span class="token punctuation">&#125;</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token class-name">FutureTask</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token class-name">Integer</span><span class="token punctuation">></span></span> t3 <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">FutureTask</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token punctuation">></span></span><span class="token punctuation">(</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">-></span> <span class="token punctuation">&#123;</span>
+            <span class="token keyword">int</span> sum <span class="token operator">=</span> <span class="token number">0</span><span class="token punctuation">;</span>
+            <span class="token keyword">for</span> <span class="token punctuation">(</span><span class="token keyword">int</span> i <span class="token operator">=</span> <span class="token number">0</span><span class="token punctuation">;</span> i <span class="token operator">&lt;</span> <span class="token number">250_000_00</span><span class="token punctuation">;</span> i<span class="token operator">++</span><span class="token punctuation">)</span> sum <span class="token operator">+=</span> array<span class="token punctuation">[</span><span class="token number">500_000_00</span> <span class="token operator">+</span> i<span class="token punctuation">]</span><span class="token punctuation">;</span>
+            <span class="token keyword">return</span> sum<span class="token punctuation">;</span>
+        <span class="token punctuation">&#125;</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token class-name">FutureTask</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token class-name">Integer</span><span class="token punctuation">></span></span> t4 <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">FutureTask</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token punctuation">></span></span><span class="token punctuation">(</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">-></span> <span class="token punctuation">&#123;</span>
+            <span class="token keyword">int</span> sum <span class="token operator">=</span> <span class="token number">0</span><span class="token punctuation">;</span>
+            <span class="token keyword">for</span> <span class="token punctuation">(</span><span class="token keyword">int</span> i <span class="token operator">=</span> <span class="token number">0</span><span class="token punctuation">;</span> i <span class="token operator">&lt;</span> <span class="token number">250_000_00</span><span class="token punctuation">;</span> i<span class="token operator">++</span><span class="token punctuation">)</span> sum <span class="token operator">+=</span> array<span class="token punctuation">[</span><span class="token number">750_000_00</span> <span class="token operator">+</span> i<span class="token punctuation">]</span><span class="token punctuation">;</span>
+            <span class="token keyword">return</span> sum<span class="token punctuation">;</span>
+        <span class="token punctuation">&#125;</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token keyword">new</span> <span class="token class-name">Thread</span><span class="token punctuation">(</span>t1<span class="token punctuation">)</span><span class="token punctuation">.</span><span class="token function">start</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token keyword">new</span> <span class="token class-name">Thread</span><span class="token punctuation">(</span>t2<span class="token punctuation">)</span><span class="token punctuation">.</span><span class="token function">start</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token keyword">new</span> <span class="token class-name">Thread</span><span class="token punctuation">(</span>t3<span class="token punctuation">)</span><span class="token punctuation">.</span><span class="token function">start</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token keyword">new</span> <span class="token class-name">Thread</span><span class="token punctuation">(</span>t4<span class="token punctuation">)</span><span class="token punctuation">.</span><span class="token function">start</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token keyword">return</span> t1<span class="token punctuation">.</span><span class="token function">get</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">+</span> t2<span class="token punctuation">.</span><span class="token function">get</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">+</span> t3<span class="token punctuation">.</span><span class="token function">get</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">+</span> t4<span class="token punctuation">.</span><span class="token function">get</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token punctuation">&#125;</span>
+
+    <span class="token annotation punctuation">@Benchmark</span>
+    <span class="token keyword">public</span> <span class="token keyword">int</span> <span class="token function">d</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token keyword">throws</span> <span class="token class-name">Exception</span> <span class="token punctuation">&#123;</span>          <span class="token comment">// 单线程算 1 亿</span>
+        <span class="token keyword">int</span><span class="token punctuation">[</span><span class="token punctuation">]</span> array <span class="token operator">=</span> <span class="token constant">ARRAY</span><span class="token punctuation">;</span>
+        <span class="token class-name">FutureTask</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token class-name">Integer</span><span class="token punctuation">></span></span> t1 <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">FutureTask</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token punctuation">></span></span><span class="token punctuation">(</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">-></span> <span class="token punctuation">&#123;</span>
+            <span class="token keyword">int</span> sum <span class="token operator">=</span> <span class="token number">0</span><span class="token punctuation">;</span>
+            <span class="token keyword">for</span> <span class="token punctuation">(</span><span class="token keyword">int</span> i <span class="token operator">=</span> <span class="token number">0</span><span class="token punctuation">;</span> i <span class="token operator">&lt;</span> <span class="token number">1000_000_00</span><span class="token punctuation">;</span> i<span class="token operator">++</span><span class="token punctuation">)</span> sum <span class="token operator">+=</span> array<span class="token punctuation">[</span><span class="token number">0</span> <span class="token operator">+</span> i<span class="token punctuation">]</span><span class="token punctuation">;</span>
+            <span class="token keyword">return</span> sum<span class="token punctuation">;</span>
+        <span class="token punctuation">&#125;</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token keyword">new</span> <span class="token class-name">Thread</span><span class="token punctuation">(</span>t1<span class="token punctuation">)</span><span class="token punctuation">.</span><span class="token function">start</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token keyword">return</span> t1<span class="token punctuation">.</span><span class="token function">get</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token punctuation">&#125;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>注意两个方法都用了 <code>FutureTask</code>：<code>d()</code> 只有一个线程，其实等价于单线程直算，但保持了「取结果」的写法一致，比较才公平。</p>
+<h3 id="4-双核-4-逻辑-CPU-的结果"><a href="#4-双核-4-逻辑-CPU-的结果" class="headerlink" title="4. 双核 4 逻辑 CPU 的结果"></a>4. 双核 4 逻辑 CPU 的结果</h3><pre class="line-numbers language-text" data-language="text"><code class="language-text"># Benchmark: org.sample.MyBenchmark.c
+Iteration   1: 0.020 s/op
+Iteration   5: 0.020 s/op
+Result: 0.020 ±(99.9%) 0.001 s/op [Average]
+
+# Benchmark: org.sample.MyBenchmark.d
+Iteration   1: 0.043 s/op
+Iteration   5: 0.042 s/op
+Result: 0.043 ±(99.9%) 0.003 s/op [Average]<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>汇总表：</p>
+<div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">Benchmark</div><div class="grid-cell">Mode</div><div class="grid-cell">Samples</div><div class="grid-cell">Score</div><div class="grid-cell">Score error</div><div class="grid-cell">Units</div></div><div class="grid-row"><div class="grid-cell">o.s.MyBenchmark.c（4 线程）</div><div class="grid-cell">avgt</div><div class="grid-cell">5</div><div class="grid-cell">0.020</div><div class="grid-cell">0.001</div><div class="grid-cell">s&#x2F;op</div></div><div class="grid-row"><div class="grid-cell">o.s.MyBenchmark.d（单线程）</div><div class="grid-cell">avgt</div><div class="grid-cell">5</div><div class="grid-cell">0.043</div><div class="grid-cell">0.003</div><div class="grid-cell">s&#x2F;op</div></div></div>
+
+<p><strong>快了一倍左右</strong>。注意是「一倍」不是「四倍」：2 物理核最多给 2 倍并行度，超线程只是让等待内存的周期被别的线程填上。</p>
+<h3 id="5-单核的结果"><a href="#5-单核的结果" class="headerlink" title="5. 单核的结果"></a>5. 单核的结果</h3><pre class="line-numbers language-text" data-language="text"><code class="language-text">Result（c）: 0.061 ±(99.9%) 0.060 s/op [Average]
+Result（d）: 0.064 ±(99.9%) 0.071 s/op [Average]<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">Benchmark</div><div class="grid-cell">Mode</div><div class="grid-cell">Samples</div><div class="grid-cell">Score</div><div class="grid-cell">Score error</div><div class="grid-cell">Units</div></div><div class="grid-row"><div class="grid-cell">o.s.MyBenchmark.c（4 线程）</div><div class="grid-cell">avgt</div><div class="grid-cell">5</div><div class="grid-cell">0.061</div><div class="grid-cell">0.060</div><div class="grid-cell">s&#x2F;op</div></div><div class="grid-row"><div class="grid-cell">o.s.MyBenchmark.d（单线程）</div><div class="grid-cell">avgt</div><div class="grid-cell">5</div><div class="grid-cell">0.064</div><div class="grid-cell">0.071</div><div class="grid-cell">s&#x2F;op</div></div></div>
+
+<p><strong>性能几乎一样</strong>，而且标准差比均值还大（0.061 ± 0.060）——因为 4 个线程在一个核上轮流跑，总工作量不变，调度开销反而让结果更抖。</p>
+<p>这两组数放在一起，就是本篇最重要的一句话：<strong>多线程不创造算力，它只是把空闲的核用起来。</strong> 单核上开线程，只会多出上下文切换。</p>
+<p>顺带一个观察：单核那组的 <code>Warmup Iteration 3</code> 出现了 <code>1.127 s/op</code> 的异常值，说明预热不充分时单次抖动可以达到 20 倍。这就是必须用 JMH、必须多轮的原因。</p>
+<h2 id="四、限制：三层递进"><a href="#四、限制：三层递进" class="headerlink" title="四、限制：三层递进"></a>四、限制：三层递进</h2><h3 id="1-限制-CPU-使用"><a href="#1-限制-CPU-使用" class="headerlink" title="1. 限制 CPU 使用"></a>1. 限制 CPU 使用</h3><p>场景：<code>while(true)</code> 轮询某个状态，没事可做却把 CPU 占满。</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">while</span> <span class="token punctuation">(</span><span class="token boolean">true</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+    <span class="token keyword">try</span> <span class="token punctuation">&#123;</span>
+        <span class="token class-name">Thread</span><span class="token punctuation">.</span><span class="token function">sleep</span><span class="token punctuation">(</span><span class="token number">50</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token punctuation">&#125;</span> <span class="token keyword">catch</span> <span class="token punctuation">(</span><span class="token class-name">InterruptedException</span> e<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+        e<span class="token punctuation">.</span><span class="token function">printStackTrace</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token punctuation">&#125;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>讲义列了三种让出 CPU 的手段：</p>
+<div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">手段</div><div class="grid-cell">是否需要锁</div><div class="grid-cell">需要唤醒</div><div class="grid-cell">适用</div></div><div class="grid-row"><div class="grid-cell"><code>Thread.sleep(ms)</code></div><div class="grid-cell">否</div><div class="grid-cell">否（到点自己醒）</div><div class="grid-cell">无需同步的轮询、定时兜底</div></div><div class="grid-row"><div class="grid-cell"><code>Thread.yield()</code></div><div class="grid-cell">否</div><div class="grid-cell">否</div><div class="grid-cell">让出一次时间片，可能立刻又被调度</div></div><div class="grid-row"><div class="grid-cell"><code>obj.wait()</code> &#x2F; <code>Condition.await()</code></div><div class="grid-cell">是</div><div class="grid-cell">是（notify &#x2F; signal）</div><div class="grid-cell">本来就需要同步等待的场景</div></div></div>
+
+<p><strong>选择口径</strong>：如果这个等待本来就有锁保护（等队列有货、等状态变更），用 <code>wait</code> &#x2F; <code>await</code> 更准；如果只是「过一会儿再看」，<code>sleep</code> 最省事——<code>wait</code> 强制要求持锁，硬套反而引入无意义的锁竞争。</p>
+<h3 id="2-限制共享资源"><a href="#2-限制共享资源" class="headerlink" title="2. 限制共享资源"></a>2. 限制共享资源</h3><p>高峰期一千个请求同时要数据库连接，数据库先崩。做法不是加机器，而是<strong>让进池的线程数等于资源数</strong>：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token annotation punctuation">@Slf4j</span><span class="token punctuation">(</span>topic <span class="token operator">=</span> <span class="token string">"c.Pool"</span><span class="token punctuation">)</span>
+<span class="token keyword">class</span> <span class="token class-name">Pool</span> <span class="token punctuation">&#123;</span>
+    <span class="token comment">// 1. 连接池大小</span>
+    <span class="token keyword">private</span> <span class="token keyword">final</span> <span class="token keyword">int</span> poolSize<span class="token punctuation">;</span>
+    <span class="token comment">// 2. 连接对象数组</span>
+    <span class="token keyword">private</span> <span class="token class-name">Connection</span><span class="token punctuation">[</span><span class="token punctuation">]</span> connections<span class="token punctuation">;</span>
+    <span class="token comment">// 3. 连接状态数组 0 表示空闲， 1 表示繁忙</span>
+    <span class="token keyword">private</span> <span class="token class-name">AtomicIntegerArray</span> states<span class="token punctuation">;</span>
+    <span class="token keyword">private</span> <span class="token class-name">Semaphore</span> semaphore<span class="token punctuation">;</span>
+
+    <span class="token comment">// 4. 构造方法初始化</span>
+    <span class="token keyword">public</span> <span class="token class-name">Pool</span><span class="token punctuation">(</span><span class="token keyword">int</span> poolSize<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+        <span class="token keyword">this</span><span class="token punctuation">.</span>poolSize <span class="token operator">=</span> poolSize<span class="token punctuation">;</span>
+        <span class="token comment">// 让许可数与资源数一致</span>
+        <span class="token keyword">this</span><span class="token punctuation">.</span>semaphore <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">Semaphore</span><span class="token punctuation">(</span>poolSize<span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token keyword">this</span><span class="token punctuation">.</span>connections <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">Connection</span><span class="token punctuation">[</span>poolSize<span class="token punctuation">]</span><span class="token punctuation">;</span>
+        <span class="token keyword">this</span><span class="token punctuation">.</span>states <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">AtomicIntegerArray</span><span class="token punctuation">(</span><span class="token keyword">new</span> <span class="token keyword">int</span><span class="token punctuation">[</span>poolSize<span class="token punctuation">]</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token keyword">for</span> <span class="token punctuation">(</span><span class="token keyword">int</span> i <span class="token operator">=</span> <span class="token number">0</span><span class="token punctuation">;</span> i <span class="token operator">&lt;</span> poolSize<span class="token punctuation">;</span> i<span class="token operator">++</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+            connections<span class="token punctuation">[</span>i<span class="token punctuation">]</span> <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">MockConnection</span><span class="token punctuation">(</span><span class="token string">"连接"</span> <span class="token operator">+</span> <span class="token punctuation">(</span>i <span class="token operator">+</span> <span class="token number">1</span><span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token punctuation">&#125;</span>
+    <span class="token punctuation">&#125;</span>
+
+    <span class="token comment">// 5. 借连接</span>
+    <span class="token keyword">public</span> <span class="token class-name">Connection</span> <span class="token function">borrow</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>          <span class="token comment">// t1, t2, t3</span>
+        <span class="token keyword">try</span> <span class="token punctuation">&#123;</span>
+            semaphore<span class="token punctuation">.</span><span class="token function">acquire</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>          <span class="token comment">// 没有许可的线程，在此等待</span>
+        <span class="token punctuation">&#125;</span> <span class="token keyword">catch</span> <span class="token punctuation">(</span><span class="token class-name">InterruptedException</span> e<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+            e<span class="token punctuation">.</span><span class="token function">printStackTrace</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token punctuation">&#125;</span>
+        <span class="token keyword">for</span> <span class="token punctuation">(</span><span class="token keyword">int</span> i <span class="token operator">=</span> <span class="token number">0</span><span class="token punctuation">;</span> i <span class="token operator">&lt;</span> poolSize<span class="token punctuation">;</span> i<span class="token operator">++</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+            <span class="token keyword">if</span> <span class="token punctuation">(</span>states<span class="token punctuation">.</span><span class="token function">get</span><span class="token punctuation">(</span>i<span class="token punctuation">)</span> <span class="token operator">==</span> <span class="token number">0</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>     <span class="token comment">// 获取空闲连接</span>
+                <span class="token keyword">if</span> <span class="token punctuation">(</span>states<span class="token punctuation">.</span><span class="token function">compareAndSet</span><span class="token punctuation">(</span>i<span class="token punctuation">,</span> <span class="token number">0</span><span class="token punctuation">,</span> <span class="token number">1</span><span class="token punctuation">)</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+                    log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"borrow &#123;&#125;"</span><span class="token punctuation">,</span> connections<span class="token punctuation">[</span>i<span class="token punctuation">]</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+                    <span class="token keyword">return</span> connections<span class="token punctuation">[</span>i<span class="token punctuation">]</span><span class="token punctuation">;</span>
+                <span class="token punctuation">&#125;</span>
+            <span class="token punctuation">&#125;</span>
+        <span class="token punctuation">&#125;</span>
+        <span class="token keyword">return</span> <span class="token keyword">null</span><span class="token punctuation">;</span>                      <span class="token comment">// 不会执行到这里</span>
+    <span class="token punctuation">&#125;</span>
+
+    <span class="token comment">// 6. 归还连接</span>
+    <span class="token keyword">public</span> <span class="token keyword">void</span> <span class="token function">free</span><span class="token punctuation">(</span><span class="token class-name">Connection</span> conn<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+        <span class="token keyword">for</span> <span class="token punctuation">(</span><span class="token keyword">int</span> i <span class="token operator">=</span> <span class="token number">0</span><span class="token punctuation">;</span> i <span class="token operator">&lt;</span> poolSize<span class="token punctuation">;</span> i<span class="token operator">++</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+            <span class="token keyword">if</span> <span class="token punctuation">(</span>connections<span class="token punctuation">[</span>i<span class="token punctuation">]</span> <span class="token operator">==</span> conn<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+                states<span class="token punctuation">.</span><span class="token function">set</span><span class="token punctuation">(</span>i<span class="token punctuation">,</span> <span class="token number">0</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+                log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"free &#123;&#125;"</span><span class="token punctuation">,</span> conn<span class="token punctuation">)</span><span class="token punctuation">;</span>
+                semaphore<span class="token punctuation">.</span><span class="token function">release</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+                <span class="token keyword">break</span><span class="token punctuation">;</span>
+            <span class="token punctuation">&#125;</span>
+        <span class="token punctuation">&#125;</span>
+    <span class="token punctuation">&#125;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>和模式篇的享元版对照：</p>
+<div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">维度</div><div class="grid-cell">享元版（wait &#x2F; notify）</div><div class="grid-cell">信号量版</div></div><div class="grid-row"><div class="grid-cell">等待方式</div><div class="grid-cell"><code>synchronized(this) + wait()</code></div><div class="grid-cell"><code>semaphore.acquire()</code></div></div><div class="grid-row"><div class="grid-cell">唤醒方式</div><div class="grid-cell"><code>notifyAll()</code> 广播，被唤醒后重新抢连接</div><div class="grid-cell"><code>release()</code> 精确给一个许可</div></div><div class="grid-row"><div class="grid-cell">可读性</div><div class="grid-cell">需要理解「状态数组 + 通知」两层</div><div class="grid-cell">一眼看出「许可数 &#x3D; 资源数」</div></div><div class="grid-row"><div class="grid-cell">性能</div><div class="grid-cell">广播唤醒所有等待者，存在无效唤醒</div><div class="grid-cell">只放行一个线程</div></div><div class="grid-row"><div class="grid-cell">隐式约束</div><div class="grid-cell">抢占靠 CAS，等待靠锁</div><div class="grid-cell">许可数与连接数必须相等，改一处要改两处</div></div></div>
+
+<p>讲义的判断是：<strong>信号量版的性能和可读性都更好</strong>，代价是「线程数 &#x3D; 连接数」这个隐含假设——一旦有人 <code>borrow</code> 后忘了 <code>free</code>，许可就永久少一个，池子慢慢饿死。</p>
+<p>顺带一个容易混淆的点：<code>Semaphore</code> 限制的是<strong>单机线程数</strong>，不是资源数本身。要限「到某台数据库的连接数」得用 Tomcat <code>LimitLatch</code> 那类按资源计数的机制。</p>
+<h3 id="3-单位时间限流"><a href="#3-单位时间限流" class="headerlink" title="3. 单位时间限流"></a>3. 单位时间限流</h3><p>线程数限制不住「每秒来多少请求」，那是速率问题。Guava 的 <code>RateLimiter</code> 一行搞定：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token annotation punctuation">@RestController</span>
+<span class="token keyword">public</span> <span class="token keyword">class</span> <span class="token class-name">TestController</span> <span class="token punctuation">&#123;</span>
+    <span class="token keyword">private</span> <span class="token class-name">RateLimiter</span> limiter <span class="token operator">=</span> <span class="token class-name">RateLimiter</span><span class="token punctuation">.</span><span class="token function">create</span><span class="token punctuation">(</span><span class="token number">50</span><span class="token punctuation">)</span><span class="token punctuation">;</span>   <span class="token comment">// 每秒 50 个许可</span>
+
+    <span class="token annotation punctuation">@GetMapping</span><span class="token punctuation">(</span><span class="token string">"/test"</span><span class="token punctuation">)</span>
+    <span class="token keyword">public</span> <span class="token class-name">String</span> <span class="token function">test</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+        limiter<span class="token punctuation">.</span><span class="token function">acquire</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>                                  <span class="token comment">// 拿不到就阻塞</span>
+        <span class="token keyword">return</span> <span class="token string">"ok"</span><span class="token punctuation">;</span>
+    <span class="token punctuation">&#125;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>压测命令 <code>ab -c 10 -t 10 http://localhost:8080/test</code>（10 并发、10 秒）。</p>
+<p><strong>没开限流</strong>：</p>
+<pre class="line-numbers language-text" data-language="text"><code class="language-text">Complete requests:      24706
+Requests per second:    2469.42 [#/sec] (mean)
+Time per request:       4.050 [ms] (mean)
+100%                    323 (longest request)<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p><strong>开了限流</strong>：</p>
+<pre class="line-numbers language-text" data-language="text"><code class="language-text">Complete requests:      545
+Requests per second:    54.46 [#/sec] (mean)
+Time per request:       183.621 [ms] (mean)
+100%                    211 (longest request)<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">指标</div><div class="grid-cell">未限流</div><div class="grid-cell">限流 50&#x2F;s</div><div class="grid-cell">变化</div></div><div class="grid-row"><div class="grid-cell">Requests&#x2F;s</div><div class="grid-cell">2469.42</div><div class="grid-cell">54.46</div><div class="grid-cell">降到 1&#x2F;45</div></div><div class="grid-row"><div class="grid-cell">平均耗时</div><div class="grid-cell">4.05 ms</div><div class="grid-cell">183.6 ms</div><div class="grid-cell">涨 45 倍</div></div><div class="grid-row"><div class="grid-cell">最长耗时</div><div class="grid-cell">323 ms</div><div class="grid-cell">211 ms</div><div class="grid-cell">变稳（尾部收敛）</div></div><div class="grid-row"><div class="grid-cell">总请求数</div><div class="grid-cell">24706</div><div class="grid-cell">545</div><div class="grid-cell">吞吐被主动压住</div></div></div>
+
+<p>注意最后一行：限流之后<strong>最慢请求反而变短了</strong>（323ms → 211ms）。因为不再有瞬时洪峰排队，请求是匀速进来的。这就是限流真正的价值——<strong>不是提高吞吐，而是把不可控的尾延迟换成可预测的等待</strong>。</p>
+<h2 id="五、互斥：悲观加锁与乐观重试"><a href="#五、互斥：悲观加锁与乐观重试" class="headerlink" title="五、互斥：悲观加锁与乐观重试"></a>五、互斥：悲观加锁与乐观重试</h2><p>需求：初始余额 10000，1000 个线程各扣 10 元，正确结果应为 0。</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">interface</span> <span class="token class-name">Account</span> <span class="token punctuation">&#123;</span>
+    <span class="token class-name">Integer</span> <span class="token function">getBalance</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token keyword">void</span> <span class="token function">withdraw</span><span class="token punctuation">(</span><span class="token class-name">Integer</span> amount<span class="token punctuation">)</span><span class="token punctuation">;</span>
+
+    <span class="token keyword">static</span> <span class="token keyword">void</span> <span class="token function">demo</span><span class="token punctuation">(</span><span class="token class-name">Account</span> account<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+        <span class="token class-name">List</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token class-name">Thread</span><span class="token punctuation">></span></span> ts <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">ArrayList</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token punctuation">></span></span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token keyword">for</span> <span class="token punctuation">(</span><span class="token keyword">int</span> i <span class="token operator">=</span> <span class="token number">0</span><span class="token punctuation">;</span> i <span class="token operator">&lt;</span> <span class="token number">1000</span><span class="token punctuation">;</span> i<span class="token operator">++</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+            ts<span class="token punctuation">.</span><span class="token function">add</span><span class="token punctuation">(</span><span class="token keyword">new</span> <span class="token class-name">Thread</span><span class="token punctuation">(</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">-></span> account<span class="token punctuation">.</span><span class="token function">withdraw</span><span class="token punctuation">(</span><span class="token number">10</span><span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token punctuation">&#125;</span>
+        <span class="token keyword">long</span> start <span class="token operator">=</span> <span class="token class-name">System</span><span class="token punctuation">.</span><span class="token function">nanoTime</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        ts<span class="token punctuation">.</span><span class="token function">forEach</span><span class="token punctuation">(</span><span class="token class-name">Thread</span><span class="token operator">::</span><span class="token function">start</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        ts<span class="token punctuation">.</span><span class="token function">forEach</span><span class="token punctuation">(</span>t <span class="token operator">-></span> <span class="token punctuation">&#123;</span>
+            <span class="token keyword">try</span> <span class="token punctuation">&#123;</span>
+                t<span class="token punctuation">.</span><span class="token function">join</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+            <span class="token punctuation">&#125;</span> <span class="token keyword">catch</span> <span class="token punctuation">(</span><span class="token class-name">InterruptedException</span> e<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+                e<span class="token punctuation">.</span><span class="token function">printStackTrace</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+            <span class="token punctuation">&#125;</span>
+        <span class="token punctuation">&#125;</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token keyword">long</span> end <span class="token operator">=</span> <span class="token class-name">System</span><span class="token punctuation">.</span><span class="token function">nanoTime</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token class-name">System</span><span class="token punctuation">.</span>out<span class="token punctuation">.</span><span class="token function">println</span><span class="token punctuation">(</span>account<span class="token punctuation">.</span><span class="token function">getBalance</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">+</span> <span class="token string">" cost: "</span> <span class="token operator">+</span> <span class="token punctuation">(</span>end <span class="token operator">-</span> start<span class="token punctuation">)</span> <span class="token operator">/</span> <span class="token number">1000_000</span> <span class="token operator">+</span> <span class="token string">" ms"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token punctuation">&#125;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="1-悲观互斥"><a href="#1-悲观互斥" class="headerlink" title="1. 悲观互斥"></a>1. 悲观互斥</h3><pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">class</span> <span class="token class-name">AccountSync</span> <span class="token keyword">implements</span> <span class="token class-name">Account</span> <span class="token punctuation">&#123;</span>
+    <span class="token keyword">private</span> <span class="token class-name">Integer</span> balance<span class="token punctuation">;</span>
+
+    <span class="token keyword">public</span> <span class="token class-name">AccountSync</span><span class="token punctuation">(</span><span class="token class-name">Integer</span> balance<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span> <span class="token keyword">this</span><span class="token punctuation">.</span>balance <span class="token operator">=</span> balance<span class="token punctuation">;</span> <span class="token punctuation">&#125;</span>
+
+    <span class="token annotation punctuation">@Override</span>
+    <span class="token keyword">public</span> <span class="token class-name">Integer</span> <span class="token function">getBalance</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+        <span class="token keyword">synchronized</span> <span class="token punctuation">(</span><span class="token keyword">this</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span> <span class="token keyword">return</span> <span class="token keyword">this</span><span class="token punctuation">.</span>balance<span class="token punctuation">;</span> <span class="token punctuation">&#125;</span>
+    <span class="token punctuation">&#125;</span>
+
+    <span class="token annotation punctuation">@Override</span>
+    <span class="token keyword">public</span> <span class="token keyword">void</span> <span class="token function">withdraw</span><span class="token punctuation">(</span><span class="token class-name">Integer</span> amount<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+        <span class="token keyword">synchronized</span> <span class="token punctuation">(</span><span class="token keyword">this</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span> <span class="token keyword">this</span><span class="token punctuation">.</span>balance <span class="token operator">-=</span> amount<span class="token punctuation">;</span> <span class="token punctuation">&#125;</span>
+    <span class="token punctuation">&#125;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>先假设一定会冲突，所以每次都抢锁。输出 <code>0 cost: xx ms</code>，正确但不快——1000 个线程在同一个监视器上排队。</p>
+<h3 id="2-乐观重试"><a href="#2-乐观重试" class="headerlink" title="2. 乐观重试"></a>2. 乐观重试</h3><pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">class</span> <span class="token class-name">AccountCas</span> <span class="token keyword">implements</span> <span class="token class-name">Account</span> <span class="token punctuation">&#123;</span>
+    <span class="token keyword">private</span> <span class="token class-name">AtomicInteger</span> balance<span class="token punctuation">;</span>
+
+    <span class="token keyword">public</span> <span class="token class-name">AccountCas</span><span class="token punctuation">(</span><span class="token keyword">int</span> balance<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span> <span class="token keyword">this</span><span class="token punctuation">.</span>balance <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">AtomicInteger</span><span class="token punctuation">(</span>balance<span class="token punctuation">)</span><span class="token punctuation">;</span> <span class="token punctuation">&#125;</span>
+
+    <span class="token annotation punctuation">@Override</span>
+    <span class="token keyword">public</span> <span class="token class-name">Integer</span> <span class="token function">getBalance</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span> <span class="token keyword">return</span> balance<span class="token punctuation">.</span><span class="token function">get</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span> <span class="token punctuation">&#125;</span>
+
+    <span class="token annotation punctuation">@Override</span>
+    <span class="token keyword">public</span> <span class="token keyword">void</span> <span class="token function">withdraw</span><span class="token punctuation">(</span><span class="token class-name">Integer</span> amount<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+        <span class="token keyword">while</span> <span class="token punctuation">(</span><span class="token boolean">true</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+            <span class="token keyword">int</span> prev <span class="token operator">=</span> balance<span class="token punctuation">.</span><span class="token function">get</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>          <span class="token comment">// 获取余额的最新值</span>
+            <span class="token keyword">int</span> next <span class="token operator">=</span> prev <span class="token operator">-</span> amount<span class="token punctuation">;</span>          <span class="token comment">// 要修改的余额</span>
+            <span class="token keyword">if</span> <span class="token punctuation">(</span>balance<span class="token punctuation">.</span><span class="token function">compareAndSet</span><span class="token punctuation">(</span>prev<span class="token punctuation">,</span> next<span class="token punctuation">)</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>   <span class="token comment">// 真正修改</span>
+                <span class="token keyword">break</span><span class="token punctuation">;</span>
+            <span class="token punctuation">&#125;</span>
+        <span class="token punctuation">&#125;</span>
+    <span class="token punctuation">&#125;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>假设冲突很少，先算再试着提交，失败就重来。<strong>它不是互斥</strong>——同一时刻可能有多个线程都在「算」，只有 <code>compareAndSet</code> 那一刻是串行的。</p>
+<h3 id="3-两种思路的取舍"><a href="#3-两种思路的取舍" class="headerlink" title="3. 两种思路的取舍"></a>3. 两种思路的取舍</h3><div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">维度</div><div class="grid-cell">悲观互斥</div><div class="grid-cell">乐观重试</div></div><div class="grid-row"><div class="grid-cell">核心动作</div><div class="grid-cell">先抢锁再读改写</div><div class="grid-cell">先读改写再 CAS 提交</div></div><div class="grid-row"><div class="grid-cell">冲突少时</div><div class="grid-cell">白抢了很多次锁</div><div class="grid-cell">一次成功，最快</div></div><div class="grid-row"><div class="grid-cell">冲突多时</div><div class="grid-cell">排队但有进展</div><div class="grid-cell">大量重试空转，反而更慢</div></div><div class="grid-row"><div class="grid-cell">阻塞</div><div class="grid-cell">会阻塞（拿不到锁就挂起）</div><div class="grid-cell">不阻塞（自旋重试）</div></div><div class="grid-row"><div class="grid-cell">适合</div><div class="grid-cell">临界区较长、冲突频繁</div><div class="grid-cell">临界区极短、冲突稀疏</div></div><div class="grid-row"><div class="grid-cell">风险</div><div class="grid-cell">死锁、锁粒度粗</div><div class="grid-cell">ABA、CPU 空转</div></div></div>
+
+<p>在 1000 线程同抢一个计数器的场景里，<code>AtomicInteger</code> 通常比 <code>synchronized</code> 更快，但<strong>不是无限快</strong>：核数一多，CAS 失败的次数上升，此时 <code>LongAdder</code>（分段累加）才是正解，这在机制篇里已经推导过，这里只给结论——<strong>冲突密度决定选型，不是「新的就一定好」</strong>。</p>
+<h2 id="六、常见坑清单"><a href="#六、常见坑清单" class="headerlink" title="六、常见坑清单"></a>六、常见坑清单</h2><ol>
+<li><strong>用 <code>currentTimeMillis</code> 做基准测试</strong>：没有预热、没有多轮，结论可能是反的（单核那组的 1.127s 就是证据）。</li>
+<li><strong>以为线程数 &#x3D; 核数就一定线性加速</strong>：超线程只填等待，物理核才是并行上限。</li>
+<li><strong>用 <code>parallelStream()</code> 跑阻塞任务</strong>：公共<code>ForkJoinPool</code> 被占满，整个应用的并行度一起下降。</li>
+<li><strong><code>while(true)</code> 空转等状态</strong>：CPU 100% 且什么都没干，该 <code>sleep</code> 或 <code>wait</code>。</li>
+<li><strong><code>Semaphore</code> 许可数与资源数不一致</strong>：少了会浪费资源，多了会超卖。</li>
+<li><strong><code>borrow</code> 后异常路径没 <code>free</code></strong>：许可泄漏，池子逐渐饿死。</li>
+<li><strong><code>RateLimiter</code> 当性能优化手段</strong>：它是<strong>保护</strong>手段，会让吞吐下降，别拿它对老板汇报「性能提升」。</li>
+<li><strong>以为 <code>Semaphore</code> 能限「连接数」</strong>：它限的是线程数，多线程共用一个连接时数字对不上。</li>
+<li><strong><code>AccountCas</code> 里 <code>get</code> 后 sleep 再做 CAS</strong>：重试窗口拉长，失败率暴涨。</li>
+</ol>
+<h2 id="七、课堂练习"><a href="#七、课堂练习" class="headerlink" title="七、课堂练习"></a>七、课堂练习</h2><p><strong>题目</strong>：把 <code>Pool</code> 改成「借连接最多等 500ms，超时抛异常」，用哪个 API？</p>
+<p><strong>参考答案</strong>：<code>semaphore.tryAcquire(500, TimeUnit.MILLISECONDS)</code>，返回 <code>false</code> 时抛业务异常：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">public</span> <span class="token class-name">Connection</span> <span class="token function">borrow</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+    <span class="token keyword">try</span> <span class="token punctuation">&#123;</span>
+        <span class="token keyword">if</span> <span class="token punctuation">(</span><span class="token operator">!</span>semaphore<span class="token punctuation">.</span><span class="token function">tryAcquire</span><span class="token punctuation">(</span><span class="token number">500</span><span class="token punctuation">,</span> <span class="token class-name">TimeUnit</span><span class="token punctuation">.</span><span class="token constant">MILLISECONDS</span><span class="token punctuation">)</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+            <span class="token keyword">throw</span> <span class="token keyword">new</span> <span class="token class-name">IllegalStateException</span><span class="token punctuation">(</span><span class="token string">"获取连接超时"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token punctuation">&#125;</span>
+    <span class="token punctuation">&#125;</span> <span class="token keyword">catch</span> <span class="token punctuation">(</span><span class="token class-name">InterruptedException</span> e<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+        <span class="token class-name">Thread</span><span class="token punctuation">.</span><span class="token function">currentThread</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">.</span><span class="token function">interrupt</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token keyword">throw</span> <span class="token keyword">new</span> <span class="token class-name">IllegalStateException</span><span class="token punctuation">(</span><span class="token string">"获取连接被中断"</span><span class="token punctuation">,</span> e<span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token punctuation">&#125;</span>
+    <span class="token comment">// 抢连接 + CAS 逻辑不变</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>要点：<code>tryAcquire(timeout)</code> 不会无限挂住，这是「限制」这一层最实用的一个变体——<strong>限制的同时要给自己留出口</strong>。</p>
+<h2 id="八、课后小结"><a href="#八、课后小结" class="headerlink" title="八、课后小结"></a>八、课后小结</h2><ul>
+<li>多线程的收益来自「多核」，双核实测约 2 倍，单核实测约 1 倍（也就是没有收益）。</li>
+<li>基准测试必须预热 + 多轮 + 独立 fork，JMH 是基线工具。</li>
+<li>限制有三层：不占 CPU（sleep &#x2F; wait）、不挤资源（Semaphore）、不超速率（RateLimiter）。</li>
+<li><code>Semaphore</code> 版连接池比 <code>wait/notify</code> 版更好读也更快，但要求「许可数 &#x3D; 资源数」且绝不泄漏。</li>
+<li>限流的作用是把尾部延迟变平滑，不是提高吞吐。</li>
+<li>互斥分悲观与乐观：冲突密度决定谁更快，长临界区用锁，短计数用 CAS。</li>
+</ul>
+<h2 id="九、思考题"><a href="#九、思考题" class="headerlink" title="九、思考题"></a>九、思考题</h2><p><strong>1、为什么双核 4 逻辑 CPU 上，4 线程只快了 2 倍而不是 4 倍？</strong></p>
+<p>参考回答：超线程只是让一个物理核在等待内存等停顿时切到另一个线程，并不增加真正的执行单元。两个物理核最多同时执行两条指令流，所以上限就是 2 倍；再加上线程创建与结果汇总的开销，实测还会略低于 2 倍。</p>
+<p><strong>2、<code>RateLimiter</code> 限到 50&#x2F;s 后，平均耗时从 4ms 涨到 183ms，这算不算「性能变差」？</strong></p>
+<p>参考回答：吞吐确实变差了，但这是主动选择：不限流时 2469 req&#x2F;s 是在把压力全部转嫁给下游，下游一旦崩，耗时会直接变成超时。限流把「不可控的雪崩」换成「可预测的排队」，看的是最长耗时与稳定性，不是平均值。</p>
+<p><strong>3、同样是保护连接池，<code>Semaphore</code> 版少了一个「等不到就永远等」的问题吗？</strong></p>
+<p>参考回答：没有少，默认的 <code>acquire()</code> 就是无限等待。它比 <code>wait()</code> 版好在「一次只放一个线程」和「语义直白」，但超时依然要自己用 <code>tryAcquire(timeout)</code> 加。任何时候，「等」都必须配一个出口。</p>
+<h2 id="十、下一篇预告"><a href="#十、下一篇预告" class="headerlink" title="十、下一篇预告"></a>十、下一篇预告</h2><p><strong>下一篇标题</strong>：02 同步异步与缓存一致性：要不要等结果。</p>
+<p><strong>一句话内容</strong>：六种「等结果」的写法与三种「不等结果」的写法各适合什么场景，以及缓存更新顺序为什么两种写法都有坏时序。</p>
+<h2 id="十一、参考资料"><a href="#十一、参考资料" class="headerlink" title="十一、参考资料"></a>十一、参考资料</h2><ul>
+<li>讲义《并发编程·应用篇》第 1–12 页（效率、限制、互斥）；</li>
+<li>JMH 官方样例：<a target="_blank" rel="noopener" href="https://github.com/openjdk/jmh">https://github.com/openjdk/jmh</a></li>
+<li><code>Semaphore</code> javadoc：<a target="_blank" rel="noopener" href="https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/Semaphore.html">https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/Semaphore.html</a></li>
+<li>Guava <code>RateLimiter</code>：<a target="_blank" rel="noopener" href="https://github.com/google/guava/wiki/RateLimiterExplained">https://github.com/google/guava/wiki/RateLimiterExplained</a></li>
+<li><code>AtomicInteger.compareAndSet</code>：<a target="_blank" rel="noopener" href="https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/atomic/AtomicInteger.html">https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/atomic/AtomicInteger.html</a></li>
+</ul>
+<p>相关篇目：<a href="/2018/01/04/java/concurrency/concurrency-12-atomic-cas/">CON12 原子类与 CAS</a> ｜ <a href="/2018/01/04/java/concurrency/concurrency-11-sync-tools/">CON11 同步工具类</a> ｜ 下一篇：<a href="/2018/01/06/java/concurrency/apply-02-sync-async-cache/">APPLY02 同步异步与缓存</a> ｜ <a href="/2018/01/06/java/concurrency/apply-00-series-index/">应用篇总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

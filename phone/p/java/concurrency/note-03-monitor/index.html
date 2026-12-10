@@ -1,0 +1,730 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>note-03-共享模型之管程：synchronized、wait/notify 与 Monitor - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2018-01-04</span>
+  </div>
+
+  <h1 class="mb-title">note-03-共享模型之管程：synchronized、wait/notify 与 Monitor</h1>
+  <div class="mb-sub">
+    分类：java · concurrency
+     ｜ 标签：Java
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-concurrency"></div>
+
+<h1 id="03-共享模型之管程：synchronized、wait-notify-与-Monitor"><a href="#03-共享模型之管程：synchronized、wait-notify-与-Monitor" class="headerlink" title="03 共享模型之管程：synchronized、wait&#x2F;notify 与 Monitor"></a>03 共享模型之管程：synchronized、wait&#x2F;notify 与 Monitor</h1><p>这是整个课程里最长的一章，讲义足足写了 64 页。它只回答一个问题：<strong>多个线程读写同一份数据时，怎么让它不出错</strong>。管程（Monitor）是 JVM 给这件事准备的方案，<code>synchronized</code> 是它的语法糖，<code>wait/notify</code> 是它的等候室，<code>ReentrantLock</code> 是它的加强版。</p>
+<p>课上我通常用「老王的算盘」开场，因为后面所有机制都能在这几个角色身上找到对应。</p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/java/concurrency/note-03-share-story.webp" alt="小南与小女轮流用算盘：阻塞、上下文切换与共享笔记本"></p>
+<p><em>算盘是 CPU，笔记本是主存，两人各自的脑容量是工作内存｜讲义第 34 页原图</em></p>
+
+<div class="ver-note"><p><strong>版本口径说明</strong></p>
+<ul>
+<li>本章代码的 <code>log.debug</code> 输出里带着线程名（<code>[小南]</code>、<code>[送烟的]</code>），课堂演示<strong>必须用多个线程名</strong>，否则学生看不出交错。</li>
+<li>「线程八锁」是面试题，但它考的是「锁的是哪个对象」，不是背诵八种输出；课上要逼学生自己推。</li>
+<li>对象头、Mark Word、锁升级都属于 HotSpot 实现，<code>synchronized</code> 的<strong>语义</strong>只承诺互斥与可见性，两者别混——边界见<a href="/2018/01/04/java/concurrency/concurrency-06-object-header-lock-states/">CON06</a>。</li>
+</ul>
+</div>
+
+
+<h2 id="一、这一讲要达到什么"><a href="#一、这一讲要达到什么" class="headerlink" title="一、这一讲要达到什么"></a>一、这一讲要达到什么</h2><ol>
+<li>能从字节码层面解释 <code>i++</code> 为什么不是原子的；</li>
+<li>会用 <code>synchronized</code> 锁住正确的对象，能独立推出「线程八锁」的八种结果；</li>
+<li>会分析一个类&#x2F;一个方法是不是线程安全的（成员变量、静态变量、局部变量三条线）；</li>
+<li>掌握 <code>wait/notify</code> 的正确姿势：<code>while</code> + <code>notifyAll</code>，并说清 <code>sleep</code> 与 <code>wait</code> 的四点区别；</li>
+<li>认得死锁、活锁、饥饿，会用 <code>jstack</code> 定位死锁；</li>
+<li>会用 <code>ReentrantLock</code> 的可打断、超时、公平锁、多条件变量。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><ul>
+<li>第 15 讲的六种状态，尤其 <code>BLOCKED</code> 与 <code>WAITING</code> 的来源；</li>
+<li>知道什么是字节码指令（<code>getstatic</code>、<code>putstatic</code>、<code>iadd</code>）；</li>
+<li>见过 JVM 内存结构图（堆、栈、方法区）。</li>
+</ul>
+<h2 id="三、4-1-共享带来的问题"><a href="#三、4-1-共享带来的问题" class="headerlink" title="三、4.1 共享带来的问题"></a>三、4.1 共享带来的问题</h2><h3 id="1-小故事：算盘、笔记本与两个人"><a href="#1-小故事：算盘、笔记本与两个人" class="headerlink" title="1. 小故事：算盘、笔记本与两个人"></a>1. 小故事：算盘、笔记本与两个人</h3><p>老王（操作系统）有一把算盘（CPU），租给小南和小女（线程）用。小南不可能一天 24 小时用算盘：他要小憩（<code>sleep</code>）、要吃饭上厕所（阻塞 IO）、没烟时思路全无（<code>wait</code>）——这些都算阻塞。算盘闲着不赚钱，于是老王让他们轮流用，谁阻塞就把算盘给别人。</p>
+<p>后来计算复杂了，两人脑容量（工作内存）不够，老王申请了一个笔记本（主存）记中间结果。流程是：从笔记本读初始值 → 在脑子里算 → 写回笔记本。</p>
+<p>事故发生在某一天：</p>
+<ol>
+<li>小南读到 0，做完 +1，还没来得及写回，时间片到了。老王说「记住结果走吧」，小南念叨着「结果是 1」被切走（上下文切换）；</li>
+<li>小女看到笔记本上还是 0，做了 -1，写回 -1；</li>
+<li>小南回来，把脑子里的 1 写回笔记本。</li>
+</ol>
+<p>两人都觉得自己没错，但笔记本里躺着 1，而不是 0。<strong>这就是共享可变状态 + 指令交错的全部真相</strong>，后面 60 页都在处理它的不同变体。</p>
+<h3 id="2-Java-的体现：5000-次自增与-5000-次自减"><a href="#2-Java-的体现：5000-次自增与-5000-次自减" class="headerlink" title="2. Java 的体现：5000 次自增与 5000 次自减"></a>2. Java 的体现：5000 次自增与 5000 次自减</h3><pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">static</span> <span class="token keyword">int</span> counter <span class="token operator">=</span> <span class="token number">0</span><span class="token punctuation">;</span>
+<span class="token keyword">public</span> <span class="token keyword">static</span> <span class="token keyword">void</span> <span class="token function">main</span><span class="token punctuation">(</span><span class="token class-name">String</span><span class="token punctuation">[</span><span class="token punctuation">]</span> args<span class="token punctuation">)</span> <span class="token keyword">throws</span> <span class="token class-name">InterruptedException</span> <span class="token punctuation">&#123;</span>
+    <span class="token class-name">Thread</span> t1 <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">Thread</span><span class="token punctuation">(</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">-></span> <span class="token punctuation">&#123;</span>
+        <span class="token keyword">for</span> <span class="token punctuation">(</span><span class="token keyword">int</span> i <span class="token operator">=</span> <span class="token number">0</span><span class="token punctuation">;</span> i <span class="token operator">&lt;</span> <span class="token number">5000</span><span class="token punctuation">;</span> i<span class="token operator">++</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+            counter<span class="token operator">++</span><span class="token punctuation">;</span>
+        <span class="token punctuation">&#125;</span>
+    <span class="token punctuation">&#125;</span><span class="token punctuation">,</span> <span class="token string">"t1"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token class-name">Thread</span> t2 <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">Thread</span><span class="token punctuation">(</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">-></span> <span class="token punctuation">&#123;</span>
+        <span class="token keyword">for</span> <span class="token punctuation">(</span><span class="token keyword">int</span> i <span class="token operator">=</span> <span class="token number">0</span><span class="token punctuation">;</span> i <span class="token operator">&lt;</span> <span class="token number">5000</span><span class="token punctuation">;</span> i<span class="token operator">++</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+            counter<span class="token operator">--</span><span class="token punctuation">;</span>
+        <span class="token punctuation">&#125;</span>
+    <span class="token punctuation">&#125;</span><span class="token punctuation">,</span> <span class="token string">"t2"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    t1<span class="token punctuation">.</span><span class="token function">start</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    t2<span class="token punctuation">.</span><span class="token function">start</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    t1<span class="token punctuation">.</span><span class="token function">join</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    t2<span class="token punctuation">.</span><span class="token function">join</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"&#123;&#125;"</span><span class="token punctuation">,</span> counter<span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>结果可能是正数、负数、零。课上我会让全班先猜，再让他们自己跑三遍——三遍结果不一样，这个「不一样」比任何结论都有说服力。</p>
+<h3 id="3-从字节码看：i-是四条指令"><a href="#3-从字节码看：i-是四条指令" class="headerlink" title="3. 从字节码看：i++ 是四条指令"></a>3. 从字节码看：<code>i++</code> 是四条指令</h3><pre class="line-numbers language-text" data-language="text"><code class="language-text">getstatic     i  // 获取静态变量 i 的值
+iconst_1         // 准备常量 1
+iadd             // 自增
+putstatic     i  // 将修改后的值存入静态变量 i<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p><code>i--</code> 同理（<code>isub</code>）。单线程下这 8 条指令顺序执行，不会交错，所以没问题。多线程下可能交错：</p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/java/concurrency/note-03-share-static-i.webp" alt="两个线程各自读主存、各自计算、再分别写回"></p>
+<p><em>主存里只有一个 <code>static int i</code>，两个线程各算各的，最后互相覆盖｜讲义第 36 页原图</em></p>
+<p>出现负数的一种交错（线程 1 自增、线程 2 自减）：</p>
+<pre class="line-numbers language-text" data-language="text"><code class="language-text">线程1: getstatic i 读取 0       线程2: （切换走）
+线程2: getstatic i 读取 0
+线程2: iconst_1 / isub  → 线程内 -1
+线程2: putstatic i 写入 -1
+线程1: iconst_1 / iadd  → 线程内 1
+线程1: putstatic i 写入 1<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>出现正数的交错则相反：谁最后写，谁赢；中间那次写入直接丢失。<strong>根因不是「加了没生效」，而是「读-算-写」三步之间被插进了别人的写。</strong></p>
+<h3 id="4-临界区与竞态条件"><a href="#4-临界区与竞态条件" class="headerlink" title="4. 临界区与竞态条件"></a>4. 临界区与竞态条件</h3><ul>
+<li>一个程序跑多个线程本身没问题；</li>
+<li>多个线程<strong>读</strong>共享资源也没问题；</li>
+<li>多个线程<strong>读写</strong>时才可能出问题；</li>
+<li>一段代码如果存在对共享资源的多线程读写，这段代码叫<strong>临界区</strong>（Critical Section）；</li>
+<li>多个线程在临界区执行，因执行序列不同导致结果不可预测，叫发生了<strong>竞态条件</strong>（Race Condition）。</li>
+</ul>
+<p>课上给的定义要能落地到代码：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">static</span> <span class="token keyword">int</span> counter <span class="token operator">=</span> <span class="token number">0</span><span class="token punctuation">;</span>
+
+<span class="token keyword">static</span> <span class="token keyword">void</span> <span class="token function">increment</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+    <span class="token comment">// 临界区</span>
+    counter<span class="token operator">++</span><span class="token punctuation">;</span>
+<span class="token punctuation">&#125;</span>
+
+<span class="token keyword">static</span> <span class="token keyword">void</span> <span class="token function">decrement</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+    <span class="token comment">// 临界区</span>
+    counter<span class="token operator">--</span><span class="token punctuation">;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h2 id="四、4-2-synchronized：把门锁上"><a href="#四、4-2-synchronized：把门锁上" class="headerlink" title="四、4.2 synchronized：把门锁上"></a>四、4.2 synchronized：把门锁上</h2><p>解决临界区问题有两条路：阻塞式（<code>synchronized</code>、<code>Lock</code>）与非阻塞式（原子变量）。本节走阻塞式。</p>
+<p>先分清两个词，考试极爱考：</p>
+<ul>
+<li><strong>互斥</strong>：保证同一时刻只有一个线程执行临界区代码；</li>
+<li><strong>同步</strong>：线程之间按顺序协作，一个线程要等另一个到达某个点。</li>
+</ul>
+<p><code>synchronized</code> 两者都能做，但语法不同。</p>
+<h3 id="1-语法与效果"><a href="#1-语法与效果" class="headerlink" title="1. 语法与效果"></a>1. 语法与效果</h3><pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">synchronized</span> <span class="token punctuation">(</span>对象<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>   <span class="token comment">// 线程1，线程2(blocked)</span>
+    临界区
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">static</span> <span class="token keyword">int</span> counter <span class="token operator">=</span> <span class="token number">0</span><span class="token punctuation">;</span>
+<span class="token keyword">static</span> <span class="token keyword">final</span> <span class="token class-name">Object</span> room <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">Object</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+
+<span class="token keyword">public</span> <span class="token keyword">static</span> <span class="token keyword">void</span> <span class="token function">main</span><span class="token punctuation">(</span><span class="token class-name">String</span><span class="token punctuation">[</span><span class="token punctuation">]</span> args<span class="token punctuation">)</span> <span class="token keyword">throws</span> <span class="token class-name">InterruptedException</span> <span class="token punctuation">&#123;</span>
+    <span class="token class-name">Thread</span> t1 <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">Thread</span><span class="token punctuation">(</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">-></span> <span class="token punctuation">&#123;</span>
+        <span class="token keyword">for</span> <span class="token punctuation">(</span><span class="token keyword">int</span> i <span class="token operator">=</span> <span class="token number">0</span><span class="token punctuation">;</span> i <span class="token operator">&lt;</span> <span class="token number">5000</span><span class="token punctuation">;</span> i<span class="token operator">++</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+            <span class="token keyword">synchronized</span> <span class="token punctuation">(</span>room<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+                counter<span class="token operator">++</span><span class="token punctuation">;</span>
+            <span class="token punctuation">&#125;</span>
+        <span class="token punctuation">&#125;</span>
+    <span class="token punctuation">&#125;</span><span class="token punctuation">,</span> <span class="token string">"t1"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token class-name">Thread</span> t2 <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">Thread</span><span class="token punctuation">(</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">-></span> <span class="token punctuation">&#123;</span>
+        <span class="token keyword">for</span> <span class="token punctuation">(</span><span class="token keyword">int</span> i <span class="token operator">=</span> <span class="token number">0</span><span class="token punctuation">;</span> i <span class="token operator">&lt;</span> <span class="token number">5000</span><span class="token punctuation">;</span> i<span class="token operator">++</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+            <span class="token keyword">synchronized</span> <span class="token punctuation">(</span>room<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+                counter<span class="token operator">--</span><span class="token punctuation">;</span>
+            <span class="token punctuation">&#125;</span>
+        <span class="token punctuation">&#125;</span>
+    <span class="token punctuation">&#125;</span><span class="token punctuation">,</span> <span class="token string">"t2"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    t1<span class="token punctuation">.</span><span class="token function">start</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    t2<span class="token punctuation">.</span><span class="token function">start</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    t1<span class="token punctuation">.</span><span class="token function">join</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    t2<span class="token punctuation">.</span><span class="token function">join</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"&#123;&#125;"</span><span class="token punctuation">,</span> counter<span class="token punctuation">)</span><span class="token punctuation">;</span>   <span class="token comment">// 稳定输出 0</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="2-房间类比"><a href="#2-房间类比" class="headerlink" title="2. 房间类比"></a>2. 房间类比</h3><p><code>synchronized(对象)</code> 里的对象想象成一个房间（room），只有一扇门，一次只进一个人：</p>
+<ul>
+<li>t1 进房间、锁门、拿走钥匙，在里面执行 <code>counter++</code>；</li>
+<li>t2 走到门口发现门锁了，只能在门外等，进入 <code>BLOCKED</code>；</li>
+<li>t1 的时间片即使被抢走，门还是锁着的，钥匙还在 t1 手上——<strong>「持有锁」不等于「一直运行」</strong>，这是学生最容易误解的一点；</li>
+<li>t1 执行完 <code>synchronized</code> 块，出门、开锁、把钥匙交给 t2。</li>
+</ul>
+<h3 id="3-三个必须回答的思考题"><a href="#3-三个必须回答的思考题" class="headerlink" title="3. 三个必须回答的思考题"></a>3. 三个必须回答的思考题</h3><p><strong>Q1：把 <code>synchronized(obj)</code> 放在 <code>for</code> 循环外面会怎样？</strong></p>
+<p>循环整体变成一次临界区，互斥范围变大、并发度变低，但结果依然正确——这是「原子性」的范围问题。</p>
+<p><strong>Q2：t1 锁 <code>obj1</code>、t2 锁 <code>obj2</code> 会怎样？</strong></p>
+<p>各锁各的，互不阻塞，临界区形同虚设。锁的语义绑定在<strong>对象</strong>上，不是绑在代码块上。</p>
+<p><strong>Q3：t1 加锁、t2 不加会怎样？</strong></p>
+<p>等于一个人守规矩、一个人翻窗户，照样出错。互斥是双方协议。</p>
+<h3 id="4-面向对象改进"><a href="#4-面向对象改进" class="headerlink" title="4. 面向对象改进"></a>4. 面向对象改进</h3><p>把共享变量封装进类，把锁放在类内部，对外只暴露方法：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">class</span> <span class="token class-name">Room</span> <span class="token punctuation">&#123;</span>
+    <span class="token keyword">int</span> value <span class="token operator">=</span> <span class="token number">0</span><span class="token punctuation">;</span>
+    <span class="token keyword">public</span> <span class="token keyword">void</span> <span class="token function">increment</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+        <span class="token keyword">synchronized</span> <span class="token punctuation">(</span><span class="token keyword">this</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span> value<span class="token operator">++</span><span class="token punctuation">;</span> <span class="token punctuation">&#125;</span>
+    <span class="token punctuation">&#125;</span>
+    <span class="token keyword">public</span> <span class="token keyword">void</span> <span class="token function">decrement</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+        <span class="token keyword">synchronized</span> <span class="token punctuation">(</span><span class="token keyword">this</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span> value<span class="token operator">--</span><span class="token punctuation">;</span> <span class="token punctuation">&#125;</span>
+    <span class="token punctuation">&#125;</span>
+    <span class="token keyword">public</span> <span class="token keyword">int</span> <span class="token function">get</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+        <span class="token keyword">synchronized</span> <span class="token punctuation">(</span><span class="token keyword">this</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span> <span class="token keyword">return</span> value<span class="token punctuation">;</span> <span class="token punctuation">&#125;</span>
+    <span class="token punctuation">&#125;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>注意 <code>get()</code> 也加锁：读取也需要看到一致的值，否则可能读到「半个更新」。</p>
+<h2 id="五、4-3-方法上的-synchronized"><a href="#五、4-3-方法上的-synchronized" class="headerlink" title="五、4.3 方法上的 synchronized"></a>五、4.3 方法上的 synchronized</h2><pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">class</span> <span class="token class-name">Test</span> <span class="token punctuation">&#123;</span>
+    <span class="token keyword">public</span> <span class="token keyword">synchronized</span> <span class="token keyword">void</span> <span class="token function">test</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span> <span class="token punctuation">&#125;</span>
+<span class="token punctuation">&#125;</span>
+<span class="token comment">// 等价于</span>
+<span class="token keyword">class</span> <span class="token class-name">Test</span> <span class="token punctuation">&#123;</span>
+    <span class="token keyword">public</span> <span class="token keyword">void</span> <span class="token function">test</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+        <span class="token keyword">synchronized</span> <span class="token punctuation">(</span><span class="token keyword">this</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span> <span class="token punctuation">&#125;</span>
+    <span class="token punctuation">&#125;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">class</span> <span class="token class-name">Test</span> <span class="token punctuation">&#123;</span>
+    <span class="token keyword">public</span> <span class="token keyword">synchronized</span> <span class="token keyword">static</span> <span class="token keyword">void</span> <span class="token function">test</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span> <span class="token punctuation">&#125;</span>
+<span class="token punctuation">&#125;</span>
+<span class="token comment">// 等价于</span>
+<span class="token keyword">class</span> <span class="token class-name">Test</span> <span class="token punctuation">&#123;</span>
+    <span class="token keyword">public</span> <span class="token keyword">static</span> <span class="token keyword">void</span> <span class="token function">test</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+        <span class="token keyword">synchronized</span> <span class="token punctuation">(</span><span class="token class-name">Test</span><span class="token punctuation">.</span><span class="token keyword">class</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span> <span class="token punctuation">&#125;</span>
+    <span class="token punctuation">&#125;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>成员方法锁的是 <code>this</code>，静态方法锁的是 <code>类对象</code>。<strong>不加 <code>synchronized</code> 的方法等于不排队的人</strong>，可以随时进入。</p>
+<h3 id="线程八锁"><a href="#线程八锁" class="headerlink" title="线程八锁"></a>线程八锁</h3><p>八个经典场景，考的都是「锁的是哪个对象」。课上只给结论表，推导过程让学生自己在黑板上走一遍：</p>
+<div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">情况</div><div class="grid-cell">代码特征</div><div class="grid-cell">可能结果</div></div><div class="grid-row"><div class="grid-cell">1</div><div class="grid-cell">同一对象的两个同步方法</div><div class="grid-cell">12 或 21</div></div><div class="grid-row"><div class="grid-cell">2</div><div class="grid-cell">a 里 <code>sleep(1)</code>，同一对象</div><div class="grid-cell">1s 后 12，或 2 之后 1s 出 1</div></div><div class="grid-row"><div class="grid-cell">3</div><div class="grid-cell">同一对象，多一个普通方法 c</div><div class="grid-cell">3 先出，其余同情况 2</div></div><div class="grid-row"><div class="grid-cell">4</div><div class="grid-cell">两个不同对象的同步方法</div><div class="grid-cell">2 立即，1s 后 1</div></div><div class="grid-row"><div class="grid-cell">5</div><div class="grid-cell">a 是静态同步、b 是成员同步</div><div class="grid-cell">2 立即，1s 后 1（锁不同对象）</div></div><div class="grid-row"><div class="grid-cell">6</div><div class="grid-cell">两个静态同步方法，两个对象</div><div class="grid-cell">1s 后 12，或 2 之后 1s 出 1（锁同一个类对象）</div></div><div class="grid-row"><div class="grid-cell">7</div><div class="grid-cell">a 静态同步、b 成员同步，两个对象</div><div class="grid-cell">2 立即，1s 后 1</div></div><div class="grid-row"><div class="grid-cell">8</div><div class="grid-cell">两个静态同步方法，两个对象</div><div class="grid-cell">同情况 6</div></div></div>
+
+<p>口诀：<strong>先看锁对象是不是同一个</strong>——<code>this</code> 与 <code>this</code> 是同一把；两个实例的 <code>this</code> 是两把；<code>Xxx.class</code> 全局只有一把；静态同步与成员同步永远不是同一把。</p>
+<h2 id="六、4-4-变量的线程安全分析"><a href="#六、4-4-变量的线程安全分析" class="headerlink" title="六、4.4 变量的线程安全分析"></a>六、4.4 变量的线程安全分析</h2><p>三条判断线，课上要求按顺序问：</p>
+<ol>
+<li><strong>成员变量 &#x2F; 静态变量</strong>：没有共享 → 安全；共享且只读 → 安全；共享且有读写 → 临界区，需要同步。</li>
+<li><strong>局部变量</strong>：本身安全，因为每个线程调用方法时栈帧里各有一份。</li>
+<li><strong>局部变量引用的对象</strong>：没逃出方法作用域 → 安全；逃出去了（作为参数传出、被别的线程拿到、被 <code>return</code>） → 需要重新分析。</li>
+</ol>
+<h3 id="1-局部变量为什么安全"><a href="#1-局部变量为什么安全" class="headerlink" title="1. 局部变量为什么安全"></a>1. 局部变量为什么安全</h3><pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">public</span> <span class="token keyword">static</span> <span class="token keyword">void</span> <span class="token function">test1</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+    <span class="token keyword">int</span> i <span class="token operator">=</span> <span class="token number">10</span><span class="token punctuation">;</span>
+    i<span class="token operator">++</span><span class="token punctuation">;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>字节码：</p>
+<pre class="line-numbers language-text" data-language="text"><code class="language-text">0: bipush        10
+2: istore_0          // 存到局部变量表 slot 0
+3: iinc          0, 1
+6: return<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/java/concurrency/note-03-local-var-stack.webp" alt="每个线程的栈帧里各有一份局部变量 i"></p>
+<p><em>局部变量落在栈帧的局部变量表里，线程私有，天然不共享｜讲义第 50 页原图</em></p>
+<h3 id="2-局部变量引用的对象未必安全"><a href="#2-局部变量引用的对象未必安全" class="headerlink" title="2. 局部变量引用的对象未必安全"></a>2. 局部变量引用的对象未必安全</h3><pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">class</span> <span class="token class-name">ThreadUnsafe</span> <span class="token punctuation">&#123;</span>
+    <span class="token class-name">ArrayList</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token class-name">String</span><span class="token punctuation">></span></span> list <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">ArrayList</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token punctuation">></span></span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token keyword">public</span> <span class="token keyword">void</span> <span class="token function">method1</span><span class="token punctuation">(</span><span class="token keyword">int</span> loopNumber<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+        <span class="token keyword">for</span> <span class="token punctuation">(</span><span class="token keyword">int</span> i <span class="token operator">=</span> <span class="token number">0</span><span class="token punctuation">;</span> i <span class="token operator">&lt;</span> loopNumber<span class="token punctuation">;</span> i<span class="token operator">++</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+            <span class="token comment">// &#123; 临界区, 会产生竞态条件</span>
+            <span class="token function">method2</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+            <span class="token function">method3</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+            <span class="token comment">// &#125;</span>
+        <span class="token punctuation">&#125;</span>
+    <span class="token punctuation">&#125;</span>
+    <span class="token keyword">private</span> <span class="token keyword">void</span> <span class="token function">method2</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span> list<span class="token punctuation">.</span><span class="token function">add</span><span class="token punctuation">(</span><span class="token string">"1"</span><span class="token punctuation">)</span><span class="token punctuation">;</span> <span class="token punctuation">&#125;</span>
+    <span class="token keyword">private</span> <span class="token keyword">void</span> <span class="token function">method3</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span> list<span class="token punctuation">.</span><span class="token function">remove</span><span class="token punctuation">(</span><span class="token number">0</span><span class="token punctuation">)</span><span class="token punctuation">;</span> <span class="token punctuation">&#125;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>跑起来大概率抛：</p>
+<pre class="line-numbers language-text" data-language="text"><code class="language-text">Exception in thread "Thread1" java.lang.IndexOutOfBoundsException: Index: 0, Size: 0
+	at java.util.ArrayList.rangeCheck(ArrayList.java:657)
+	at java.util.ArrayList.remove(ArrayList.java:496)
+	at cn.itcast.n6.ThreadUnsafe.method3(TestThreadSafe.java:35)<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>分析：<code>list</code> 是<strong>成员变量</strong>，两个线程的 <code>method2()</code> 操作的是同一个 <code>list</code>；线程 2 还没 <code>add</code>，线程 1 就 <code>remove(0)</code>，越界。</p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/java/concurrency/note-03-shared-list-exposure.webp" alt="两个线程的栈帧里存着同一个 list 引用，指向堆里同一个对象"></p>
+<p><em>局部变量表里的引用本身是私有的，但它指向的对象是共享的｜讲义第 53 页原图</em></p>
+<p>把 <code>list</code> 改成局部变量，并作为参数传给 <code>method2</code> &#x2F; <code>method3</code>，问题消失：每个线程 <code>new</code> 一份自己的 <code>list</code>。</p>
+<h3 id="3-private-与-final-的安全意义"><a href="#3-private-与-final-的安全意义" class="headerlink" title="3. private 与 final 的安全意义"></a>3. private 与 final 的安全意义</h3><p>如果 <code>method2</code> &#x2F; <code>method3</code> 改成 <code>public</code>，别的线程可以直接调用；如果再允许子类覆盖（非 <code>final</code>），子类可能在里面开新线程操作同一个 <code>list</code>——「外星方法」问题。所以：</p>
+<ul>
+<li><code>private</code>：缩小可见范围，外人拿不到；</li>
+<li><code>final</code>：禁止覆盖，子类无法破坏不变量；</li>
+<li>类的「闭」就是开闭原则里的「闭」。</li>
+</ul>
+<h3 id="4-常见线程安全类与它们的边界"><a href="#4-常见线程安全类与它们的边界" class="headerlink" title="4. 常见线程安全类与它们的边界"></a>4. 常见线程安全类与它们的边界</h3><p><code>String</code>、<code>Integer</code>、<code>StringBuffer</code>、<code>Random</code>、<code>Vector</code>、<code>Hashtable</code>、<code>java.util.concurrent.*</code> 下的类：多个线程调用<strong>同一个实例的某个方法</strong>是安全的，可以理解为「每个方法原子」。</p>
+<p>但<strong>多个方法的组合不是原子的</strong>：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token class-name">Hashtable</span> table <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">Hashtable</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token comment">// 线程1，线程2</span>
+<span class="token keyword">if</span> <span class="token punctuation">(</span>table<span class="token punctuation">.</span><span class="token function">get</span><span class="token punctuation">(</span><span class="token string">"key"</span><span class="token punctuation">)</span> <span class="token operator">==</span> <span class="token keyword">null</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+    table<span class="token punctuation">.</span><span class="token function">put</span><span class="token punctuation">(</span><span class="token string">"key"</span><span class="token punctuation">,</span> value<span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>两个线程可能同时判断为 null，然后各自 put，后写的覆盖先写的。这就是「先检查后执行」的经典竞态，<code>ConcurrentHashMap</code> 的 <code>putIfAbsent</code> &#x2F; <code>computeIfAbsent</code> 就是为它准备的（第 20 讲）。</p>
+<h3 id="5-不可变类与实例分析"><a href="#5-不可变类与实例分析" class="headerlink" title="5. 不可变类与实例分析"></a>5. 不可变类与实例分析</h3><p><code>String</code>、<code>Integer</code> 之所以线程安全，是因为<strong>内部状态不可变</strong>：<code>replace</code>、<code>substring</code> 都返回新对象，不动原对象。所以整类天然安全，不需要锁。</p>
+<p>讲义最后给了 8 个 Servlet 例子让学生判断，收敛成三条：</p>
+<ul>
+<li>无状态（没有成员变量）→ 安全；</li>
+<li>有成员变量但只读（<code>String</code>、<code>final</code> 不可变对象）→ 安全；</li>
+<li>有成员变量且有写（<code>Date</code>、计数器、<code>SimpleDateFormat</code>）→ 不安全，要么改成局部变量，要么加锁，要么换不可变实现（第 19 讲）。</li>
+</ul>
+<h2 id="七、4-5-习题：卖票与转账"><a href="#七、4-5-习题：卖票与转账" class="headerlink" title="七、4.5 习题：卖票与转账"></a>七、4.5 习题：卖票与转账</h2><p><strong>卖票</strong>：<code>TicketWindow(2000)</code>，2000 个线程各买 1~5 张，统计「卖出总数 + 剩余票数」是否等于 2000。<code>sell()</code> 里 <code>if (count &gt;= amount) count -= amount</code> 是典型「检查-修改」，必须整体加锁；把 <code>sellCount</code> 从 <code>Vector</code> 换成 <code>ArrayList</code> 会直接暴露另一个临界区。</p>
+<p><strong>转账</strong>：两个账户互相转 1000 次，最后总金额应恒为 2000。只在 <code>transfer</code> 上加 <code>this</code> 锁不够——<code>target.setMoney(...)</code> 是另一个对象的操作，正确做法是锁一个双方都用的对象，或者用顺序加锁避免死锁（本节后半）。</p>
+<h2 id="八、4-6-Monitor-概念"><a href="#八、4-6-Monitor-概念" class="headerlink" title="八、4.6 Monitor 概念"></a>八、4.6 Monitor 概念</h2><p><code>Monitor</code> 被翻译成「监视器」或「管程」，是 JVM 提供的同步原语。每个 Java 对象都关联一个 Monitor，<code>synchronized</code> 就是对它的使用。</p>
+<p>对象头里的 <code>Mark Word</code> 记录了锁状态（32 位虚拟机示例）：</p>
+<pre class="line-numbers language-text" data-language="text"><code class="language-text">|-------------------------------------------------------|--------------------|
+|                  Mark Word (32 bits)                  |       State        |
+|-------------------------------------------------------|--------------------|
+|  hashcode:25         | age:4 | biased_lock:0 | 01     |       Normal       |
+|  thread:23 | epoch:2 | age:4 | biased_lock:1 | 01     |       Biased       |
+|               ptr_to_lock_record:30          | 00     | Lightweight Locked |
+|               ptr_to_heavyweight_monitor:30  | 10     | Heavyweight Locked |
+|                                              | 11     |    Marked for GC   |
+|-------------------------------------------------------|--------------------|<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>讲义用「防盗锁 &#x2F; 挂书包 &#x2F; 门上刻名字」讲了偏向锁、轻量级锁、重量级锁的升级故事，这里只留一句结论：<strong>锁升级是 HotSpot 的优化手段，不是 JLS 的语义</strong>。JDK 15 起偏向锁默认关闭（JEP 374），Java 17 上看到的锁行为与 JDK 8 不同，讲原理时必须区分「规范承诺」与「实现优化」。</p>
+<h2 id="九、4-7-wait-notify：休息室"><a href="#九、4-7-wait-notify：休息室" class="headerlink" title="九、4.7 wait &#x2F; notify：休息室"></a>九、4.7 wait &#x2F; notify：休息室</h2><h3 id="1-为什么需要-wait"><a href="#1-为什么需要-wait" class="headerlink" title="1. 为什么需要 wait"></a>1. 为什么需要 wait</h3><p>小南条件不满足（没烟）不能干活，但他要是<strong>一直占着锁</strong>，别人就进不来。于是老王单开一间休息室：<code>wait()</code> 让他去 WaitSet 等着，同时<strong>把锁释放</strong>，其他人可以进屋。直到小 M 送来烟，喊一嗓子 <code>notify()</code>，小南离开休息室，重新参与竞争锁。</p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/java/concurrency/note-03-owner-waitset-room.webp" alt="Owner 在屋里干活，WaitSet 是休息室，EntryList 是门口排队"></p>
+<p><em>同一个对象上，Owner 只有一个，WaitSet 可以多人，EntryList 是抢锁失败的阻塞队列｜讲义第 66 页原图</em></p>
+<h3 id="2-API"><a href="#2-API" class="headerlink" title="2. API"></a>2. API</h3><ul>
+<li><code>obj.wait()</code>：让进入 <code>object</code> 监视器的线程到 WaitSet 等待（<strong>会释放锁</strong>）；</li>
+<li><code>obj.notify()</code>：从该对象 WaitSet 里随机挑一个唤醒；</li>
+<li><code>obj.notifyAll()</code>：全部唤醒。</li>
+</ul>
+<p>三个都是 <code>Object</code> 的方法，<strong>必须先获得该对象的锁才能调用</strong>，否则抛 <code>IllegalMonitorStateException</code>。</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">final</span> <span class="token keyword">static</span> <span class="token class-name">Object</span> obj <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">Object</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token keyword">public</span> <span class="token keyword">static</span> <span class="token keyword">void</span> <span class="token function">main</span><span class="token punctuation">(</span><span class="token class-name">String</span><span class="token punctuation">[</span><span class="token punctuation">]</span> args<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+    <span class="token keyword">new</span> <span class="token class-name">Thread</span><span class="token punctuation">(</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">-></span> <span class="token punctuation">&#123;</span>
+        <span class="token keyword">synchronized</span> <span class="token punctuation">(</span>obj<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+            log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"执行...."</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+            <span class="token keyword">try</span> <span class="token punctuation">&#123;</span> obj<span class="token punctuation">.</span><span class="token function">wait</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span> <span class="token punctuation">&#125;</span> <span class="token keyword">catch</span> <span class="token punctuation">(</span><span class="token class-name">InterruptedException</span> e<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span> e<span class="token punctuation">.</span><span class="token function">printStackTrace</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span> <span class="token punctuation">&#125;</span>
+            log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"其它代码...."</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token punctuation">&#125;</span>
+    <span class="token punctuation">&#125;</span><span class="token punctuation">)</span><span class="token punctuation">.</span><span class="token function">start</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token keyword">new</span> <span class="token class-name">Thread</span><span class="token punctuation">(</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">-></span> <span class="token punctuation">&#123;</span>
+        <span class="token keyword">synchronized</span> <span class="token punctuation">(</span>obj<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+            log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"执行...."</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+            <span class="token keyword">try</span> <span class="token punctuation">&#123;</span> obj<span class="token punctuation">.</span><span class="token function">wait</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span> <span class="token punctuation">&#125;</span> <span class="token keyword">catch</span> <span class="token punctuation">(</span><span class="token class-name">InterruptedException</span> e<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span> e<span class="token punctuation">.</span><span class="token function">printStackTrace</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span> <span class="token punctuation">&#125;</span>
+            log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"其它代码...."</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token punctuation">&#125;</span>
+    <span class="token punctuation">&#125;</span><span class="token punctuation">)</span><span class="token punctuation">.</span><span class="token function">start</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token function">sleep</span><span class="token punctuation">(</span><span class="token number">2</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"唤醒 obj 上其它线程"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token keyword">synchronized</span> <span class="token punctuation">(</span>obj<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+        obj<span class="token punctuation">.</span><span class="token function">notify</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>      <span class="token comment">// 只唤醒一个</span>
+        <span class="token comment">// obj.notifyAll(); // 唤醒全部</span>
+    <span class="token punctuation">&#125;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p><code>notify</code> 的某次输出：</p>
+<pre class="line-numbers language-text" data-language="text"><code class="language-text">20:00:53.096 [Thread-0] c.TestWaitNotify - 执行....
+20:00:53.099 [Thread-1] c.TestWaitNotify - 执行....
+20:00:55.096 [main] c.TestWaitNotify - 唤醒 obj 上其它线程
+20:00:55.096 [Thread-0] c.TestWaitNotify - 其它代码....<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p><code>Thread-1</code> 一直没醒——这就是「随机唤醒」的代价。</p>
+<h2 id="十、4-8-wait-notify-的正确姿势"><a href="#十、4-8-wait-notify-的正确姿势" class="headerlink" title="十、4.8 wait &#x2F; notify 的正确姿势"></a>十、4.8 wait &#x2F; notify 的正确姿势</h2><h3 id="1-先分清-sleep-与-wait"><a href="#1-先分清-sleep-与-wait" class="headerlink" title="1. 先分清 sleep 与 wait"></a>1. 先分清 sleep 与 wait</h3><ul>
+<li><code>sleep</code> 是 <code>Thread</code> 的方法，<code>wait</code> 是 <code>Object</code> 的方法；</li>
+<li><code>sleep</code> 不需要配 <code>synchronized</code>，<code>wait</code> 必须配；</li>
+<li><strong><code>sleep</code> 睡眠时不释放锁，<code>wait</code> 等待时释放锁</strong>；</li>
+<li>两者状态都是 <code>TIMED_WAITING</code>（无参 <code>wait</code> 是 <code>WAITING</code>）。</li>
+</ul>
+<h3 id="2-五步演进（这一段建议课堂现场跑）"><a href="#2-五步演进（这一段建议课堂现场跑）" class="headerlink" title="2. 五步演进（这一段建议课堂现场跑）"></a>2. 五步演进（这一段建议课堂现场跑）</h3><p><strong>step 1</strong>：小南用 <code>sleep(2)</code> 等烟。</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">synchronized</span> <span class="token punctuation">(</span>room<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+    log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"有烟没？[&#123;&#125;]"</span><span class="token punctuation">,</span> hasCigarette<span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token keyword">if</span> <span class="token punctuation">(</span><span class="token operator">!</span>hasCigarette<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+        log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"没烟，先歇会！"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token function">sleep</span><span class="token punctuation">(</span><span class="token number">2</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token punctuation">&#125;</span>
+    <span class="token punctuation">.</span><span class="token punctuation">.</span><span class="token punctuation">.</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>问题三连：其它干活的线程全被堵住；烟提前送到小南也醒不了；加了 <code>synchronized</code> 等于反锁门睡觉，送烟的根本进不来。</p>
+<p><strong>step 2</strong>：改用 <code>wait(2000)</code>。其它线程能进屋干活了，但「等够 2 秒」和「条件满足」是两件事，超时醒来条件仍可能不成立。</p>
+<p><strong>step 3</strong>：改成 <code>wait()</code> + <code>notify()</code>。又出新问题——小女在等外卖，<code>notify</code> 随机唤醒了小南，小南一看没烟，「没干成活」。</p>
+<pre class="line-numbers language-text" data-language="text"><code class="language-text">20:53:12.173 [小南] - 有烟没？[false]
+20:53:12.176 [小南] - 没烟，先歇会！
+20:53:12.176 [小女] - 外卖送到没？[false]
+20:53:13.174 [送外卖的] - 外卖到了噢！
+20:53:13.174 [小南] - 有烟没？[false]
+20:53:13.174 [小南] - 没干成活...<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>这叫<strong>虚假唤醒</strong>（唤醒了不该醒的线程）。</p>
+<p><strong>step 4</strong>：改 <code>notifyAll()</code>。小南被多唤醒一次，但 <code>if</code> 只判断一次，条件不成立就直接往下走，仍然出错。</p>
+<p><strong>step 5</strong>：<code>if</code> 改 <code>while</code>。醒来后重新检查条件，不成立就再 <code>wait</code>。这才是终态：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">synchronized</span> <span class="token punctuation">(</span>lock<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+    <span class="token keyword">while</span> <span class="token punctuation">(</span>条件不成立<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+        lock<span class="token punctuation">.</span><span class="token function">wait</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token punctuation">&#125;</span>
+    <span class="token comment">// 干活</span>
+<span class="token punctuation">&#125;</span>
+
+<span class="token comment">// 另一个线程</span>
+<span class="token keyword">synchronized</span> <span class="token punctuation">(</span>lock<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+    lock<span class="token punctuation">.</span><span class="token function">notifyAll</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>课上的板书就一句：<strong><code>while</code> 防虚假唤醒，<code>notifyAll</code> 防唤错人</strong>。两个都要，缺一不可。</p>
+<h2 id="十一、4-9-park-unpark"><a href="#十一、4-9-park-unpark" class="headerlink" title="十一、4.9 park &#x2F; unpark"></a>十一、4.9 park &#x2F; unpark</h2><p><code>LockSupport</code> 的两个方法：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token class-name">LockSupport</span><span class="token punctuation">.</span><span class="token function">park</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>            <span class="token comment">// 暂停当前线程</span>
+<span class="token class-name">LockSupport</span><span class="token punctuation">.</span><span class="token function">unpark</span><span class="token punctuation">(</span>线程对象<span class="token punctuation">)</span><span class="token punctuation">;</span>   <span class="token comment">// 恢复指定线程</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<p><strong>先 park 再 unpark</strong>：</p>
+<pre class="line-numbers language-text" data-language="text"><code class="language-text">18:42:52.585 [t1] - start...
+18:42:53.589 [t1] - park...
+18:42:54.583 [main] - unpark...
+18:42:54.583 [t1] - resume...<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p><strong>先 unpark 再 park</strong>：也能正常恢复。</p>
+<pre class="line-numbers language-text" data-language="text"><code class="language-text">18:43:50.765 [t1] - start...
+18:43:51.764 [main] - unpark...
+18:43:52.769 [t1] - park...
+18:43:52.769 [t1] - resume...<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>三条特点，和 <code>wait/notify</code> 逐条对照：</p>
+<ol>
+<li><code>wait/notify</code> 必须配合 Monitor（<code>synchronized</code>）使用，<code>park/unpark</code> 不必；</li>
+<li><code>park/unpark</code> 以<strong>线程</strong>为单位阻塞和唤醒，<code>notify</code> 只能随机唤醒一个、<code>notifyAll</code> 唤醒全部，都不精确；</li>
+<li><code>park/unpark</code> 可以<strong>先 unpark</strong>（许可位机制，<code>unpark</code> 是发一张许可），<code>wait/notify</code> 不能先 <code>notify</code>。</li>
+</ol>
+<h2 id="十二、4-10-重新理解线程状态转换"><a href="#十二、4-10-重新理解线程状态转换" class="headerlink" title="十二、4.10 重新理解线程状态转换"></a>十二、4.10 重新理解线程状态转换</h2><p>十种迁移，做成表让学生对着代码找触发点：</p>
+<div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">场景</div><div class="grid-cell">触发</div><div class="grid-cell">迁移</div></div><div class="grid-row"><div class="grid-cell">1</div><div class="grid-cell"><code>t.start()</code></div><div class="grid-cell">NEW → RUNNABLE</div></div><div class="grid-row"><div class="grid-cell">2</div><div class="grid-cell">持锁后 <code>obj.wait()</code> &#x2F; <code>notify()</code> 后抢锁成功</div><div class="grid-cell">RUNNABLE ↔ WAITING</div></div><div class="grid-row"><div class="grid-cell">3</div><div class="grid-cell"><code>t.join()</code> &#x2F; 目标结束或被打断</div><div class="grid-cell">RUNNABLE ↔ WAITING</div></div><div class="grid-row"><div class="grid-cell">4</div><div class="grid-cell"><code>LockSupport.park()</code> &#x2F; <code>unpark()</code> 或 <code>interrupt()</code></div><div class="grid-cell">RUNNABLE ↔ WAITING</div></div><div class="grid-row"><div class="grid-cell">5</div><div class="grid-cell">持锁后 <code>wait(long n)</code> &#x2F; 超时或唤醒后抢锁</div><div class="grid-cell">RUNNABLE ↔ TIMED_WAITING</div></div><div class="grid-row"><div class="grid-cell">6</div><div class="grid-cell"><code>join(long n)</code> &#x2F; 超时、结束、被打断</div><div class="grid-cell">RUNNABLE ↔ TIMED_WAITING</div></div><div class="grid-row"><div class="grid-cell">7</div><div class="grid-cell"><code>sleep(long n)</code> &#x2F; 超时</div><div class="grid-cell">RUNNABLE ↔ TIMED_WAITING</div></div><div class="grid-row"><div class="grid-cell">8</div><div class="grid-cell"><code>parkNanos</code> &#x2F; <code>parkUntil</code></div><div class="grid-cell">RUNNABLE ↔ TIMED_WAITING</div></div><div class="grid-row"><div class="grid-cell">9</div><div class="grid-cell">抢 monitor 锁失败 &#x2F; 锁释放后抢到</div><div class="grid-cell">RUNNABLE ↔ BLOCKED</div></div><div class="grid-row"><div class="grid-cell">10</div><div class="grid-cell">代码执行完</div><div class="grid-cell">RUNNABLE → TERMINATED</div></div></div>
+
+<p>最容易讲错的是第 2、5 条：<code>wait()</code> 被唤醒后不是直接 RUNNABLE，而是<strong>先去抢锁</strong>，抢不到进 BLOCKED。</p>
+<h2 id="十三、4-11-多把锁：粒度与并发度"><a href="#十三、4-11-多把锁：粒度与并发度" class="headerlink" title="十三、4.11 多把锁：粒度与并发度"></a>十三、4.11 多把锁：粒度与并发度</h2><p>一间大屋兼做睡觉和学习，只用一个对象锁，小南学习、小女睡觉就得排队。拆成两把锁（<code>studyRoom</code> &#x2F; <code>bedRoom</code>）后互不干扰：</p>
+<pre class="line-numbers language-text" data-language="text"><code class="language-text">12:13:54.471 [小南] c.BigRoom - study 1 小时
+12:13:55.476 [小女] c.BigRoom - sleeping 2 小时<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<p>好处是并发度提升，坏处是「一个线程要同时拿两把锁」时容易死锁。这就是下一节。</p>
+<h2 id="十四、4-12-活跃性：死锁、活锁、饥饿"><a href="#十四、4-12-活跃性：死锁、活锁、饥饿" class="headerlink" title="十四、4.12 活跃性：死锁、活锁、饥饿"></a>十四、4.12 活跃性：死锁、活锁、饥饿</h2><h3 id="1-死锁"><a href="#1-死锁" class="headerlink" title="1. 死锁"></a>1. 死锁</h3><pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token class-name">Object</span> <span class="token class-name">A</span> <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">Object</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token class-name">Object</span> <span class="token class-name">B</span> <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">Object</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token class-name">Thread</span> t1 <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">Thread</span><span class="token punctuation">(</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">-></span> <span class="token punctuation">&#123;</span>
+    <span class="token keyword">synchronized</span> <span class="token punctuation">(</span><span class="token class-name">A</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+        log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"lock A"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token function">sleep</span><span class="token punctuation">(</span><span class="token number">1</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token keyword">synchronized</span> <span class="token punctuation">(</span><span class="token class-name">B</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span> log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"lock B"</span><span class="token punctuation">)</span><span class="token punctuation">;</span> log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"操作..."</span><span class="token punctuation">)</span><span class="token punctuation">;</span> <span class="token punctuation">&#125;</span>
+    <span class="token punctuation">&#125;</span>
+<span class="token punctuation">&#125;</span><span class="token punctuation">,</span> <span class="token string">"t1"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token class-name">Thread</span> t2 <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">Thread</span><span class="token punctuation">(</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">-></span> <span class="token punctuation">&#123;</span>
+    <span class="token keyword">synchronized</span> <span class="token punctuation">(</span><span class="token class-name">B</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+        log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"lock B"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token function">sleep</span><span class="token punctuation">(</span><span class="token number">0.5</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token keyword">synchronized</span> <span class="token punctuation">(</span><span class="token class-name">A</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span> log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"lock A"</span><span class="token punctuation">)</span><span class="token punctuation">;</span> log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"操作..."</span><span class="token punctuation">)</span><span class="token punctuation">;</span> <span class="token punctuation">&#125;</span>
+    <span class="token punctuation">&#125;</span>
+<span class="token punctuation">&#125;</span><span class="token punctuation">,</span> <span class="token string">"t2"</span><span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-text" data-language="text"><code class="language-text">12:22:06.962 [t2] c.TestDeadLock - lock B
+12:22:06.962 [t1] c.TestDeadLock - lock A
+// 卡住，不再输出<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/java/concurrency/note-03-deadlock-circle.webp" alt="两个线程各自持有一把锁、互相等对方的锁"></p>
+<p><em>环形等待：A 等 B、B 等 A，没有任何一方能推进｜讲义第 83 页原图</em></p>
+<p><strong>定位</strong>：<code>jps</code> 找到进程号，<code>jstack &lt;pid&gt;</code> 看线程栈，JVM 会直接给出结论：</p>
+<pre class="line-numbers language-text" data-language="text"><code class="language-text">Found one Java-level deadlock:
+=============================
+"Thread-1":
+  waiting to lock monitor 0x000000000361d378 (object 0x000000076b5bf1c0, a java.lang.Object),
+  which is held by "Thread-0"
+"Thread-0":
+  waiting to lock monitor 0x000000000361e768 (object 0x000000076b5bf1d0, a java.lang.Object),
+  which is held by "Thread-1"
+Found 1 deadlock.<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>也可以用 <code>jconsole</code> 的「检测死锁」按钮。<strong>避免办法：加锁顺序一致</strong>。</p>
+<h3 id="2-哲学家就餐"><a href="#2-哲学家就餐" class="headerlink" title="2. 哲学家就餐"></a>2. 哲学家就餐</h3><p>五位哲学家围桌，五根筷子，吃饭要同时拿左右两根。每人先拿左边再拿右边：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">while</span> <span class="token punctuation">(</span><span class="token boolean">true</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+    <span class="token keyword">synchronized</span> <span class="token punctuation">(</span>left<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+        <span class="token keyword">synchronized</span> <span class="token punctuation">(</span>right<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+            <span class="token function">eat</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token punctuation">&#125;</span>
+    <span class="token punctuation">&#125;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>跑不多久就卡住，<code>jconsole</code> 一看五人全在环形等待。这个例子讲的是<strong>资源竞争 + 环形依赖</strong>，不依赖业务代码有多复杂。</p>
+<h3 id="3-活锁"><a href="#3-活锁" class="headerlink" title="3. 活锁"></a>3. 活锁</h3><p>两个线程互相改变对方的结束条件，谁也无法结束：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">static</span> <span class="token keyword">volatile</span> <span class="token keyword">int</span> count <span class="token operator">=</span> <span class="token number">10</span><span class="token punctuation">;</span>
+<span class="token comment">// t1: while (count > 0) &#123; sleep(0.2); count--; &#125;</span>
+<span class="token comment">// t2: while (count &lt; 20) &#123; sleep(0.2); count++; &#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="4-饥饿"><a href="#4-饥饿" class="headerlink" title="4. 饥饿"></a>4. 饥饿</h3><p>线程优先级太低，长期拿不到 CPU；更典型的是读写锁里的写线程被源源不断的读线程饿死（第 20 讲）。<strong>顺序加锁</strong>能解决死锁，但可能引入饥饿。</p>
+<h2 id="十五、4-13-ReentrantLock"><a href="#十五、4-13-ReentrantLock" class="headerlink" title="十五、4.13 ReentrantLock"></a>十五、4.13 ReentrantLock</h2><p>相对 <code>synchronized</code> 多出四个能力：可中断、可超时、可公平、支持多个条件变量；两者都支持可重入。</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java">reentrantLock<span class="token punctuation">.</span><span class="token function">lock</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token keyword">try</span> <span class="token punctuation">&#123;</span>
+    <span class="token comment">// 临界区</span>
+<span class="token punctuation">&#125;</span> <span class="token keyword">finally</span> <span class="token punctuation">&#123;</span>
+    reentrantLock<span class="token punctuation">.</span><span class="token function">unlock</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>   <span class="token comment">// 必须放在 finally</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p><strong>可重入</strong>：同一线程二次获取同一把锁不会被自己挡住（<code>method1 → method2 → method3</code> 三层加锁正常输出）。</p>
+<p><strong>可打断</strong>：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java">lock<span class="token punctuation">.</span><span class="token function">lockInterruptibly</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token comment">// java.lang.InterruptedException</span>
+<span class="token comment">//   at java.util.concurrent.locks.AbstractQueuedSynchronizer.doAcquireInterruptibly(...)</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<p>注意：用 <code>lock()</code>（不可中断模式）时，<code>interrupt</code> 不会让等待中断，线程会继续等锁。</p>
+<p><strong>锁超时</strong>：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">if</span> <span class="token punctuation">(</span><span class="token operator">!</span>lock<span class="token punctuation">.</span><span class="token function">tryLock</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span> log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"获取立刻失败，返回"</span><span class="token punctuation">)</span><span class="token punctuation">;</span> <span class="token keyword">return</span><span class="token punctuation">;</span> <span class="token punctuation">&#125;</span>
+<span class="token comment">// 或</span>
+<span class="token keyword">if</span> <span class="token punctuation">(</span><span class="token operator">!</span>lock<span class="token punctuation">.</span><span class="token function">tryLock</span><span class="token punctuation">(</span><span class="token number">1</span><span class="token punctuation">,</span> <span class="token class-name">TimeUnit</span><span class="token punctuation">.</span><span class="token constant">SECONDS</span><span class="token punctuation">)</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span> log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"获取等待 1s 后失败，返回"</span><span class="token punctuation">)</span><span class="token punctuation">;</span> <span class="token keyword">return</span><span class="token punctuation">;</span> <span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<p><code>tryLock</code> 是解决哲学家问题的优雅写法：拿不到右手筷子就把左手放下，不会死等——本质是「破坏了请求-保持条件」。</p>
+<p><strong>公平锁</strong>：<code>new ReentrantLock(true)</code>。默认不公平，允许插队；公平锁会降低并发度，一般没必要。</p>
+<p><strong>多条件变量</strong>：<code>synchronized</code> 只有一间休息室（WaitSet），<code>ReentrantLock</code> 可以有多间：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">static</span> <span class="token class-name">Condition</span> waitCigaretteQueue <span class="token operator">=</span> lock<span class="token punctuation">.</span><span class="token function">newCondition</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token keyword">static</span> <span class="token class-name">Condition</span> waitbreakfastQueue <span class="token operator">=</span> lock<span class="token punctuation">.</span><span class="token function">newCondition</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<p>要点四句：<code>await</code> 前必须持有锁；<code>await</code> 后释放锁并进入对应条件队列；被唤醒（或打断、超时）后重新竞争锁；竞争成功才从 <code>await</code> 之后继续。</p>
+<h2 id="十六、常见坑清单"><a href="#十六、常见坑清单" class="headerlink" title="十六、常见坑清单"></a>十六、常见坑清单</h2><ol>
+<li><strong>锁对象不一致</strong>：两个线程锁不同对象，等于没锁。</li>
+<li><strong><code>if</code> + <code>wait</code></strong>：虚假唤醒后条件不成立仍往下走，必须 <code>while</code>。</li>
+<li><strong><code>notify</code> 唤醒错人</strong>：多条件下用 <code>notifyAll</code> 或 <code>Condition</code>。</li>
+<li><strong>在 <code>synchronized</code> 里 <code>sleep</code></strong>：锁不释放，临界区被拉长到秒级。</li>
+<li><strong>锁粒度太粗</strong>：一把锁管所有事，并发度归零；太细又会死锁。</li>
+<li><strong>加锁顺序不一致</strong>：死锁的头号成因。</li>
+<li><strong><code>ReentrantLock</code> 忘了 <code>finally unlock</code></strong>：异常路径漏解锁，线程池里会永久卡住。</li>
+<li><strong>以为 <code>synchronized</code> 能防一切</strong>：它保证临界区互斥，不保证「多次加锁的组合」原子。</li>
+</ol>
+<h2 id="十七、课后小结"><a href="#十七、课后小结" class="headerlink" title="十七、课后小结"></a>十七、课后小结</h2><ul>
+<li><code>i++</code> 是四条字节码，临界区的问题出在「读-算-写」被交错；</li>
+<li><code>synchronized</code> 锁的是对象：成员方法锁 <code>this</code>，静态方法锁 <code>Class</code>；</li>
+<li>变量安全分析三步：共享吗 → 只读吗 → 会逃逸吗；</li>
+<li><code>wait</code> 释放锁、<code>sleep</code> 不释放；正确姿势是 <code>while</code> + <code>notifyAll</code>；</li>
+<li><code>park/unpark</code> 以线程为单位、支持先 unpark；</li>
+<li>活跃性三兄弟：死锁（互相等）、活锁（互相改条件）、饥饿（抢不到）；</li>
+<li><code>ReentrantLock</code> 的四个增强能力，<code>tryLock</code> 是防死锁的实用武器。</li>
+</ul>
+<h2 id="十八、思考题"><a href="#十八、思考题" class="headerlink" title="十八、思考题"></a>十八、思考题</h2><p><strong>1、为什么 <code>synchronized</code> 能保证可见性，<code>volatile</code> 不能保证原子性？</strong></p>
+<p>参考回答：<code>synchronized</code> 在释放 monitor 时把工作内存刷回主存、获取时清空工作内存，进入与退出都构成 happens-before，所以既有互斥又有可见性；<code>volatile</code> 只保证读写直达主存并禁止重排，不阻止指令交错。</p>
+<p><strong>2、<code>wait</code> 被唤醒后为什么还要再判断条件？</strong></p>
+<p>参考回答：唤醒不代表条件成立——可能是别的线程被唤醒、可能超时、可能虚假唤醒；条件成立与否必须重新检查，所以用 <code>while</code>。</p>
+<p><strong>3、为什么 <code>tryLock(1, TimeUnit.SECONDS)</code> 能缓解死锁？</strong></p>
+<p>参考回答：它把「无限等待」改成「有限等待」，破坏死锁的「不可剥夺 + 循环等待」条件，超时后线程可以释放已持有的锁重来。</p>
+<h2 id="十九、下一篇预告"><a href="#十九、下一篇预告" class="headerlink" title="十九、下一篇预告"></a>十九、下一篇预告</h2><p><strong>下一篇标题</strong>：17 共享模型之内存：可见性、有序性与 happens-before。</p>
+<p><strong>一句话内容</strong>：退不出的循环、<code>volatile</code> 的两件事、jcstress 跑出的那个 0，以及单例为什么必须 <code>volatile</code>。</p>
+<h2 id="二十、参考资料"><a href="#二十、参考资料" class="headerlink" title="二十、参考资料"></a>二十、参考资料</h2><ul>
+<li>《并发编程》讲义第 4 章（共享模型之管程）；</li>
+<li><code>Object.wait/notify</code> javadoc：<a target="_blank" rel="noopener" href="https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Object.html">https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Object.html</a></li>
+<li><code>ReentrantLock</code> javadoc：<a target="_blank" rel="noopener" href="https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/locks/ReentrantLock.html">https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/locks/ReentrantLock.html</a></li>
+<li><code>LockSupport</code> javadoc：<a target="_blank" rel="noopener" href="https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/locks/LockSupport.html">https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/locks/LockSupport.html</a></li>
+<li>JEP 374（弃用偏向锁）：<a target="_blank" rel="noopener" href="https://openjdk.org/jeps/374">https://openjdk.org/jeps/374</a></li>
+</ul>
+<p>相关阅读：<a href="/2018/01/04/java/concurrency/concurrency-05-synchronized-monitor/">CON05 synchronized 与监视器</a> ｜ <a href="/2018/01/04/java/concurrency/concurrency-06-object-header-lock-states/">CON06 对象头与锁状态</a> ｜ <a href="/2018/01/04/java/concurrency/concurrency-07-wait-notify/">CON07 wait&#x2F;notify</a> ｜ <a href="/2018/01/04/java/concurrency/concurrency-08-park-unpark/">CON08 park&#x2F;unpark</a> ｜ 上一篇：<a href="/2018/01/04/java/concurrency/note-02-java-thread-basics/">NOTE02 Java 线程基础</a> ｜ 下一篇：<a href="/2018/01/04/java/concurrency/note-04-memory-model/">NOTE04 共享模型之内存</a> ｜ <a href="/2018/01/04/java/concurrency/concurrency-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

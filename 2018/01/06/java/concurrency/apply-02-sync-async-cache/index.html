@@ -1,0 +1,4271 @@
+<!--
+  ============================================
+  文章原文页模板
+  文件：post.njk
+  适用终端：电脑端
+  作用：文章正文 + 侧栏；手机 UA 跳 /phone/p/<slug>/
+  最后修改：2026-11-11
+  ============================================
+-->
+
+
+<!DOCTYPE html>
+<html class="post-page">
+<!--
+  ============================================
+  公共 head 组件
+  文件：Head.njk
+  适用终端：电脑端
+  作用：输出 charset/viewport/title，并按 pageCss 输出外链样式表
+  样式资源：themes/butterfly/source/css/theme/{base,home,starmap,media,phone}/*.css
+            （Hexo 复制到 /css/theme/，pageCss 里写子目录 + 文件名，如 "base/common.css?v=20261203e"）
+  引入层级顺序（= CSS 层叠顺序，调整只允许追加，不要打乱前后）：
+    1 基础  base/common.css
+    2 布局  base/post-layout.css
+    3 组件  base/sidebar.css
+    4 正文  base/post.css
+    5 页面  starmap/tags.css · starmap/chronicle.css · home/about.css · starmap/tag.css · starmap/category-shared.css · home/pc-home.css
+    6 浮层  media/star-reader.css
+    7 特效  starmap/starmap-live.css
+  最后修改：2026-11-12
+  ============================================
+--><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式表还没解析完就画会闪一下白。这条 8 字节规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>时空秘境 - apply-02-同步异步与缓存一致性：要不要等结果</title>
+  
+  
+  
+  
+    
+  <link rel="stylesheet" href="/css/theme/base/common.css?v=mxh917s2">
+    
+  
+    
+  <link rel="stylesheet" href="/css/theme/base/post-layout.css">
+    
+  
+    
+  <link rel="stylesheet" href="/css/theme/base/sidebar.css?v=mxh917s2">
+    
+  
+    
+  <link rel="stylesheet" href="/css/theme/base/post.css?v=mxh917s2">
+    
+  
+    
+  <link rel="stylesheet" href="/css/theme/base/list-rainbow.css?v=mxh917s2">
+    
+  
+  <!-- 全站代码高亮配色（One Dark Pro）：所有版面统一在最外层加载，任意入口进入都生效 -->
+  <link rel="stylesheet" href="/css/code-table.css">
+  <!-- KaTeX 公式样式：配套字体在 /css/fonts/，由 scripts/math-katex.js 在构建期渲染公式 -->
+  <link rel="stylesheet" href="/css/katex.min.css">
+  <noscript>
+    
+  </noscript>
+  
+  
+<meta name="generator" content="Hexo 8.1.2"></head>
+
+<script>
+  /* 手机 UA 分流：电脑端这套控制台不再给手机用，直接换成手机版页面 */
+  (function () {
+    var ua = navigator.userAgent || '';
+    if (/Android|iPhone|iPod|HarmonyOS|Windows Phone|MicroMessenger|Mobile Safari/i.test(ua)) {
+      location.replace('/phone/p/java/concurrency/apply-02-sync-async-cache/');
+    }
+  })();
+</script>
+
+<body>
+  <!--
+  ============================================
+  星空粒子背景组件
+  文件：Particles.njk
+  适用终端：电脑端
+  作用：particles.js 全站星空动画，鼠标悬停互动
+  最后修改：2026-11-11
+  ============================================
+--><!-- z-index 必须是 0 而不是 -1：body 带着不透明的 radial-gradient 底色，
+     负层级的子元素会被父元素背景整个盖住，粒子在跑但一个点都看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层：随机零星散布星座图形，叠在粒子之上、页面内容之下 -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>/* 本地库在仓库里，缺失时只提示、不再回退外网 CDN：
+   jsdelivr 在部分网络下会长时间挂起，而它是在这里同步插入的，会阻塞后面所有脚本（含 mermaid 渲染） */
+if (typeof particlesJS === "undefined") {
+  console.warn("[particles] 本地 /js/particles.min.js 未加载，跳过星空背景");
+}
+</script>
+<script>
+(function () {
+  if (typeof particlesJS === "undefined") return;
+  /* 首页（body.pc-body）保持原悬浮漂移；内页走有方向的斜上星流。
+     两份只在 move（走向/速度/引力）与连线疏密上不同，粒子外观与悬停/点击互动共用。 */
+  var isHome = document.body.classList.contains("pc-body");
+  /* 无障碍 / 省电：系统开启"减少动效"时，粒子减量并关掉闪烁，避免全屏持续重绘 */
+  var reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  var cfg = {
+    particles: {
+      number: {
+        /* 95 → 70：连线是 O(n²) 计算，粒子数降到 70 时每帧配对检查少约 46%，
+           视觉上星空密度几乎无差别（density 仍按面积自适应） */
+        value: reduceMotion ? 30 : 70,
+        density: { enable: true, value_area: 800 }
+      },
+      color: { value: "#00eeff" },
+      shape: {
+        type: "circle",
+        stroke: { width: 0, color: "#000000" }
+      },
+      opacity: {
+        value: 0.6,
+        random: true,
+        anim: { enable: true, speed: 0.5, opacity_min: 0.1, sync: false }
+      },
+      size: {
+        value: 3,
+        random: true,
+        anim: { enable: true, speed: 2, size_min: 0.1, sync: false }
+      },
+      line_linked: {
+        enable: true,
+        /* 118 → 105：连线距离越长，配对命中率越高、API 调用越多；收紧后远距离连线消失 */
+        distance: 105,
+        color: "#00eeff",
+        opacity: 0.32,
+        width: 1
+      },
+      move: {}
+    },
+    interactivity: {
+      detect_on: "canvas",
+      events: {
+        onhover: { enable: true, mode: "grab" },
+        onclick: { enable: true, mode: "push" },
+        resize: true
+      },
+      modes: {
+        grab: { distance: 200, line_linked: { opacity: 1 } },
+        push: { particles_nb: 6 }
+      }
+    },
+    retina_detect: true
+  };
+
+  /* 减少动效模式：关掉粒子自身的透明度/尺寸呼吸，只保留静态点阵 */
+  if (reduceMotion) {
+    cfg.particles.opacity.anim.enable = false;
+    cfg.particles.size.anim.enable = false;
+    cfg.particles.line_linked.enable = false;
+    cfg.interactivity.events.onclick.enable = false;
+  }
+
+  if (isHome) {
+    /* 首页：原地悬浮 + 相互引力，维持原状 */
+    cfg.particles.move = {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: { enable: true, rotateX: 600, rotateY: 1200 }
+    };
+  } else {
+    /* 内页：斜上向右的星流，去掉相互引力，连线稍疏，留出流动空隙 */
+    cfg.particles.move = {
+      enable: true,
+      speed: 1.4,
+      direction: "top-right",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: { enable: false }
+    };
+    cfg.particles.line_linked.distance = 115;
+    cfg.particles.line_linked.opacity = 0.22;
+  }
+
+  particlesJS("particles", cfg);
+})();
+</script>
+<!-- 星座层：独立 canvas，随机散布真实星座图形（依赖上面的 #constellations 容器） -->
+<script src="/js/theme/home/starfield.js"></script>
+
+  <!-- 返回按钮已移入 .article-card 顶部（见下方 main 内），此处不再固定悬浮 -->
+
+  <div class="app-layout">
+    <!--
+  ============================================
+  左侧栏个人卡组件
+  文件：_components/Sidebar.njk
+  适用终端：电脑端（星图手记 / 星迹索引 / 秘境主人 页面通栏侧栏）
+  作用：头像、昵称、站点统计、导航菜单、底部信息与全局搜索面板（结果落在雷达区，无结果播「内容走丢 → 404」动画）
+  样式依赖：source/css/theme/base/sidebar.css
+  脚本依赖：source/js/theme/base/sidebar.js
+  最后修改：2026-11-11
+  ============================================
+-->
+<aside class="sidebar" id="sidebar">
+  <div class="profile-card">
+    <div class="avatar">
+      
+      <div class="avatar-orb" aria-hidden="true">
+        <svg class="orb-svg" viewBox="0 0 80 80" width="80" height="80" role="img">
+          <defs>
+            <radialGradient id="orbBg" cx="50%" cy="46%" r="56%">
+              <stop offset="0%" stop-color="#0d1b4a" />
+              <stop offset="100%" stop-color="#060a20" />
+            </radialGradient>
+            <linearGradient id="orbMainGrad" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="#ffffff" />
+              <stop offset="52%" stop-color="#a8f4ff" />
+              <stop offset="100%" stop-color="#3fd8ff" />
+            </linearGradient>
+          </defs>
+          <circle cx="40" cy="40" r="37" fill="url(#orbBg)" stroke="#00eeff" stroke-width="2" />
+          <circle cx="40" cy="40" r="32.5" fill="none" stroke="rgba(0,238,255,0.22)" stroke-width="1" />
+          <!-- 主星 -->
+          <path class="orb-star-main" fill="url(#orbMainGrad)"
+            d="M40.5 21.5 L43.5 35 L57 38 L43.5 41 L40.5 54.5 L37.5 41 L24 38 L37.5 35 Z" />
+          <!-- 三颗小星：位置/颜色错开，闪烁节奏随机 -->
+          <path class="orb-star s1" fill="#9ff0ff"
+            d="M22 17.4 L23 22 L27.6 23 L23 24 L22 28.6 L21 24 L16.4 23 L21 22 Z" />
+          <path class="orb-star s2" fill="#bcd9ff"
+            d="M58.5 25.6 L59.3 29.2 L62.9 30 L59.3 30.8 L58.5 34.4 L57.7 30.8 L54.1 30 L57.7 29.2 Z" />
+          <path class="orb-star s3" fill="#ffe1a6"
+            d="M33 51 L34.1 55.9 L39 57 L34.1 58.1 L33 63 L31.9 58.1 L27 57 L31.9 55.9 Z" />
+        </svg>
+      </div>
+    </div>
+    <h3 class="nickname">时空秘境</h3>
+    <p class="bio">星辰大海，代码为舟</p>
+    <div class="stats">
+      <div class="stat-item">
+        <span class="stat-num">1319</span>
+        <span class="stat-label">文章</span>
+      </div>
+      <div class="stat-item stat-follow" id="fansItem" role="button" tabindex="0"
+           aria-pressed="false" title="点一下关注我">
+        <span class="stat-num" id="fans-count" data-base="1088">1088</span>
+        <span class="stat-label">粉丝</span>
+      </div>
+      <div class="stat-item">
+        <span class="stat-num" id="follow-count" style="cursor:pointer;">66</span>
+        <span class="stat-label">关注</span>
+      </div>
+    </div>
+  </div>
+  
+  
+  <div class="links-card links-chips">
+    <h4 class="sb-card-head"><b>星轨枢纽</b><em>3 项</em></h4>
+    <ul>
+      <li><a href="/fun/">星屿乐园</a></li>
+      <!-- 音乐专区不再放侧栏：入口统一收在「星屿乐园」的休闲分区矩阵里 -->
+      <li><a class="contact-trigger" href="javascript:void(0)">星语传书</a></li>
+      <li><a class="donate-trigger" href="javascript:void(0)">星芒赠礼</a></li>
+    </ul>
+  </div>
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+  
+
+  
+  
+
+  <div class="sb-index-card sb-index-card--hot">
+    <a class="sb-index-head sb-card-head" href="/categories/" data-feed-view="hot" title="星芒热榜：查看完整榜单"><b>星芒热榜</b><em>TOP 3</em></a>
+    <span class="sb-index-bars">
+      
+      <a class="sb-index-bar" href="/categories/#mongodb" data-tag-open="mongodb">
+        <span class="sb-index-name">MongoDB</span>
+        <span class="sb-index-count">78</span>
+      </a>
+      
+      <a class="sb-index-bar" href="/categories/#clickhouse" data-tag-open="clickhouse">
+        <span class="sb-index-name">ClickHouse</span>
+        <span class="sb-index-count">69</span>
+      </a>
+      
+      <a class="sb-index-bar" href="/categories/#postgresql" data-tag-open="postgresql">
+        <span class="sb-index-name">PostgreSQL</span>
+        <span class="sb-index-count">67</span>
+      </a>
+      
+    </span>
+  </div>
+
+  <div class="sb-index-card sb-index-card--year">
+    <a class="sb-index-head sb-card-head" href="/archives/" data-feed-view="archive" title="星轨年鉴：点年份在时间矩阵定位"><b>星轨年鉴</b><em>2026</em></a>
+    <div class="sb-track" data-track="year">
+      <div class="sb-track-inner">
+        
+        <a class="sb-chip" href="/archives/#year-2026" data-year-open="2026"><b>2026</b></a>
+        
+        <a class="sb-chip" href="/archives/#year-2025" data-year-open="2025"><b>2025</b></a>
+        
+        <a class="sb-chip" href="/archives/#year-2024" data-year-open="2024"><b>2024</b></a>
+        
+        <a class="sb-chip" href="/archives/#year-2023" data-year-open="2023"><b>2023</b></a>
+        
+        <a class="sb-chip" href="/archives/#year-2022" data-year-open="2022"><b>2022</b></a>
+        
+        <a class="sb-chip" href="/archives/#year-2021" data-year-open="2021"><b>2021</b></a>
+        
+        <a class="sb-chip" href="/archives/#year-2020" data-year-open="2020"><b>2020</b></a>
+        
+        <a class="sb-chip" href="/archives/#year-2019" data-year-open="2019"><b>2019</b></a>
+        
+        <a class="sb-chip" href="/archives/#year-2018" data-year-open="2018"><b>2018</b></a>
+        
+      </div>
+    </div>
+  </div>
+
+  <div class="sb-index-card sb-index-card--tag">
+    <a class="sb-index-head sb-card-head" href="/categories/" data-feed-view="tags" title="星云标签：二级技术清单，点一项看该技术下的全部文章"><b>星云标签</b><em>57 个</em></a>
+    <div class="sb-track" data-track="tag">
+      <div class="sb-track-inner">
+        
+        <a class="sb-chip" href="/categories/#mongodb" data-tag-open="mongodb"><b>MongoDB</b></a>
+        
+        <a class="sb-chip" href="/categories/#clickhouse" data-tag-open="clickhouse"><b>ClickHouse</b></a>
+        
+        <a class="sb-chip" href="/categories/#postgresql" data-tag-open="postgresql"><b>PostgreSQL</b></a>
+        
+        <a class="sb-chip" href="/categories/#influxdb" data-tag-open="influxdb"><b>InfluxDB</b></a>
+        
+        <a class="sb-chip" href="/categories/#redis" data-tag-open="redis"><b>Redis</b></a>
+        
+        <a class="sb-chip" href="/categories/#mysql" data-tag-open="mysql"><b>MySQL</b></a>
+        
+        <a class="sb-chip" href="/categories/#elasticsearch" data-tag-open="elasticsearch"><b>Elasticsearch</b></a>
+        
+        <a class="sb-chip" href="/categories/#js" data-tag-open="js"><b>JavaScript</b></a>
+        
+        <a class="sb-chip" href="/categories/#llm" data-tag-open="llm"><b>LLM</b></a>
+        
+        <a class="sb-chip" href="/categories/#concurrency" data-tag-open="concurrency"><b>Concurrency</b></a>
+        
+        <a class="sb-chip" href="/categories/#flink" data-tag-open="flink"><b>Flink</b></a>
+        
+        <a class="sb-chip" href="/categories/#kafka" data-tag-open="kafka"><b>Kafka</b></a>
+        
+        <a class="sb-chip" href="/categories/#rocketmq" data-tag-open="rocketmq"><b>RocketMQ</b></a>
+        
+        <a class="sb-chip" href="/categories/#rabbitmq" data-tag-open="rabbitmq"><b>RabbitMQ</b></a>
+        
+        <a class="sb-chip" href="/categories/#python" data-tag-open="python"><b>Python</b></a>
+        
+        <a class="sb-chip" href="/categories/#hadoop" data-tag-open="hadoop"><b>Hadoop</b></a>
+        
+        <a class="sb-chip" href="/categories/#spark" data-tag-open="spark"><b>Spark</b></a>
+        
+        <a class="sb-chip" href="/categories/#hive" data-tag-open="hive"><b>Hive</b></a>
+        
+        <a class="sb-chip" href="/categories/#engineering" data-tag-open="engineering"><b>Frontend Engineering</b></a>
+        
+        <a class="sb-chip" href="/categories/#hbase" data-tag-open="hbase"><b>HBase</b></a>
+        
+        <a class="sb-chip" href="/categories/#deepagents" data-tag-open="deepagents"><b>Deep Agents</b></a>
+        
+        <a class="sb-chip" href="/categories/#ecommerce" data-tag-open="ecommerce"><b>E-commerce</b></a>
+        
+        <a class="sb-chip" href="/categories/#netty" data-tag-open="netty"><b>Netty</b></a>
+        
+        <a class="sb-chip" href="/categories/#network" data-tag-open="network"><b>Computer Networks</b></a>
+        
+        <a class="sb-chip" href="/categories/#langsmith" data-tag-open="langsmith"><b>LangSmith</b></a>
+        
+        <a class="sb-chip" href="/categories/#langgraph" data-tag-open="langgraph"><b>LangGraph</b></a>
+        
+        <a class="sb-chip" href="/categories/#llmheima" data-tag-open="llmheima"><b>LLM Heima</b></a>
+        
+        <a class="sb-chip" href="/categories/#langchain" data-tag-open="langchain"><b>LangChain</b></a>
+        
+        <a class="sb-chip" href="/categories/#deepsearch" data-tag-open="deepsearch"><b>Deep Research</b></a>
+        
+        <a class="sb-chip" href="/categories/#springai" data-tag-open="springai"><b>Spring AI</b></a>
+        
+        <a class="sb-chip" href="/categories/#aicoding" data-tag-open="aicoding"><b>AI Coding</b></a>
+        
+        <a class="sb-chip" href="/categories/#vue" data-tag-open="vue"><b>Vue</b></a>
+        
+        <a class="sb-chip" href="/categories/#nest" data-tag-open="nest"><b>NestJS</b></a>
+        
+        <a class="sb-chip" href="/categories/#ts" data-tag-open="ts"><b>TypeScript</b></a>
+        
+        <a class="sb-chip" href="/categories/#docker" data-tag-open="docker"><b>Docker</b></a>
+        
+        <a class="sb-chip" href="/categories/#jvm" data-tag-open="jvm"><b>JVM</b></a>
+        
+        <a class="sb-chip" href="/categories/#collections" data-tag-open="collections"><b>Collections</b></a>
+        
+        <a class="sb-chip" href="/categories/#css" data-tag-open="css"><b>CSS</b></a>
+        
+        <a class="sb-chip" href="/categories/#linux" data-tag-open="linux"><b>Linux</b></a>
+        
+        <a class="sb-chip" href="/categories/#interview" data-tag-open="interview"><b>Interview</b></a>
+        
+        <a class="sb-chip" href="/categories/#springcloud" data-tag-open="springcloud"><b>Spring Cloud</b></a>
+        
+        <a class="sb-chip" href="/categories/#jdk21" data-tag-open="jdk21"><b>JDK 21</b></a>
+        
+        <a class="sb-chip" href="/categories/#springboot" data-tag-open="springboot"><b>Spring Boot</b></a>
+        
+        <a class="sb-chip" href="/categories/#jdk8" data-tag-open="jdk8"><b>JDK 8</b></a>
+        
+        <a class="sb-chip" href="/categories/#pattern" data-tag-open="pattern"><b>Design Patterns</b></a>
+        
+        <a class="sb-chip" href="/categories/#jenkins" data-tag-open="jenkins"><b>Jenkins</b></a>
+        
+        <a class="sb-chip" href="/categories/#mybatisplus" data-tag-open="mybatisplus"><b>MyBatis-Plus</b></a>
+        
+        <a class="sb-chip" href="/categories/#jdk17" data-tag-open="jdk17"><b>JDK 17</b></a>
+        
+        <a class="sb-chip" href="/categories/#cross" data-tag-open="cross"><b>Cross-platform</b></a>
+        
+        <a class="sb-chip" href="/categories/#git" data-tag-open="git"><b>Git</b></a>
+        
+        <a class="sb-chip" href="/categories/#vibecoding" data-tag-open="vibecoding"><b>Vibe Coding</b></a>
+        
+        <a class="sb-chip" href="/categories/#springdata" data-tag-open="springdata"><b>Spring Data</b></a>
+        
+        <a class="sb-chip" href="/categories/#react" data-tag-open="react"><b>React</b></a>
+        
+        <a class="sb-chip" href="/categories/#html" data-tag-open="html"><b>HTML</b></a>
+        
+        <a class="sb-chip" href="/categories/#springsession" data-tag-open="springsession"><b>Spring Session</b></a>
+        
+        <a class="sb-chip" href="/categories/#node" data-tag-open="node"><b>Node.js</b></a>
+        
+        <a class="sb-chip" href="/categories/#tools" data-tag-open="tools"><b>Toolbox</b></a>
+        
+      </div>
+    </div>
+  </div>
+
+  
+  
+  
+  
+  
+  <div class="sb-term" id="sbTerm"
+       data-total="1319"
+       data-tags="48"
+       data-cats="70"
+       data-first="2018"
+       data-latest-year="2026"
+       data-latest-title="influxdb-62-六个高频坑：上线后最容易踩的那些"
+       data-top="MongoDB 78 · ClickHouse 69 · PostgreSQL 67">
+    <div class="sb-term-bar">
+      <span class="sb-term-head sb-card-head"><b>星枢搜索</b></span>
+    </div>
+    <div class="sb-term-body" id="sbTermBody" aria-live="polite"></div>
+    
+    <div class="sb-term-line">
+      <span class="sb-term-lead" aria-hidden="true">⌕</span>
+      <input type="text" id="sbTermInput" class="sb-term-input"
+             placeholder="输入关键词，回车搜全站" autocomplete="off" spellcheck="false"
+             aria-label="搜索本站文章">
+      <i class="sb-term-caret" aria-hidden="true"></i>
+      <button type="button" class="sb-term-go" id="sbTermGo" title="执行搜索（等同回车）" aria-label="搜索本站">↵</button>
+      <span class="sb-term-div" aria-hidden="true"></span>
+      <button type="button" class="sb-term-act" id="sbTermReset" title="清空并返回待命" aria-label="清空并返回待命">⟲</button>
+    </div>
+  </div>
+
+  <div class="sb-index-status">
+    <span class="sb-status-dot" aria-hidden="true"></span>
+    <span>SYS.ONLINE</span>
+    <span class="sb-sep">/</span>
+    <span>1319 篇</span>
+    <span class="sb-sep">/</span>
+    <span>48 标签</span>
+  </div>
+
+  <script>
+    /* 年鉴摘要卡：把 12 个月画成按篇数起伏的柱，最高月高亮。
+       数据来自构建期产出的 /archive-index.json，取最新一年 */
+    (function () {
+      var heat = document.getElementById('sbMonthHeat');
+      if (!heat) return;
+      fetch('/archive-index.json', { credentials: 'same-origin' })
+        .then(function (r) { return r.json(); })
+        .then(function (map) {
+          var years = Object.keys(map).sort().reverse();
+          if (!years.length) return;
+          var months = map[years[0]];
+          var max = 1;
+          Object.keys(months).forEach(function (m) { if (months[m] > max) max = months[m]; });
+          Array.prototype.forEach.call(heat.querySelectorAll('.sb-heat-node'), function (bar) {
+            var m = bar.getAttribute('data-mm');
+            var n = months[m] || 0;
+            bar.style.setProperty('--n', (max ? n / max : 0).toFixed(2));
+            bar.title = m + ' 月 · ' + n + ' 篇';
+            if (n === max) bar.classList.add('is-peak');
+          });
+        })
+        .catch(function () {});
+    })();
+  </script>
+
+  <script>
+    /* 侧栏终端：空闲时逐字吐站点索引日志；输入关键词回车就当场搜本站文章。
+       页面不可见 / 输入框聚焦时暂停，避免后台白跑定时器 */
+    (function () {
+      var term = document.getElementById('sbTerm');
+      var body = document.getElementById('sbTermBody');
+      var input = document.getElementById('sbTermInput');
+      var flagEl = document.getElementById('sbTermFlag');
+      /* 状态标已从 UI 移除，留一个空壳兜底，避免旧逻辑报错 */
+      var flag = flagEl || {
+        textContent: '',
+        classList: { add: function () {}, remove: function () {} }
+      };
+      if (!term || !body || !input) return;
+
+      var total = term.getAttribute('data-total') || '0';
+      var tagTotal = term.getAttribute('data-tags') || '0';
+      var catTotal = term.getAttribute('data-cats') || '0';
+      var firstYear = term.getAttribute('data-first') || '';
+      var latestYear = term.getAttribute('data-latest-year') || '';
+      var latestTitle = term.getAttribute('data-latest-title') || '';
+      var topLine = term.getAttribute('data-top') || '';
+
+      var busy = false;
+      var paused = false;
+      var mode = 'idle';    /* idle = 待命吐日志, search = 停着搜索结果 */
+      var seqTimer = null;
+      var gen = 0;          /* 代际号：递增即废弃所有在途的打字/循环 */
+      var idx = null;
+
+      function esc(s) {
+        return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) {
+          return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
+        });
+      }
+
+      function trim() {
+        /* 不清屏：只从顶部淘汰已经滚出视口的旧行，形成上淡出、下挤入的流水 */
+        while (body.children.length > 64) body.removeChild(body.firstChild);
+      }
+
+      function toBottom() {
+        body.scrollTop = body.scrollHeight;
+      }
+
+      function push(html, cls) {
+        var div = document.createElement('div');
+        if (cls) div.className = cls;
+        div.innerHTML = html;
+        body.appendChild(div);
+        trim();
+        toBottom();
+        return div;
+      }
+
+      function typeLine(text, cls, done) {
+        var div = document.createElement('div');
+        if (cls) div.className = cls;
+        body.appendChild(div);
+        trim();
+        var token = gen;
+        if (paused) {
+          div.textContent = text;
+          if (done) done();
+          return;
+        }
+        var i = 0;
+        (function tick() {
+          if (token !== gen) return;   /* 已开始搜索/重置：立刻停止吐字，避免覆盖结果 */
+          if (paused) { div.textContent = text; if (done) done(); return; }
+          div.textContent = text.slice(0, i);
+          i++;
+          toBottom();
+          if (i <= text.length) setTimeout(tick, 26);
+          else if (done) done();
+        })();
+      }
+
+      /* 待命流水只吐单行运维命令与单行输出（纯 ASCII），中文只出现在搜索结果里 */
+      var script = [
+        ['root: docker ps -a', 't-cmd'],
+        ['  CONTAINER  nginx  Up 3h  :8080', 't-dim'],
+        ['root: docker start redis', 't-cmd'],
+        ['  redis  started  pid 802  uptime 0s', 't-dim'],
+        ['root: systemctl status nginx', 't-cmd'],
+        ['  active (running)  since 09:12  pid 812', 't-dim'],
+        ['root: tail -f /var/log/app.log', 't-cmd'],
+        ['  [info] 1348 routes mounted in 812ms', 't-dim'],
+        ['root: redis-cli ping', 't-cmd'],
+        ['  PONG  latency 0.28ms  p99 0.9ms', 't-dim'],
+        ['root: netstat -tulpn | grep 8080', 't-cmd'],
+        ['  tcp6  LISTEN  java  8080', 't-dim'],
+        ['root: df -h', 't-cmd'],
+        ['  /dev/sda1  40G  18G  22G  45%  /', 't-dim'],
+        ['root: uptime', 't-cmd'],
+        ['  up 9 days  load 0.12 0.08 0.05', 't-dim']
+      ];
+
+      function setIdle() {
+        busy = false;
+        flag.textContent = 'IDLE';
+        flag.classList.remove('is-busy');
+      }
+
+      function runIdle() {
+        gen++;
+        var token = gen;
+        var i = 0;
+        function next() {
+          if (token !== gen) return;
+          if (busy) { seqTimer = setTimeout(next, 900); return; }
+          if (i >= script.length) {
+            /* 一轮吐完不重置、不清屏：接着从头再来一遍，旧行由 trim 从顶部挤掉 */
+            i = 0;
+            seqTimer = setTimeout(next, 900);
+            return;
+          }
+          var item = script[i++];
+          typeLine(item[0], item[1], function () {
+            if (token !== gen) return;
+            seqTimer = setTimeout(next, 260);
+          });
+        }
+        next();
+      }
+
+      function loadIndex(cb) {
+        if (idx) { cb(idx); return; }
+        fetch('/tag-index.json', { credentials: 'same-origin' })
+          .then(function (r) { return r.json(); })
+          .then(function (json) { idx = json || {}; cb(idx); })
+          .catch(function () { cb(null); });
+      }
+
+      /* ---- 搜索完成提示音：WebAudio 现场合成两音，不加载任何音频文件 ----
+         浏览器要求 AudioContext 在用户手势里创建/恢复，所以在回车与点击
+         搜索键时会先 ensureAudio() 预热一次，异步回调里直接 beep() */
+      var actx = null;
+      function ensureAudio() {
+        try {
+          var AC = window.AudioContext || window.webkitAudioContext;
+          if (!AC) return null;
+          if (!actx) actx = new AC();
+          if (actx.state === 'suspended') actx.resume();
+          return actx;
+        } catch (e) { return null; }
+      }
+      function beep(freqs, gain) {
+        var ac = ensureAudio();
+        if (!ac || ac.state !== 'running') return;
+        var t0 = ac.currentTime + 0.01;
+        freqs.forEach(function (f, i) {
+          var o = ac.createOscillator();
+          var g = ac.createGain();
+          var t = t0 + i * 0.085;
+          o.type = 'triangle';
+          o.frequency.setValueAtTime(f, t);
+          g.gain.setValueAtTime(0.0001, t);
+          g.gain.exponentialRampToValueAtTime(gain || 0.05, t + 0.012);
+          g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
+          o.connect(g);
+          g.connect(ac.destination);
+          o.start(t);
+          o.stop(t + 0.18);
+        });
+      }
+
+      /* 命中排序：同系列按标题编号升序（01 → 02 → …），无编号的沉到最后。
+         终端紧凑列表与右栏清单共用这一份顺序，索引 / 手记两页表现一致。 */
+      function hitGroup(title, url) {
+        /* 优先认 slug 里的 -NN-（hadoop-06-version-lines），标题里的 3.5 之类不会干扰 */
+        var slug = String(url || '').replace(/[?#].*$/, '').replace(/\/+$/, '').split('/').pop() || '';
+        var m = /^(.*?)-(\d{1,3})-/.exec(slug);
+        if (m) return { key: m[1].toLowerCase(), no: parseInt(m[2], 10) };
+        m = /^(.*?)-(\d{1,3})$/.exec(slug);
+        if (m) return { key: m[1].toLowerCase(), no: parseInt(m[2], 10) };
+        /* 退化：标题里的编号 */
+        m = /^(.*?)(\d{1,3})(?!.*\d)/.exec(String(title || ''));
+        if (!m) return null;
+        return { key: m[1].replace(/[\s\-_.:：·]+$/, '').toLowerCase(), no: parseInt(m[2], 10) };
+      }
+      function sortHits(list) {
+        var order = {}, seq = 0;
+        list.forEach(function (h) {
+          var g = hitGroup(h.t, h.u);
+          if (g) {
+            if (!(g.key in order)) order[g.key] = seq++;
+            h.__g = order[g.key];
+          } else {
+            h.__g = null;
+          }
+          h.__n = g ? g.no : 0;
+        });
+        return list.slice().sort(function (a, b) {
+          if (a.__g === null && b.__g === null) return 0;
+          if (a.__g === null) return 1;
+          if (b.__g === null) return -1;
+          if (a.__g !== b.__g) return a.__g - b.__g;
+          return a.__n - b.__n;
+        });
+      }
+
+      function doSearch(q) {
+        /* 无论从哪个入口进来（含页内阅读器打开的文章 / 秘境主人等无结果容器的页面），
+           搜索都回到索引页的展示方式：关掉阅读器，结果铺到右栏 */
+        if (window.StarmapReader && window.StarmapReader.isOpen && window.StarmapReader.isOpen()) {
+          try { window.StarmapReader.close(); } catch (e) {}
+        }
+        var readingMain = document.querySelector('.starmap-main.is-reading');
+        if (readingMain) readingMain.classList.remove('is-reading');
+        var canPaint = !!(document.getElementById('feedBody') || document.getElementById('archFeedBody'));
+        if (!canPaint) {
+          location.href = '/categories/?q=' + encodeURIComponent(q);
+          return;
+        }
+        gen++;                        /* 掐断在途的待命打字与旧循环 */
+        busy = true;
+        mode = 'search';
+        clearTimeout(seqTimer);
+        body.innerHTML = '';
+        flag.textContent = 'RUN';
+        flag.classList.add('is-busy');
+        push('root: find "' + esc(q) + '"', 't-cmd');
+        var token = gen;
+
+        loadIndex(function (map) {
+          if (token !== gen) return;
+          if (!map) {
+            push('<span class="t-err">index offline · /tag-index.json 不可用</span>');
+            resetHint();
+            setIdle();
+            return;
+          }
+          var low = q.toLowerCase();
+          var seen = {};
+          var hits = [];
+          Object.keys(map).forEach(function (tagName) {
+            var tagHit = tagName.toLowerCase().indexOf(low) >= 0;
+            (map[tagName] || []).forEach(function (p) {
+              if (seen[p.u]) return;
+              if (tagHit || String(p.t).toLowerCase().indexOf(low) >= 0) {
+                seen[p.u] = 1;
+                hits.push({ t: p.t, u: p.u, d: p.d, tag: tagName });
+              }
+            });
+          });
+          if (!hits.length) {
+            push('<span class="t-err">0 hits · 换个词试试，如 redis / netty / jvm</span>');
+            beep([420], 0.04);           /* 未命中：单声低音，跟命中区分开 */
+            resetHint();
+            setIdle();
+            flag.textContent = 'MISS';
+            return;
+          }
+          /* 命中清单直接铺到右栏数据流；终端里同时给一份紧凑列表 */
+          hits = sortHits(hits);
+          var toFeed = (window.StarmapTagSwap && window.StarmapTagSwap.openList)
+            ? window.StarmapTagSwap.openList('搜索 · ' + q, hits.slice(0, 80))
+            : false;
+          beep([880, 1320], 0.05);
+          var listHtml = '<div class="t-hit-list">';
+          hits.slice(0, 5).forEach(function (h, i) {
+            listHtml += '<a class="t-hit-list-item" data-swap-item="1" href="' + esc(h.u) + '">' +
+              '<span class="t-hit-list-idx">' + (i + 1) + '</span>' +
+              '<span class="t-hit-list-title tagswap-title">' + esc(h.t) + '</span>' +
+              '<span class="t-hit-list-date tagswap-date">' + esc(h.d) + '</span>' +
+              '</a>';
+          });
+          listHtml += '</div>';
+          push(listHtml);
+          /* 命中提示放在列表后面，读完列表再看统计 */
+          push('<span class="t-hit t-cue">hits ' + hits.length + ' 条</span>' +
+            (toFeed ? '<span class="t-dim t-cue"> · 内容详情右栏已展开</span>' : ''));
+          resetHint();
+          setIdle();                    /* 结果留在屏上，不自动恢复打字 */
+          flag.textContent = hits.length + ' HITS';
+        });
+      }
+
+      /* 结果态固定一行「回到待命」按钮：不用记 Esc、焦点丢了也能点 */
+      function resetHint() {
+        push('<button type="button" class="t-reset-btn" data-term-reset>⟲ 回到待命</button>' +
+          '<span class="t-dim"> 或按 Esc · 改词再回车继续搜</span>');
+      }
+
+      function resetTerm() {
+        gen++;
+        busy = false;
+        mode = 'idle';
+        clearTimeout(seqTimer);
+        body.innerHTML = '';
+        input.value = '';
+        setIdle();
+        runIdle();
+      }
+
+      function submit() {
+        var q = (input.value || '').trim();
+        if (!q) {
+          body.innerHTML = '';
+          push('<span class="t-dim">用法：输入关键词后回车，例如 redis / netty / jvm</span>');
+          return;
+        }
+        input.value = '';
+        doSearch(q);
+      }
+
+      input.addEventListener('focus', function () { paused = true; });
+      input.addEventListener('blur', function () {
+        paused = document.hidden;
+      });
+      input.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape') { resetTerm(); input.blur(); return; }
+        if (e.key !== 'Enter' || e.isComposing) return;  /* 输入法选词的回车不触发搜索 */
+        ensureAudio();                                   /* 手势里预热，提示音才允许出声 */
+        submit();
+      });
+
+      /* 光标跟着文字末尾走（绝对定位），右侧按钮位置固定不动 */
+      var meas = document.createElement('span');
+      meas.className = 'sb-term-measure';
+      meas.setAttribute('aria-hidden', 'true');
+      term.appendChild(meas);
+      var caretEl = term.querySelector('.sb-term-caret');
+      var leadEl = term.querySelector('.sb-term-lead');
+      function placeCaret() {
+        if (!caretEl || !leadEl) return;
+        meas.textContent = input.value || input.placeholder || '';
+        var x = 13 + leadEl.offsetWidth + 6 + meas.offsetWidth + 1;
+        var limit = input.offsetLeft + input.clientWidth - 8;
+        caretEl.style.left = Math.max(20, Math.min(x, limit)) + 'px';
+      }
+      input.addEventListener('input', placeCaret);
+      window.addEventListener('resize', placeCaret);
+      placeCaret();
+      /* 可见的搜索按钮：输入法状态、手机键盘、鼠标党都能点 */
+      var go = document.getElementById('sbTermGo');
+      if (go) {
+        go.addEventListener('click', function () {
+          ensureAudio();
+          input.focus();
+          submit();
+        });
+      }
+
+      /* 三个回到待命的入口：标题栏 ⟲ / 结果里的按钮 / 全局 Esc */
+      var resetBtn = document.getElementById('sbTermReset');
+      if (resetBtn) resetBtn.addEventListener('click', resetTerm);
+
+      /* 标题栏 ⌕：直接聚焦搜索框 */
+      var searchBtn = document.getElementById('sbTermSearch');
+      if (searchBtn) {
+        searchBtn.addEventListener('click', function () {
+          input.focus();
+          input.select();
+        });
+      }
+
+      body.addEventListener('click', function (e) {
+        if (e.target.closest && e.target.closest('[data-term-reset]')) resetTerm();
+      });
+
+      document.addEventListener('keydown', function (e) {
+        if (e.key !== 'Escape' || mode !== 'search') return;
+        /* 阅读器开着时 Esc 该关阅读器，不抢 */
+        if (window.StarmapReader && window.StarmapReader.isOpen && window.StarmapReader.isOpen()) return;
+        resetTerm();
+        if (document.activeElement === input) input.blur();
+      });
+
+      document.addEventListener('visibilitychange', function () {
+        paused = document.hidden;
+        if (paused && seqTimer) { clearTimeout(seqTimer); seqTimer = null; }
+        if (!paused && !busy && !seqTimer) runIdle();
+      });
+
+      /* 外部页跳过来的搜索词：/categories/?q=xxx 落地即自动执行一次，随后清掉参数 */
+      window.StarmapTermSearch = function (q) {
+        if (!q) return;
+        if (input) input.value = q;
+        placeCaret();
+        doSearch(q);
+      };
+      (function bootQuery() {
+        var q = '';
+        try { q = new URLSearchParams(location.search).get('q') || ''; } catch (e) { q = ''; }
+        if (!q) return;
+        try { history.replaceState(null, '', location.pathname + location.hash); } catch (e) {}
+        window.setTimeout(function () { window.StarmapTermSearch(q); }, 260);
+      })();
+
+      runIdle();
+    })();
+  </script>
+
+  <!-- ========== 星语传书（雷达区弹窗，与搜索面板同一套面板样式） ========== -->
+  <div class="search-panel dock-panel" id="contactModal" hidden>
+    <div class="sp-mask" data-dock-close></div>
+    <div class="sp-box" role="dialog" aria-modal="true" aria-label="星语传书">
+      <div class="sp-head">
+        <span class="sp-dot"></span>
+        <span class="sp-title">星语传书</span>
+        <span class="sp-title-sub">/ SIGNAL CHANNEL</span>
+        <span class="sp-meta">SYS.REPLY ≤ 48H</span>
+        <button class="sp-close" type="button" data-dock-close title="关闭">×</button>
+      </div>
+      <div class="sp-body dock-body">
+        <p class="dock-lead">写信给时空行者：文章里的错字、跑不通的 demo、想聊的一句技术，都可以从这里进来。信号收到，我会尽量回。</p>
+        <div class="dock-grid">
+          <div class="dock-list">
+            <a class="dock-row" href="https://wpa.qq.com/msgrd?v=3&amp;uin=372109355&amp;site=qq&amp;menu=yes"
+              target="_blank" rel="noopener">
+              <span class="dock-ico">企</span>
+              <span class="dock-k"><b>QQ</b><span>372109355</span></span>
+            </a>
+            <a class="dock-row" href="https://wu4yong.github.io" target="_blank" rel="noopener">
+              <span class="dock-ico">⌂</span>
+              <span class="dock-k"><b>站点主站</b><span>wu4yong.github.io</span></span>
+            </a>
+            <div class="dock-row dock-row-static">
+              <span class="dock-ico">✉</span>
+              <span class="dock-k"><b>电子邮箱</b><span>暂未公开 · 任何问题QQ留言</span></span>
+            </div>
+            <a class="dock-row" href="#" target="_blank" rel="noopener">
+              <span class="dock-ico">◈</span>
+              <span class="dock-k"><b>GitHub</b><span>暂未公开 · 任何问题QQ留言</span></span>
+            </a>
+            <a class="dock-row" href="#" target="_blank" rel="noopener">
+              <span class="dock-ico">◇</span>
+              <span class="dock-k"><b>Gitee</b><span>暂未公开 · 任何问题QQ留言</span></span>
+            </a>
+          </div>
+          <div class="dock-side">
+            <div class="dock-qr">
+              <em>WECHAT · 微信</em>
+              <img loading="lazy" decoding="async" src="/images/wechat-qr.jpg" alt="微信二维码">
+              <span class="dock-qr-tip">扫码添加，备注「来自时空秘境」</span>
+            </div>
+          </div>
+        </div>
+        <div class="dock-chips">
+          <span class="dock-chip">文章纠错</span>
+          <span class="dock-chip">Demo 答疑</span>
+          <span class="dock-chip">转载授权</span>
+          <span class="dock-chip">技术交流</span>
+          <span class="dock-chip">内推 / 合作</span>
+        </div>
+        <p class="dock-note">无正文的「在吗」容易被当作信号干扰滤掉，直接把问题写清楚，回信会快很多。</p>
+      </div>
+      <!-- 开合转场层：百叶窗 / 电影幕布 / 淡入，由 source/js/theme/base/sidebar.js 轮换播放 -->
+      <div class="dock-fx" aria-hidden="true">
+        <div class="dock-fx-slats"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+        <div class="dock-fx-curtain"><span class="top"></span><span class="bottom"></span></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========== 全局搜索面板 ==========
+       索引来自构建期生成的 /search.json（hexo-generator-searchdb），随文章新增自动更新；
+       打开时由 source/js/theme/base/sidebar.js 把整块挪进 Radar 中间区（无雷达的页面退化为居中浮层） -->
+  <div class="search-panel" id="searchPanel" hidden>
+    <div class="sp-mask" id="searchMask"></div>
+    <div class="sp-box" role="dialog" aria-modal="true" aria-label="全文搜索">
+      <div class="sp-head">
+        <span class="sp-dot"></span>
+        <span class="sp-title">全文搜索</span>
+        <span class="sp-title-sub">/ GLOBAL SEARCH</span>
+        <span class="sp-meta" id="spMeta"></span>
+        <button class="sp-close" id="searchPanelClose" type="button" title="关闭搜索">×</button>
+      </div>
+      <div class="sp-body" id="spBody">
+        <div class="sp-loading" id="spLoading">正在扫描星图索引…</div>
+        <ul class="sp-list" id="spList"></ul>
+        <!-- 无结果：内容走丢 → 慢速落 404 -->
+        <div class="sp-empty" id="spEmpty" hidden>
+          <div class="sp-drift-wrap">
+            <span class="sp-trail"></span>
+            <span class="sp-drift"></span>
+            <span class="sp-lost">SIGNAL LOST · 信号已丢失</span>
+          </div>
+          <div class="sp-404"><span>4</span><span>0</span><span>4</span></div>
+          <p class="sp-empty-main">内容走丢在星海里了</p>
+          <p class="sp-empty-tip">换个关键词，或去〈星迹索引 / 星图手记〉里慢慢逛</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========== 星芒赠礼（雷达区弹窗，收款码图片沿用原图不改） ========== -->
+  <div class="search-panel dock-panel" id="donateModal" hidden>
+    <div class="sp-mask" data-dock-close></div>
+    <div class="sp-box" role="dialog" aria-modal="true" aria-label="星芒赠礼">
+      <div class="sp-head">
+        <span class="sp-dot"></span>
+        <span class="sp-title">星芒赠礼</span>
+        <span class="sp-title-sub">/ STAR OFFERING</span>
+        <span class="sp-meta">THANKS FOR THE LIGHT</span>
+        <button class="sp-close" type="button" data-dock-close title="关闭">×</button>
+      </div>
+      <div class="sp-body dock-body">
+        <div class="dock-thanks">
+          <p>这片星空是工作闲暇时光一个个凌晨攒出来的：一篇文章、一次复盘、一个修不完的 bug。</p>
+          <p>如果你在这里找到了能用的东西，愿意赏一杯凌晨三点的咖啡 —— 这份心意我会记很久。</p>
+          <p>不打赏也完全没关系：所有文章永久免费，愿你我在各自的轨道上都跑得稳一点。</p>
+        </div>
+        <div class="dock-donate">
+          <div class="dock-hero">
+            <div class="dock-hero-pic">
+              <span class="dock-hero-halo" aria-hidden="true"></span>
+              <span class="dock-hero-ring dock-hero-ring-a" aria-hidden="true"></span>
+              <span class="dock-hero-ring dock-hero-ring-b" aria-hidden="true"></span>
+              <img loading="lazy" decoding="async" src="/images/donate-boy.jpg" alt="感谢支持">
+            </div>
+            <em>THANKS FOR THE LIGHT</em>
+            <span class="dock-hero-tip">愿每一次凌晨，都有人替你留一盏灯</span>
+          </div>
+          <div class="dock-pay">
+            <div class="dock-qr dock-qr-row">
+              <img loading="lazy" decoding="async" src="/images/alipay-qr.jpg" alt="支付宝收款码">
+              <div class="dock-qr-txt">
+                <b>支付宝 · 星途赞赏</b>
+                <span>请我喝一杯凌晨三点的咖啡</span>
+              </div>
+            </div>
+            <div class="dock-qr dock-qr-row">
+              <img loading="lazy" decoding="async" src="/images/wechat-pay-qr.jpg" alt="微信收款码">
+              <div class="dock-qr-txt">
+                <b>微信 · 星河致谢</b>
+                <span>金额随意，心意已经收到</span>
+              </div>
+            </div>
+          </div>
+        </div>        <div class="dock-chips">
+          <span class="dock-chip">域名与服务器</span>
+          <span class="dock-chip">图床与备份</span>
+          <span class="dock-chip">一本技术书</span>
+          <span class="dock-chip">深夜的一杯咖啡</span>
+        </div>
+        <p class="dock-note">赠礼纯属心意，不产生任何付费内容或额外承诺；扫码前请确认收款人，小心仿冒。</p>
+      </div>
+      <!-- 开合转场层：百叶窗 / 电影幕布 / 淡入，由 source/js/theme/base/sidebar.js 轮换播放 -->
+      <div class="dock-fx" aria-hidden="true">
+        <div class="dock-fx-slats"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+        <div class="dock-fx-curtain"><span class="top"></span><span class="bottom"></span></div>
+      </div>
+    </div>
+  </div>
+
+
+<script src="/js/theme/starmap/blinds.js?v=mxh917s2"></script>
+</aside>
+<!-- 引入侧边栏交互脚本：外链（源文件 themes/butterfly/source/js/theme/base/sidebar.js） -->
+<script src="/js/theme/base/sidebar.js"></script>
+<script src="/js/theme/base/sb-track.js?v=mxh917s2"></script>
+
+
+    
+    <button id="sidebarToggle" class="sidebar-toggle" title="隐藏侧栏"></button>
+
+    <main class="main-content">
+      <div class="article-card">
+        <!-- 返回按钮：按来源回到星图手记 / 星迹索引，默认回星图手记。
+             放在卡片内部第一行、靠右对齐，不再固定悬浮，避免与卡片边框/滚动条重叠 -->
+        <a class="article-back" id="articleBack" href="/archives/">← 返回星图手记</a>
+        <h1 class="article-title">apply-02-同步异步与缓存一致性：要不要等结果</h1>
+        <div class="article-meta">📅 2018-01-06</div>
+        <div class="article-content"><div class="essay-banner essay-concurrency"></div>
+
+<h1 id="02-同步异步与缓存一致性：要不要等结果"><a href="#02-同步异步与缓存一致性：要不要等结果" class="headerlink" title="02 同步异步与缓存一致性：要不要等结果"></a>02 同步异步与缓存一致性：要不要等结果</h1><p>「用同步还是异步」这个问题，落在代码上其实只有一句话：<strong>调用方拿不拿得到、需不需要立刻拿到那个结果。</strong></p>
+<p>拿得到但不必等，就是异步；必须等，就是同步。本篇把这两种情况各自的所有写法摊开，并用一个真实场景（读一个 4MB 的 mp4）标出每种写法的耗时位置。第二半讲缓存：更新缓存与更新数据库谁先谁后，四种顺序里没有一种绝对安全，这一节把「脏数据能活多久」讲清楚。</p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/java/concurrency/apply-02-cache-order.webp" alt="缓存更新顺序：两种写法，各有一个坏时序"></p>
+<p><em>先清缓存会留下「旧值被写回缓存」的窗口；先更新数据库会留下「两步之间读到旧值」的窗口｜依据讲义第 17–18 页时序描述重绘</em></p>
+
+<div class="ver-note"><p><strong>版本口径说明</strong></p>
+<ul>
+<li><code>CompletableFuture</code> 的默认执行器是 <code>ForkJoinPool.commonPool()</code>，其并行度为 <code>CPU 核数 - 1</code>；Java 9 起 <code>commonPool</code> 支持自定义并行度，本文按 JDK 8&#x2F;17 的默认行为描述。</li>
+<li><code>SynchronousQueue</code> 没有容量，<code>put</code> 必须有消费者在 <code>take</code> 才能完成配对。</li>
+<li>缓存一致性那一节的结论与 JDK 版本无关，属架构问题。</li>
+</ul>
+</div>
+
+
+<h2 id="一、这一讲要达到什么"><a href="#一、这一讲要达到什么" class="headerlink" title="一、这一讲要达到什么"></a>一、这一讲要达到什么</h2><ol>
+<li>列出「需要等结果」的六种写法，并说清各自的缺点；</li>
+<li>列出「不需要等结果」的三种写法，知道 <code>runAsync</code> 与 <code>execute</code> 的差别；</li>
+<li>讲清缓存更新四种顺序各自的坏时序，以及为什么不能只靠顺序解决；</li>
+<li>用读写锁写出一个按需加载缓存，并列出它的六条缺口；</li>
+<li>判断什么时候该上分布式缓存&#x2F;消息队列，而不是继续在单机上优化锁。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><ul>
+<li><code>Thread.join</code>、<code>FutureTask</code>、<code>ExecutorService.submit</code> 的用法；</li>
+<li><code>CompletableFuture.supplyAsync</code> &#x2F; <code>thenAcceptAsync</code>；</li>
+<li><code>ReentrantReadWriteLock</code> 的读写互斥与降级限制（不能从读锁升级为写锁）；</li>
+<li>缓存与数据库的基本读写路径。</li>
+</ul>
+<h2 id="三、同步：需要等结果的六种写法"><a href="#三、同步：需要等结果的六种写法" class="headerlink" title="三、同步：需要等结果的六种写法"></a>三、同步：需要等结果的六种写法</h2><h3 id="1-join（同步）"><a href="#1-join（同步）" class="headerlink" title="1. join（同步）"></a>1. join（同步）</h3><pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">static</span> <span class="token keyword">int</span> result <span class="token operator">=</span> <span class="token number">0</span><span class="token punctuation">;</span>
+
+<span class="token keyword">private</span> <span class="token keyword">static</span> <span class="token keyword">void</span> <span class="token function">test1</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token keyword">throws</span> <span class="token class-name">InterruptedException</span> <span class="token punctuation">&#123;</span>
+    log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"开始"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token class-name">Thread</span> t1 <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">Thread</span><span class="token punctuation">(</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">-></span> <span class="token punctuation">&#123;</span>
+        log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"开始"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token function">sleep</span><span class="token punctuation">(</span><span class="token number">1</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"结束"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        result <span class="token operator">=</span> <span class="token number">10</span><span class="token punctuation">;</span>
+    <span class="token punctuation">&#125;</span><span class="token punctuation">,</span> <span class="token string">"t1"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    t1<span class="token punctuation">.</span><span class="token function">start</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    t1<span class="token punctuation">.</span><span class="token function">join</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"结果为:&#123;&#125;"</span><span class="token punctuation">,</span> result<span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-text" data-language="text"><code class="language-text">20:30:40.453 [main] c.TestJoin - 开始
+20:30:40.541 [Thread-0] c.TestJoin - 开始
+20:30:41.543 [Thread-0] c.TestJoin - 结束
+20:30:41.551 [main] c.TestJoin - 结果为:10<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>评价两条：<strong>需要外部共享变量</strong>（<code>static int result</code>），不符合面向对象封装；<strong>必须等线程结束</strong>，不能配合线程池使用（线程池里的线程不会结束）。</p>
+<h3 id="2-FutureTask（同步）"><a href="#2-FutureTask（同步）" class="headerlink" title="2. FutureTask（同步）"></a>2. FutureTask（同步）</h3><pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">private</span> <span class="token keyword">static</span> <span class="token keyword">void</span> <span class="token function">test2</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token keyword">throws</span> <span class="token class-name">ExecutionException</span><span class="token punctuation">,</span> <span class="token class-name">InterruptedException</span> <span class="token punctuation">&#123;</span>
+    log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"开始"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token class-name">FutureTask</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token class-name">Integer</span><span class="token punctuation">></span></span> result <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">FutureTask</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token punctuation">></span></span><span class="token punctuation">(</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">-></span> <span class="token punctuation">&#123;</span>
+        log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"开始"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token function">sleep</span><span class="token punctuation">(</span><span class="token number">1</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"结束"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token keyword">return</span> <span class="token number">10</span><span class="token punctuation">;</span>
+    <span class="token punctuation">&#125;</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token keyword">new</span> <span class="token class-name">Thread</span><span class="token punctuation">(</span>result<span class="token punctuation">,</span> <span class="token string">"t1"</span><span class="token punctuation">)</span><span class="token punctuation">.</span><span class="token function">start</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"结果为:&#123;&#125;"</span><span class="token punctuation">,</span> result<span class="token punctuation">.</span><span class="token function">get</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-text" data-language="text"><code class="language-text">10:11:57.880 c.TestSync [main] - 开始
+10:11:57.942 c.TestSync [t1] - 开始
+10:11:58.943 c.TestSync [t1] - 结束
+10:11:58.943 c.TestSync [main] - 结果为:10<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>评价：<strong>规避了 <code>join</code> 的两个缺点</strong>——结果由 <code>FutureTask</code> 自己持有，不需要外部变量；可以配合线程池使用（下一段就换成了 <code>submit</code>）。</p>
+<h3 id="3-线程池-submit（同步）"><a href="#3-线程池-submit（同步）" class="headerlink" title="3. 线程池 submit（同步）"></a>3. 线程池 submit（同步）</h3><pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">private</span> <span class="token keyword">static</span> <span class="token keyword">void</span> <span class="token function">test3</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token keyword">throws</span> <span class="token class-name">ExecutionException</span><span class="token punctuation">,</span> <span class="token class-name">InterruptedException</span> <span class="token punctuation">&#123;</span>
+    <span class="token class-name">ExecutorService</span> service <span class="token operator">=</span> <span class="token class-name">Executors</span><span class="token punctuation">.</span><span class="token function">newFixedThreadPool</span><span class="token punctuation">(</span><span class="token number">1</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"开始"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token class-name">Future</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token class-name">Integer</span><span class="token punctuation">></span></span> result <span class="token operator">=</span> service<span class="token punctuation">.</span><span class="token function">submit</span><span class="token punctuation">(</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">-></span> <span class="token punctuation">&#123;</span>
+        log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"开始"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token function">sleep</span><span class="token punctuation">(</span><span class="token number">1</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"结束"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token keyword">return</span> <span class="token number">10</span><span class="token punctuation">;</span>
+    <span class="token punctuation">&#125;</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"结果为:&#123;&#125;, result 的类型:&#123;&#125;"</span><span class="token punctuation">,</span> result<span class="token punctuation">.</span><span class="token function">get</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">,</span> result<span class="token punctuation">.</span><span class="token function">getClass</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    service<span class="token punctuation">.</span><span class="token function">shutdown</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-text" data-language="text"><code class="language-text">10:17:40.090 c.TestSync [main] - 开始
+10:17:40.150 c.TestSync [pool-1-thread-1] - 开始
+10:17:41.151 c.TestSync [pool-1-thread-1] - 结束
+10:17:41.151 c.TestSync [main] - 结果为:10, result 的类型:class java.util.concurrent.FutureTask<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>评价：<strong>仍然是 main 线程接收结果</strong>，<code>get()</code> 让调用线程同步等待；<code>result.getClass()</code> 打印出来是 <code>FutureTask</code>，因为 <code>submit</code> 内部就是把 <code>Callable</code> 包成 <code>FutureTask</code>。</p>
+<h3 id="4-自定义实现（同步）"><a href="#4-自定义实现（同步）" class="headerlink" title="4. 自定义实现（同步）"></a>4. 自定义实现（同步）</h3><p>就是模式篇的保护性暂停：自己写一个 <code>GuardedObject</code>，<code>get()</code> 里 <code>while</code> 等到结果不为空。好处是能顺手加上超时与「多任务按 id 取」，代价是要自己处理等待与唤醒。</p>
+<h3 id="5-CompletableFuture（异步）"><a href="#5-CompletableFuture（异步）" class="headerlink" title="5. CompletableFuture（异步）"></a>5. CompletableFuture（异步）</h3><pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">private</span> <span class="token keyword">static</span> <span class="token keyword">void</span> <span class="token function">test4</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+    <span class="token comment">// 进行计算的线程池</span>
+    <span class="token class-name">ExecutorService</span> computeService <span class="token operator">=</span> <span class="token class-name">Executors</span><span class="token punctuation">.</span><span class="token function">newFixedThreadPool</span><span class="token punctuation">(</span><span class="token number">1</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token comment">// 接收结果的线程池</span>
+    <span class="token class-name">ExecutorService</span> resultService <span class="token operator">=</span> <span class="token class-name">Executors</span><span class="token punctuation">.</span><span class="token function">newFixedThreadPool</span><span class="token punctuation">(</span><span class="token number">1</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"开始"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token class-name">CompletableFuture</span><span class="token punctuation">.</span><span class="token function">supplyAsync</span><span class="token punctuation">(</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">-></span> <span class="token punctuation">&#123;</span>
+        log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"开始"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token function">sleep</span><span class="token punctuation">(</span><span class="token number">1</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"结束"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token keyword">return</span> <span class="token number">10</span><span class="token punctuation">;</span>
+    <span class="token punctuation">&#125;</span><span class="token punctuation">,</span> computeService<span class="token punctuation">)</span><span class="token punctuation">.</span><span class="token function">thenAcceptAsync</span><span class="token punctuation">(</span><span class="token punctuation">(</span>result<span class="token punctuation">)</span> <span class="token operator">-></span> <span class="token punctuation">&#123;</span>
+        log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"结果为:&#123;&#125;"</span><span class="token punctuation">,</span> result<span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token punctuation">&#125;</span><span class="token punctuation">,</span> resultService<span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-text" data-language="text"><code class="language-text">10:36:28.114 c.TestSync [main] - 开始
+10:36:28.164 c.TestSync [pool-1-thread-1] - 开始
+10:36:29.165 c.TestSync [pool-1-thread-1] - 结束
+10:36:29.165 c.TestSync [pool-2-thread-1] - 结果为:10<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>三条评价值得记住：</p>
+<ul>
+<li><strong>可以让调用线程异步处理结果</strong>——main 打印完「开始」就走了，结果由 <code>pool-2-thread-1</code> 处理；「同步」体现在<strong>池 2 的那个线程</strong>去等池 1 的结果；</li>
+<li><strong>可以方便地分离不同职责的线程池</strong>：计算一个池、结果处理一个池，互不挤占；</li>
+<li><strong>以任务为中心，而不是以线程为中心</strong>：你描述的是「算完以后做什么」，不是「起哪个线程等」。</li>
+</ul>
+<h3 id="6-BlockingQueue（异步）"><a href="#6-BlockingQueue（异步）" class="headerlink" title="6. BlockingQueue（异步）"></a>6. BlockingQueue（异步）</h3><pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">private</span> <span class="token keyword">static</span> <span class="token keyword">void</span> <span class="token function">test6</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+    <span class="token class-name">ExecutorService</span> consumer <span class="token operator">=</span> <span class="token class-name">Executors</span><span class="token punctuation">.</span><span class="token function">newFixedThreadPool</span><span class="token punctuation">(</span><span class="token number">1</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token class-name">ExecutorService</span> producer <span class="token operator">=</span> <span class="token class-name">Executors</span><span class="token punctuation">.</span><span class="token function">newFixedThreadPool</span><span class="token punctuation">(</span><span class="token number">1</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token class-name">BlockingQueue</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token class-name">Integer</span><span class="token punctuation">></span></span> queue <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">SynchronousQueue</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token punctuation">></span></span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"开始"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    producer<span class="token punctuation">.</span><span class="token function">submit</span><span class="token punctuation">(</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">-></span> <span class="token punctuation">&#123;</span>
+        log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"开始"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token function">sleep</span><span class="token punctuation">(</span><span class="token number">1</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"结束"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token keyword">try</span> <span class="token punctuation">&#123;</span>
+            queue<span class="token punctuation">.</span><span class="token function">put</span><span class="token punctuation">(</span><span class="token number">10</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token punctuation">&#125;</span> <span class="token keyword">catch</span> <span class="token punctuation">(</span><span class="token class-name">InterruptedException</span> e<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+            e<span class="token punctuation">.</span><span class="token function">printStackTrace</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token punctuation">&#125;</span>
+    <span class="token punctuation">&#125;</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    consumer<span class="token punctuation">.</span><span class="token function">submit</span><span class="token punctuation">(</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">-></span> <span class="token punctuation">&#123;</span>
+        <span class="token keyword">try</span> <span class="token punctuation">&#123;</span>
+            <span class="token class-name">Integer</span> result <span class="token operator">=</span> queue<span class="token punctuation">.</span><span class="token function">take</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+            log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"结果为:&#123;&#125;"</span><span class="token punctuation">,</span> result<span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token punctuation">&#125;</span> <span class="token keyword">catch</span> <span class="token punctuation">(</span><span class="token class-name">InterruptedException</span> e<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+            e<span class="token punctuation">.</span><span class="token function">printStackTrace</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token punctuation">&#125;</span>
+    <span class="token punctuation">&#125;</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p><code>SynchronousQueue</code> 是无容量队列：<code>put</code> 必须等到有人 <code>take</code>，两者配对的瞬间完成交接。这就是模式篇生产者&#x2F;消费者的最小形态——<strong>发送方与接收方完全不知道对方是谁</strong>。</p>
+<h3 id="7-六种写法横向对比"><a href="#7-六种写法横向对比" class="headerlink" title="7. 六种写法横向对比"></a>7. 六种写法横向对比</h3><div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">写法</div><div class="grid-cell">结果载体</div><div class="grid-cell">能否配线程池</div><div class="grid-cell">谁在等</div><div class="grid-cell">适合</div></div><div class="grid-row"><div class="grid-cell">join</div><div class="grid-cell">外部共享变量</div><div class="grid-cell">否</div><div class="grid-cell">调用线程</div><div class="grid-cell">简单的两线程协同</div></div><div class="grid-row"><div class="grid-cell">FutureTask + Thread</div><div class="grid-cell">FutureTask 自身</div><div class="grid-cell">是</div><div class="grid-cell">调用线程</div><div class="grid-cell">一次性并行任务</div></div><div class="grid-row"><div class="grid-cell">线程池 submit</div><div class="grid-cell">Future</div><div class="grid-cell">是</div><div class="grid-cell">调用线程</div><div class="grid-cell">常规并行计算</div></div><div class="grid-row"><div class="grid-cell">保护性暂停</div><div class="grid-cell">自建 GuardedObject</div><div class="grid-cell">是</div><div class="grid-cell">调用线程</div><div class="grid-cell">需要超时 &#x2F; 多任务按 id 取</div></div><div class="grid-row"><div class="grid-cell">CompletableFuture</div><div class="grid-cell">回调</div><div class="grid-cell">是</div><div class="grid-cell"><strong>另一个池的线程</strong></div><div class="grid-cell">计算与结果处理职责分离</div></div><div class="grid-row"><div class="grid-cell">BlockingQueue</div><div class="grid-cell">队列元素</div><div class="grid-cell">是</div><div class="grid-cell">消费线程</div><div class="grid-cell">生产消费解耦</div></div></div>
+
+<h2 id="四、异步：不需要等结果"><a href="#四、异步：不需要等结果" class="headerlink" title="四、异步：不需要等结果"></a>四、异步：不需要等结果</h2><p>这里的场景是「发起一件耗时的活，我自己继续干别的」。讲义用读一个 4MB 的 mp4 来量化。</p>
+<h3 id="1-没有用线程：调用是同步的"><a href="#1-没有用线程：调用是同步的" class="headerlink" title="1. 没有用线程：调用是同步的"></a>1. 没有用线程：调用是同步的</h3><pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">public</span> <span class="token keyword">class</span> <span class="token class-name">Sync</span> <span class="token punctuation">&#123;</span>
+    <span class="token keyword">public</span> <span class="token keyword">static</span> <span class="token keyword">void</span> <span class="token function">main</span><span class="token punctuation">(</span><span class="token class-name">String</span><span class="token punctuation">[</span><span class="token punctuation">]</span> args<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+        <span class="token class-name">String</span> fullPath <span class="token operator">=</span> <span class="token string">"E:\\1.mp4"</span><span class="token punctuation">;</span>
+        <span class="token class-name">FileReader</span><span class="token punctuation">.</span><span class="token function">read</span><span class="token punctuation">(</span>fullPath<span class="token punctuation">)</span><span class="token punctuation">;</span>
+        log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"do other things ..."</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token punctuation">&#125;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-text" data-language="text"><code class="language-text">18:39:15 [main] c.FileReader - read [1.mp4] start ...
+18:39:19 [main] c.FileReader - read [1.mp4] end ... cost: 4090 ms
+18:39:19 [main] c.Sync - do other things ...<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<p><code>do other things</code> 被压到 4090ms 之后，主线程完全被占住。</p>
+<h3 id="2-普通线程"><a href="#2-普通线程" class="headerlink" title="2. 普通线程"></a>2. 普通线程</h3><pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">private</span> <span class="token keyword">static</span> <span class="token keyword">void</span> <span class="token function">test1</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+    <span class="token keyword">new</span> <span class="token class-name">Thread</span><span class="token punctuation">(</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">-></span> <span class="token class-name">FileReader</span><span class="token punctuation">.</span><span class="token function">read</span><span class="token punctuation">(</span><span class="token class-name">Constants</span><span class="token punctuation">.</span><span class="token constant">MP4_FULL_PATH</span><span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">.</span><span class="token function">start</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"do other things ..."</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-text" data-language="text"><code class="language-text">18:41:53 [main] c.Async - do other things ...
+18:41:53 [Thread-0] c.FileReader - read [1.mp4] start ...
+18:41:57 [Thread-0] c.FileReader - read [1.mp4] end ... cost: 4197 ms<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<p><code>do other things</code> 立刻打印，读文件在 <code>Thread-0</code> 上跑（这次 4197ms，比同步版略慢，属磁盘缓存差异）。</p>
+<h3 id="3-线程池"><a href="#3-线程池" class="headerlink" title="3. 线程池"></a>3. 线程池</h3><pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">private</span> <span class="token keyword">static</span> <span class="token keyword">void</span> <span class="token function">test2</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+    <span class="token class-name">ExecutorService</span> service <span class="token operator">=</span> <span class="token class-name">Executors</span><span class="token punctuation">.</span><span class="token function">newFixedThreadPool</span><span class="token punctuation">(</span><span class="token number">1</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    service<span class="token punctuation">.</span><span class="token function">execute</span><span class="token punctuation">(</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">-></span> <span class="token class-name">FileReader</span><span class="token punctuation">.</span><span class="token function">read</span><span class="token punctuation">(</span><span class="token class-name">Constants</span><span class="token punctuation">.</span><span class="token constant">MP4_FULL_PATH</span><span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"do other things ..."</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    service<span class="token punctuation">.</span><span class="token function">shutdown</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-text" data-language="text"><code class="language-text">11:03:31.245 [main] c.TestAsyc - do other things ...
+11:03:31.245 [pool-1-thread-1] c.FileReader - read [1.mp4] start ...
+11:03:33.479 [pool-1-thread-1] c.FileReader - read [1.mp4] end ... cost: 2235 ms<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<p>同一次读，2235ms——因为池里的线程是复用线程，且这次文件已进页缓存。<strong>注意 <code>execute</code> 不返回结果</strong>，这是它与 <code>submit</code> 的分界线。</p>
+<h3 id="4-CompletableFuture"><a href="#4-CompletableFuture" class="headerlink" title="4. CompletableFuture"></a>4. CompletableFuture</h3><pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">private</span> <span class="token keyword">static</span> <span class="token keyword">void</span> <span class="token function">test3</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token keyword">throws</span> <span class="token class-name">IOException</span> <span class="token punctuation">&#123;</span>
+    <span class="token class-name">CompletableFuture</span><span class="token punctuation">.</span><span class="token function">runAsync</span><span class="token punctuation">(</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">-></span> <span class="token class-name">FileReader</span><span class="token punctuation">.</span><span class="token function">read</span><span class="token punctuation">(</span><span class="token class-name">Constants</span><span class="token punctuation">.</span><span class="token constant">MP4_FULL_PATH</span><span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"do other things ..."</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token class-name">System</span><span class="token punctuation">.</span>in<span class="token punctuation">.</span><span class="token function">read</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-text" data-language="text"><code class="language-text">11:09:38.145 c.TestAsyc [main] - do other things ...
+11:09:38.145 c.FileReader [ForkJoinPool.commonPool-worker-1] - read [1.mp4] start ...
+11:09:40.514 c.FileReader [ForkJoinPool.commonPool-worker-1] - read [1.mp4] end ... cost: 2369 ms<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<p><code>runAsync</code> 不带返回值，跑在 <code>ForkJoinPool.commonPool()</code> 上。那个 <code>System.in.read()</code> 很关键：<strong><code>commonPool</code> 的线程是守护线程</strong>，main 一退出 JVM 就结束，任务会被直接掐掉。</p>
+<h3 id="5-三种异步写法对比"><a href="#5-三种异步写法对比" class="headerlink" title="5. 三种异步写法对比"></a>5. 三种异步写法对比</h3><div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">写法</div><div class="grid-cell">返回值</div><div class="grid-cell">执行线程</div><div class="grid-cell">风险</div></div><div class="grid-row"><div class="grid-cell"><code>new Thread(runnable)</code></div><div class="grid-cell">无</div><div class="grid-cell">新线程</div><div class="grid-cell">无限制创建线程，任务多了直接 OOM</div></div><div class="grid-row"><div class="grid-cell"><code>service.execute(runnable)</code></div><div class="grid-cell">无</div><div class="grid-cell">池内线程</div><div class="grid-cell">队列无界时会堆积任务</div></div><div class="grid-row"><div class="grid-cell"><code>CompletableFuture.runAsync(runnable)</code></div><div class="grid-cell"><code>CompletableFuture&lt;Void&gt;</code></div><div class="grid-cell">commonPool</div><div class="grid-cell">守护线程，主线程退出即终止；公共池被全应用共享</div></div></div>
+
+<p>选型口径：<strong>能不能接受「结果丢了」</strong>。能接受（写日志、埋点、刷新缓存）用异步；不能接受（要展示、要校验、要落库返回）就必须同步取回结果。</p>
+<h2 id="五、缓存：更新顺序的两难"><a href="#五、缓存：更新顺序的两难" class="headerlink" title="五、缓存：更新顺序的两难"></a>五、缓存：更新顺序的两难</h2><h3 id="1-先清缓存"><a href="#1-先清缓存" class="headerlink" title="1. 先清缓存"></a>1. 先清缓存</h3><div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">步</div><div class="grid-cell">线程 A（写）</div><div class="grid-cell">线程 B（读）</div></div><div class="grid-row"><div class="grid-cell">1</div><div class="grid-cell">清空缓存</div><div class="grid-cell">—</div></div><div class="grid-row"><div class="grid-cell">2</div><div class="grid-cell">—</div><div class="grid-cell">查询数据库（x&#x3D;1）</div></div><div class="grid-row"><div class="grid-cell">3</div><div class="grid-cell">—</div><div class="grid-cell">把查询结果放入缓存（x&#x3D;1）</div></div><div class="grid-row"><div class="grid-cell">4</div><div class="grid-cell">把新数据写入数据库（x&#x3D;2）</div><div class="grid-cell">—</div></div><div class="grid-row"><div class="grid-cell">5</div><div class="grid-cell">—</div><div class="grid-cell"><strong>后续查询一直是旧值 x&#x3D;1</strong></div></div></div>
+
+<p>问题就在第 3 步：B 把「旧值」写回缓存，而 A 已经在第 4 步把库里改成了新值，但缓存里躺着的是 x&#x3D;1，且<strong>再没人来清它</strong>。</p>
+<h3 id="2-先更新数据库"><a href="#2-先更新数据库" class="headerlink" title="2. 先更新数据库"></a>2. 先更新数据库</h3><div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">步</div><div class="grid-cell">线程 A（写）</div><div class="grid-cell">线程 B（读）</div></div><div class="grid-row"><div class="grid-cell">1</div><div class="grid-cell">把新数据写入数据库（x&#x3D;2）</div><div class="grid-cell">—</div></div><div class="grid-row"><div class="grid-cell">2</div><div class="grid-cell">—</div><div class="grid-cell">查询缓存（x&#x3D;1）</div></div><div class="grid-row"><div class="grid-cell">3</div><div class="grid-cell">清空缓存</div><div class="grid-cell">—</div></div><div class="grid-row"><div class="grid-cell">4</div><div class="grid-cell">—</div><div class="grid-cell">查询数据库（x&#x3D;2）</div></div><div class="grid-row"><div class="grid-cell">5</div><div class="grid-cell">—</div><div class="grid-cell">后续查询得到新值 x&#x3D;2</div></div></div>
+
+<p>这里 B 在第 2 步读到旧值，但第 3 步缓存被清掉、第 4 步会重新查库拿到新值，所以<strong>最终一致</strong>。剩下的小窗口：B 在第 2 步之后可能把 x&#x3D;1 用于业务逻辑，只是它不会把 x&#x3D;1 写回缓存。</p>
+<p>还有一种更隐蔽的情况：缓存刚好<strong>到期失效</strong>或这是<strong>首次查询</strong>，那 A 的「清空」什么都没清到，B 的旧值照样会进缓存。讲义说这种情况概率很小，并指向 Facebook 的缓存论文——它讨论的正是这类「删除失败 &#x2F; 删除丢失」的边界。</p>
+<h3 id="3-结论"><a href="#3-结论" class="headerlink" title="3. 结论"></a>3. 结论</h3><p><strong>两种顺序都不能保证强一致</strong>，能选的只是「脏数据存活多久、影响多大」。工程上通常选<strong>先更新数据库、再删除缓存</strong>，并配合：</p>
+<ul>
+<li>延迟双删（写完等一小段时间再删一次）；</li>
+<li>给缓存设 TTL，让脏数据有寿命上限；</li>
+<li>对一致性敏感的数据干脆不走缓存，或走 binlog 订阅异步失效。</li>
+</ul>
+<h2 id="六、读写锁实现一致性缓存"><a href="#六、读写锁实现一致性缓存" class="headerlink" title="六、读写锁实现一致性缓存"></a>六、读写锁实现一致性缓存</h2><p>用 <code>ReentrantReadWriteLock</code> 写一个按需加载的缓存：读时加读锁（并发读），未命中时加写锁（只让一个线程去查库）。</p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/java/concurrency/apply-02-cache-readwrite.webp" alt="读写锁缓存：一次 queryOne 的完整路径"></p>
+<p><em>读锁查缓存 → 命中直接返回；未命中释放读锁 → 加写锁 → 二次检查 → 为空才查库并写入缓存｜依据讲义第 18–19 页代码重绘</em></p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">class</span> <span class="token class-name">GenericCachedDao</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token class-name">T</span><span class="token punctuation">></span></span> <span class="token punctuation">&#123;</span>
+    <span class="token comment">// HashMap 作为缓存非线程安全, 需要保护</span>
+    <span class="token class-name">HashMap</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token class-name">SqlPair</span><span class="token punctuation">,</span> <span class="token class-name">T</span><span class="token punctuation">></span></span> map <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">HashMap</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token punctuation">></span></span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token class-name">ReentrantReadWriteLock</span> lock <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">ReentrantReadWriteLock</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token class-name">GenericDao</span> genericDao <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">GenericDao</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+
+    <span class="token keyword">public</span> <span class="token keyword">int</span> <span class="token function">update</span><span class="token punctuation">(</span><span class="token class-name">String</span> sql<span class="token punctuation">,</span> <span class="token class-name">Object</span><span class="token punctuation">.</span><span class="token punctuation">.</span><span class="token punctuation">.</span> params<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+        <span class="token class-name">SqlPair</span> key <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">SqlPair</span><span class="token punctuation">(</span>sql<span class="token punctuation">,</span> params<span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token comment">// 加写锁, 防止其它线程对缓存读取和更改</span>
+        lock<span class="token punctuation">.</span><span class="token function">writeLock</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">.</span><span class="token function">lock</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token keyword">try</span> <span class="token punctuation">&#123;</span>
+            <span class="token keyword">int</span> rows <span class="token operator">=</span> genericDao<span class="token punctuation">.</span><span class="token function">update</span><span class="token punctuation">(</span>sql<span class="token punctuation">,</span> params<span class="token punctuation">)</span><span class="token punctuation">;</span>
+            map<span class="token punctuation">.</span><span class="token function">clear</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+            <span class="token keyword">return</span> rows<span class="token punctuation">;</span>
+        <span class="token punctuation">&#125;</span> <span class="token keyword">finally</span> <span class="token punctuation">&#123;</span>
+            lock<span class="token punctuation">.</span><span class="token function">writeLock</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">.</span><span class="token function">unlock</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token punctuation">&#125;</span>
+    <span class="token punctuation">&#125;</span>
+
+    <span class="token keyword">public</span> <span class="token class-name">T</span> <span class="token function">queryOne</span><span class="token punctuation">(</span><span class="token class-name">Class</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token class-name">T</span><span class="token punctuation">></span></span> beanClass<span class="token punctuation">,</span> <span class="token class-name">String</span> sql<span class="token punctuation">,</span> <span class="token class-name">Object</span><span class="token punctuation">.</span><span class="token punctuation">.</span><span class="token punctuation">.</span> params<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+        <span class="token class-name">SqlPair</span> key <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">SqlPair</span><span class="token punctuation">(</span>sql<span class="token punctuation">,</span> params<span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token comment">// 加读锁, 防止其它线程对缓存更改</span>
+        lock<span class="token punctuation">.</span><span class="token function">readLock</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">.</span><span class="token function">lock</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token keyword">try</span> <span class="token punctuation">&#123;</span>
+            <span class="token class-name">T</span> value <span class="token operator">=</span> map<span class="token punctuation">.</span><span class="token function">get</span><span class="token punctuation">(</span>key<span class="token punctuation">)</span><span class="token punctuation">;</span>
+            <span class="token keyword">if</span> <span class="token punctuation">(</span>value <span class="token operator">!=</span> <span class="token keyword">null</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+                <span class="token keyword">return</span> value<span class="token punctuation">;</span>
+            <span class="token punctuation">&#125;</span>
+        <span class="token punctuation">&#125;</span> <span class="token keyword">finally</span> <span class="token punctuation">&#123;</span>
+            lock<span class="token punctuation">.</span><span class="token function">readLock</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">.</span><span class="token function">unlock</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token punctuation">&#125;</span>
+
+        <span class="token comment">// 加写锁, 防止其它线程对缓存读取和更改</span>
+        lock<span class="token punctuation">.</span><span class="token function">writeLock</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">.</span><span class="token function">lock</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token keyword">try</span> <span class="token punctuation">&#123;</span>
+            <span class="token comment">// get 方法上面部分是可能多个线程进来的, 可能已经向缓存填充了数据</span>
+            <span class="token comment">// 为防止重复查询数据库, 再次验证</span>
+            <span class="token class-name">T</span> value <span class="token operator">=</span> map<span class="token punctuation">.</span><span class="token function">get</span><span class="token punctuation">(</span>key<span class="token punctuation">)</span><span class="token punctuation">;</span>
+            <span class="token keyword">if</span> <span class="token punctuation">(</span>value <span class="token operator">==</span> <span class="token keyword">null</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+                value <span class="token operator">=</span> genericDao<span class="token punctuation">.</span><span class="token function">queryOne</span><span class="token punctuation">(</span>beanClass<span class="token punctuation">,</span> sql<span class="token punctuation">,</span> params<span class="token punctuation">)</span><span class="token punctuation">;</span>
+                map<span class="token punctuation">.</span><span class="token function">put</span><span class="token punctuation">(</span>key<span class="token punctuation">,</span> value<span class="token punctuation">)</span><span class="token punctuation">;</span>
+            <span class="token punctuation">&#125;</span>
+            <span class="token keyword">return</span> value<span class="token punctuation">;</span>
+        <span class="token punctuation">&#125;</span> <span class="token keyword">finally</span> <span class="token punctuation">&#123;</span>
+            lock<span class="token punctuation">.</span><span class="token function">writeLock</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">.</span><span class="token function">unlock</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token punctuation">&#125;</span>
+    <span class="token punctuation">&#125;</span>
+
+    <span class="token comment">// 作为 key 保证其是不可变的</span>
+    <span class="token keyword">class</span> <span class="token class-name">SqlPair</span> <span class="token punctuation">&#123;</span>
+        <span class="token keyword">private</span> <span class="token class-name">String</span> sql<span class="token punctuation">;</span>
+        <span class="token keyword">private</span> <span class="token class-name">Object</span><span class="token punctuation">[</span><span class="token punctuation">]</span> params<span class="token punctuation">;</span>
+
+        <span class="token keyword">public</span> <span class="token class-name">SqlPair</span><span class="token punctuation">(</span><span class="token class-name">String</span> sql<span class="token punctuation">,</span> <span class="token class-name">Object</span><span class="token punctuation">[</span><span class="token punctuation">]</span> params<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+            <span class="token keyword">this</span><span class="token punctuation">.</span>sql <span class="token operator">=</span> sql<span class="token punctuation">;</span>
+            <span class="token keyword">this</span><span class="token punctuation">.</span>params <span class="token operator">=</span> params<span class="token punctuation">;</span>
+        <span class="token punctuation">&#125;</span>
+
+        <span class="token annotation punctuation">@Override</span>
+        <span class="token keyword">public</span> <span class="token keyword">boolean</span> <span class="token function">equals</span><span class="token punctuation">(</span><span class="token class-name">Object</span> o<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+            <span class="token keyword">if</span> <span class="token punctuation">(</span><span class="token keyword">this</span> <span class="token operator">==</span> o<span class="token punctuation">)</span> <span class="token keyword">return</span> <span class="token boolean">true</span><span class="token punctuation">;</span>
+            <span class="token keyword">if</span> <span class="token punctuation">(</span>o <span class="token operator">==</span> <span class="token keyword">null</span> <span class="token operator">||</span> <span class="token function">getClass</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">!=</span> o<span class="token punctuation">.</span><span class="token function">getClass</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">)</span> <span class="token keyword">return</span> <span class="token boolean">false</span><span class="token punctuation">;</span>
+            <span class="token class-name">SqlPair</span> sqlPair <span class="token operator">=</span> <span class="token punctuation">(</span><span class="token class-name">SqlPair</span><span class="token punctuation">)</span> o<span class="token punctuation">;</span>
+            <span class="token keyword">return</span> sql<span class="token punctuation">.</span><span class="token function">equals</span><span class="token punctuation">(</span>sqlPair<span class="token punctuation">.</span>sql<span class="token punctuation">)</span> <span class="token operator">&amp;&amp;</span> <span class="token class-name">Arrays</span><span class="token punctuation">.</span><span class="token function">equals</span><span class="token punctuation">(</span>params<span class="token punctuation">,</span> sqlPair<span class="token punctuation">.</span>params<span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token punctuation">&#125;</span>
+
+        <span class="token annotation punctuation">@Override</span>
+        <span class="token keyword">public</span> <span class="token keyword">int</span> <span class="token function">hashCode</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+            <span class="token keyword">int</span> result <span class="token operator">=</span> <span class="token class-name">Objects</span><span class="token punctuation">.</span><span class="token function">hash</span><span class="token punctuation">(</span>sql<span class="token punctuation">)</span><span class="token punctuation">;</span>
+            result <span class="token operator">=</span> <span class="token number">31</span> <span class="token operator">*</span> result <span class="token operator">+</span> <span class="token class-name">Arrays</span><span class="token punctuation">.</span><span class="token function">hashCode</span><span class="token punctuation">(</span>params<span class="token punctuation">)</span><span class="token punctuation">;</span>
+            <span class="token keyword">return</span> result<span class="token punctuation">;</span>
+        <span class="token punctuation">&#125;</span>
+    <span class="token punctuation">&#125;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>三个设计点：</p>
+<ol>
+<li><strong>读锁只包住 <code>map.get</code></strong>，一旦未命中立刻释放——否则多个读者持读锁去等写锁，写锁永远拿不到（读锁不能升级为写锁，只能先放再抢）；</li>
+<li><strong>写锁里做二次检查</strong>：多个线程可能同时发现未命中，排队进写锁后第一个查了库，后面的不该再查一遍；</li>
+<li><strong><code>SqlPair</code> 作为 key 必须不可变且正确实现 <code>equals/hashCode</code></strong>：<code>Object[]</code> 的相等要用 <code>Arrays.equals</code>，<code>hashCode</code> 用 <code>Arrays.hashCode</code>，否则同样的 SQL 永远命中不了。</li>
+</ol>
+<h3 id="讲义自己列出的六条缺口"><a href="#讲义自己列出的六条缺口" class="headerlink" title="讲义自己列出的六条缺口"></a>讲义自己列出的六条缺口</h3><div class="data-grid data-grid-link-table"><div class="grid-header"><div class="grid-cell">缺口</div><div class="grid-cell">后果</div><div class="grid-cell">对策</div></div><div class="grid-row"><div class="grid-cell">适合读多写少</div><div class="grid-cell">写频繁时读锁也要排队，性能低于直查库</div><div class="grid-cell">换本地缓存库（Caffeine）或降低写频率</div></div><div class="grid-row"><div class="grid-cell">没有考虑缓存容量</div><div class="grid-cell">map 只增不减，最终 OOM</div><div class="grid-cell">加 LRU &#x2F; 最大条数</div></div><div class="grid-row"><div class="grid-cell">没有考虑缓存过期</div><div class="grid-cell">数据变更后可能长期脏</div><div class="grid-cell">TTL + 主动失效</div></div><div class="grid-row"><div class="grid-cell">只适合单机</div><div class="grid-cell">多实例各自缓存，彼此不一致</div><div class="grid-cell">集中式缓存（Redis）+ 消息广播失效</div></div><div class="grid-row"><div class="grid-cell">并发性还是低</div><div class="grid-cell">全程只用一把锁</div><div class="grid-cell">分段锁 &#x2F; 分区缓存</div></div><div class="grid-row"><div class="grid-cell">更新时清空所有 key</div><div class="grid-cell">一个 update 导致全部缓存失效</div><div class="grid-cell">按类型分区，或精细到 key 级失效</div></div></div>
+
+<h3 id="乐观锁版本"><a href="#乐观锁版本" class="headerlink" title="乐观锁版本"></a>乐观锁版本</h3><p>讲义的补充方向是「用 CAS 去更新」：把 <code>map</code> 换成 <code>ConcurrentHashMap</code>，<code>update</code> 时用版本号或 <code>compute</code> 保证一致，从而去掉全局写锁。代价是要接受「弱一致窗口」——缓存可能在极短时间内与库不一致，这与「顺序」那节的取舍本质相同。</p>
+<h2 id="七、常见坑清单"><a href="#七、常见坑清单" class="headerlink" title="七、常见坑清单"></a>七、常见坑清单</h2><ol>
+<li><strong><code>join</code> 里用外部 <code>static</code> 变量传结果</strong>：违反封装，且多线程复用时互相污染。</li>
+<li><strong>线程池里用 <code>join</code> 等方式等结果</strong>：池内线程互等，直接饥饿（见上一系列的工作线程）。</li>
+<li><strong><code>runAsync</code> 后 main 立刻退出</strong>：<code>commonPool</code> 是守护线程，任务被掐断，必须加 <code>System.in.read()</code> 之类的等待或 <code>get()</code>。</li>
+<li><strong>把阻塞任务丢进 <code>commonPool</code></strong>：<code>parallelStream</code> 与所有 <code>runAsync</code> 一起变慢。</li>
+<li><strong>缓存更新用「先清缓存」</strong>：旧值被回写后长期不失效。</li>
+<li><strong>读写锁里「读锁升级为写锁」</strong>：<code>ReentrantReadWriteLock</code> 不支持升级，会死锁。</li>
+<li><strong><code>SqlPair</code> 不重写 <code>equals/hashCode</code></strong>：缓存永远不命中，等于没缓存。</li>
+<li><strong><code>update</code> 时 <code>map.clear()</code></strong>：一次写入让全表缓存失效，读流量瞬间打穿到数据库（缓存雪崩的放大版）。</li>
+<li><strong>以为加了读写锁就「强一致」</strong>：它只保证单机内存里的读写互斥，库与缓存之间仍有两个写操作的窗口。</li>
+</ol>
+<h2 id="八、课堂练习"><a href="#八、课堂练习" class="headerlink" title="八、课堂练习"></a>八、课堂练习</h2><p><strong>题目</strong>：把 <code>test4</code>（CompletableFuture 双池版）改成「两个线程池都是 1 个线程，且结果处理线程必须与计算线程不同」，怎么验证？</p>
+<p><strong>参考答案</strong>：打印线程名即可，<code>computeService</code> 与 <code>resultService</code> 各起一个 <code>newFixedThreadPool(1)</code> 时，日志里会分别出现 <code>pool-1-thread-1</code> 与 <code>pool-2-thread-1</code>：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java">log<span class="token punctuation">.</span><span class="token function">debug</span><span class="token punctuation">(</span><span class="token string">"结果为:&#123;&#125;"</span><span class="token punctuation">,</span> result<span class="token punctuation">)</span><span class="token punctuation">;</span>   <span class="token comment">// 运行在 pool-2-thread-1</span><span aria-hidden="true" class="line-numbers-rows"><span></span></span></code></pre>
+
+<p>若要更严格，可以用 <code>Thread.currentThread().getName()</code> 断言前缀不同。<strong>注意</strong>：如果两个 <code>thenAcceptAsync</code> 复用同一个池，就会出现「结果处理把计算线程占满」的隐患。</p>
+<h2 id="九、课后小结"><a href="#九、课后小结" class="headerlink" title="九、课后小结"></a>九、课后小结</h2><ul>
+<li>需要等结果时：<code>join</code> 最原始，<code>FutureTask</code> 最通用，<code>CompletableFuture</code> 最适合职责分离，阻塞队列最适合生产消费解耦。</li>
+<li>不需要等结果时：优先线程池，而不是 <code>new Thread</code>；<code>runAsync</code> 要小心守护线程与公共池。</li>
+<li>缓存更新没有绝对安全的顺序，只能选「脏数据活多久」，并用 TTL 与延迟双删兜底。</li>
+<li>读写锁缓存适合读多写少，六条缺口说明它只是教学实现，生产要上 Caffeine &#x2F; Redis。</li>
+</ul>
+<h2 id="十、思考题"><a href="#十、思考题" class="headerlink" title="十、思考题"></a>十、思考题</h2><p><strong>1、<code>CompletableFuture</code> 那条日志里，主线程打印「开始」后为什么还能保持程序不退出？</strong></p>
+<p>参考回答：<code>computeService</code> 与 <code>resultService</code> 都是 <code>Executors.newFixedThreadPool</code> 创建的<strong>非守护线程</strong>，只要池里还有非守护线程存活，JVM 就不会退出。反过来，<code>runAsync</code> 用的 <code>commonPool</code> 是守护线程，就必须自己 <code>System.in.read()</code> 或 <code>get()</code> 挡住主线程。</p>
+<p><strong>2、「先更新数据库、再删缓存」为什么比「先删缓存、再更新数据库」更好？</strong></p>
+<p>参考回答：先删缓存时，读线程可能在删完之后、更新之前把旧值查出来并写回缓存，而更新完成后没有第二次删除，旧值就长期驻留。先更新库时，最坏情况只是读线程短暂读到旧值，最终会被下一次失效刷掉，脏数据的生命周期更短。</p>
+<p><strong>3、读写锁缓存里的「二次检查」能不能省掉？</strong></p>
+<p>参考回答：不能。第一次 <code>map.get</code> 在释放读锁后到获取写锁之间，其他线程可能已经完成查库并写入，若不二次检查就会重复查库，写频繁时这部分重复查询会把数据库打满。</p>
+<h2 id="十一、下一篇预告"><a href="#十一、下一篇预告" class="headerlink" title="十一、下一篇预告"></a>十一、下一篇预告</h2><p><strong>下一篇标题</strong>：03 分治、统筹与定时：拆开算、交叉等、按点跑。</p>
+<p><strong>一句话内容</strong>：26 个文件的单词计数两种写法、ForkJoin 求和的分治树、烧水泡茶的三种协作方式，以及每周四 18:00 的定时任务怎么算准。</p>
+<h2 id="十二、参考资料"><a href="#十二、参考资料" class="headerlink" title="十二、参考资料"></a>十二、参考资料</h2><ul>
+<li>讲义《并发编程·应用篇》第 12–20 页（同步异步、缓存）；</li>
+<li><code>CompletableFuture</code> javadoc：<a target="_blank" rel="noopener" href="https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/CompletableFuture.html">https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/CompletableFuture.html</a></li>
+<li><code>ReentrantReadWriteLock</code> javadoc（含升级限制说明）：<a target="_blank" rel="noopener" href="https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/locks/ReentrantReadWriteLock.html">https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/locks/ReentrantReadWriteLock.html</a></li>
+<li>Facebook 缓存一致性论文线索见讲义第 18 页脚注。</li>
+</ul>
+<p>相关篇目：<a href="/2018/01/04/java/concurrency/concurrency-13-completablefuture/">CON13 CompletableFuture</a> ｜ <a href="/2018/01/05/java/concurrency/pattern-01-sync-patterns/">PATTERN01 保护性暂停</a> ｜ 下一篇：<a href="/2018/01/06/java/concurrency/apply-03-divide-coordinate-timer/">APPLY03 分治统筹与定时</a> ｜ <a href="/2018/01/06/java/concurrency/apply-00-series-index/">应用篇总目录</a></p>
+</div>
+      </div>
+    </main>
+  </div>
+
+  <div class="float-buttons">
+    <button id="back-to-top" class="float-btn" title="返回顶部">↑</button>
+    <a href="/" class="float-btn home-orb" title="返回首页" aria-label="返回首页">🏠</a>
+  </div>
+
+  
+  <!-- 浮动按钮脚本：外链（源文件 themes/butterfly/source/js/theme/base/post-float-btn.js） -->
+  <script src="/js/theme/base/post-float-btn.js"></script>
+  <!-- 长代码块折叠：超过一屏的代码默认收起（源文件 themes/butterfly/source/js/theme/base/code-fold.js） -->
+  <script src="/js/theme/base/code-fold.js?v=mxh917s2"></script>
+  
+
+  
+  <!--
+  ============================================
+  星野电台·浮动播放器（全站）
+  文件：_components/StarDock.njk
+  适用终端：电脑端（文章页 / 独立页）
+  作用：右下角浮动小面板，收起后变成一颗小球；播放进度跨页续上
+  数据：/music/playlist.json（与 /music/ 歌单页共用）
+  脚本：/js/theme/media/star-dock.js
+  样式：/css/theme/media/star-dock.css
+  说明：独立页可用 front-matter 的 player: false 关闭
+  ============================================
+-->
+<link rel="stylesheet" href="/css/theme/media/star-dock.css?v=20261204a">
+<div id="starDock" class="star-dock" data-state="open" hidden>
+  <div class="sd-panel" role="group" aria-label="星野电台">
+    <div class="sd-top">
+      <span class="sd-disc" aria-hidden="true"><i></i></span>
+      <span class="sd-info">
+        <b class="sd-title">星野电台</b>
+        <span class="sd-sub">加载歌单…</span>
+      </span>
+      <span class="sd-ctrl">
+        <button type="button" class="sd-btn sd-prev" aria-label="上一首">
+          <svg viewBox="0 0 16 16" width="12" height="12"><path d="M4 3h2v10H4zM13 3v10L6 8z" fill="currentColor"/></svg>
+        </button>
+        <button type="button" class="sd-btn sd-play" aria-label="播放">
+          <svg class="sd-ico-play" viewBox="0 0 16 16" width="13" height="13"><path d="M4 2.5l9 5.5-9 5.5z" fill="currentColor"/></svg>
+          <svg class="sd-ico-pause" viewBox="0 0 16 16" width="13" height="13"><path d="M4 3h3v10H4zM9 3h3v10H9z" fill="currentColor"/></svg>
+        </button>
+        <button type="button" class="sd-btn sd-next" aria-label="下一首">
+          <svg viewBox="0 0 16 16" width="12" height="12"><path d="M10 3h2v10h-2zM3 3v10l7-5z" fill="currentColor"/></svg>
+        </button>
+      </span>
+    </div>
+
+    <div class="sd-bar" role="slider" aria-label="播放进度" tabindex="0">
+      <i class="sd-bar-buf"></i><i class="sd-bar-done"></i>
+    </div>
+
+    <div class="sd-foot">
+      <span class="sd-time">00:00 / 00:00</span>
+      <button type="button" class="sd-more sd-mode" data-mode="all" aria-pressed="false" aria-label="播放模式：列表循环" title="切换 列表循环 / 单曲循环">
+        <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+          <path d="M3 6.2A4 4 0 0 1 6.9 3H11" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+          <path d="M9.4 1.6 11.5 3 9.4 4.4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M13 9.8A4 4 0 0 1 9.1 13H5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+          <path d="M6.6 14.4 4.5 13 6.6 11.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+          <text class="sd-ico-one" x="8" y="9.4" text-anchor="middle" font-size="6.2" font-weight="700" fill="currentColor">1</text>
+        </svg>
+        <span class="sd-mode-txt">列表</span>
+      </button>
+      <button type="button" class="sd-more" aria-expanded="false">曲单</button>
+      <button type="button" class="sd-hide" aria-label="收起播放器">收起</button>
+    </div>
+
+    <ul class="sd-list" hidden></ul>
+  </div>
+
+  <button type="button" class="sd-fab" aria-label="打开星野电台">
+    <!-- 未播放：音符；播放中：五根音柱跟节拍跳（切换见 star-dock.css 的 sd-fab-note / sd-fab-eq） -->
+    <svg class="sd-fab-note" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+      <ellipse cx="8.6" cy="17.2" rx="3.4" ry="2.75" transform="rotate(-22 8.6 17.2)" fill="currentColor"/>
+      <rect x="10.75" y="4.1" width="1.7" height="12.9" rx="0.85" fill="currentColor"/>
+      <path d="M12.45 4c2.25 1.35 4.15 3.15 4.15 6-1-1.45-2.35-2.4-4.15-3z" fill="currentColor"/>
+    </svg>
+    <span class="sd-eq" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+  </button>
+</div>
+<script defer src="/js/theme/media/star-dock.js?v=20261204a"></script>
+
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库（不走外部 CDN，避免网络波动导致图表不渲染） */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成渲染后的 SVG 图 */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '14px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: true, htmlLabels: false, nodeSpacing: 46, rankSpacing: 64, padding: 14 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底。某些时机（pjax 局部加载、标签页从后台恢复、库加载慢）
+     脚本可能一次没跑到，用「延迟重试 + DOM 变化监听」保证最终一定渲染成图 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+
+  document.addEventListener('DOMContentLoaded', scheduleMermaid);
+  window.addEventListener('load', scheduleMermaid);
+  ['pjax:complete', 'pjax:success', 'render'].forEach(function(ev){
+    document.addEventListener(ev, scheduleMermaid);
+  });
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+
+  /* 作用：正文被动态替换（局部刷新 / 回到前台）时再兜一次，防漏渲染 */
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    document.addEventListener('DOMContentLoaded', function(){
+      var root = document.querySelector('#article-container') || document.body;
+      mmObserver.observe(root, { childList: true, subtree: true });
+    });
+  }
+</script>
+
+
+  <script>
+    /* 返回按钮来源判定：从星迹索引（/categories/）进来回索引，从星图手记回 /archives/；
+       直接从地址栏/站外进入时默认回星图手记，保证按钮始终可用 */
+    (function () {
+      var back = document.getElementById('articleBack');
+      if (!back) return;
+      var from = '';
+      try {
+        var q = new URLSearchParams(location.search);
+        from = q.get('from') || '';
+      } catch (e) {}
+      if (!from) {
+        var ref = document.referrer || '';
+        if (ref.indexOf('/categories') > -1 || ref.indexOf('/tags') > -1) from = 'tags';
+        else if (ref.indexOf('/archives') > -1) from = 'archive';
+      }
+      if (from === 'tags') {
+        back.href = '/categories/';
+        back.textContent = '← 返回星迹索引';
+      } else if (from === 'search') {
+        back.href = '/';
+        back.textContent = '← 返回首页';
+      } else {
+        back.href = '/archives/';
+        back.textContent = '← 返回星图手记';
+      }
+    })();
+  </script>
+</body>
+</html>

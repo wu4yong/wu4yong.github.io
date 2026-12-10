@@ -1,0 +1,461 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>theory-06-Semaphore 与并发容器：从许可到分段 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2018-01-07</span>
+  </div>
+
+  <h1 class="mb-title">theory-06-Semaphore 与并发容器：从许可到分段</h1>
+  <div class="mb-sub">
+    分类：java · concurrency
+     ｜ 标签：Java
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-concurrency"></div>
+
+<h1 id="06-Semaphore-与并发容器：从许可到分段"><a href="#06-Semaphore-与并发容器：从许可到分段" class="headerlink" title="06 Semaphore 与并发容器：从许可到分段"></a>06 Semaphore 与并发容器：从许可到分段</h1><p>AQS 的六个子类里，<code>Semaphore</code> 最能说明「<code>state</code> 的意义由子类决定」这句话——它把 <code>state</code> 当成<strong>剩余停车位</strong>，取一个减一、还一个加一，没有 owner、没有独占概念。</p>
+<p>而并发容器走的是另一条路：<code>ConcurrentHashMap</code> 完全不继承 AQS，它自己设计同步策略。这一篇把两条路线都过一遍：先看 <code>Semaphore</code> 的许可流转与一个著名的 <code>PROPAGATE</code> 补丁，再看 JDK 7 <code>HashMap</code> 扩容死链，然后对比 JDK 7 的分段锁与 JDK 8 的桶级锁，最后拆开 <code>LinkedBlockingQueue</code> 的「两把锁 + Dummy」结构。</p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/java/concurrency/theory-06-sem-permits.webp" alt="permits &#x3D; 3，五个线程来抢"></p>
+<p><em>三个 CAS 成功拿到许可，两个失败去排队；<code>state</code> 从 3 开始递减｜依据讲义第 74–75 页重绘</em></p>
+
+<div class="ver-note"><p><strong>版本口径说明</strong></p>
+<ul>
+<li><code>Semaphore</code> 与 <code>LinkedBlockingQueue</code> 的源码以 JDK 11 为准；<code>ConcurrentHashMap</code> 分 JDK 7 &#x2F; JDK 8 两个版本分别说明，章节里会标明；</li>
+<li>JDK 7 <code>HashMap</code> 死链实验必须在 JDK 7 下复现，JDK 8 已改动扩容算法（但仍不保证并发安全）；</li>
+<li>图里的 <code>-3</code> 是 <code>Node.PROPAGATE</code>，只在共享模式的传播唤醒里出现。</li>
+</ul>
+</div>
+
+
+<h2 id="一、这一讲要达到什么"><a href="#一、这一讲要达到什么" class="headerlink" title="一、这一讲要达到什么"></a>一、这一讲要达到什么</h2><ol>
+<li>说清 <code>Semaphore</code> 的 <code>state</code> 与「许可」的对应关系，以及 <code>release</code> 为什么不需要 owner；</li>
+<li>讲透那个 <code>PROPAGATE(-3)</code> 到底补的是什么漏洞；</li>
+<li>用两条线程的时序复现 JDK 7 <code>HashMap</code> 的死链，并说清 JDK 8 为什么不再成环；</li>
+<li>对比 JDK 7 的 <code>Segment[]</code> 与 JDK 8 的桶级 CAS + <code>synchronized</code>；</li>
+<li>讲完 <code>LinkedBlockingQueue</code> 用两把锁 + Dummy 实现「生产者消费者并行」的原理。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><ul>
+<li>AQS 的共享模式、<code>setHeadAndPropagate</code>、<code>doReleaseShared</code>（见 <a href="/2018/01/08/java/concurrency/theory-05-reentrantlock-rwlock/">THEORY05</a>）；</li>
+<li><code>HashMap</code> 的数组 + 链表结构与扩容；</li>
+<li><code>ReentrantLock</code> 与 <code>Condition</code> 的用法。</li>
+</ul>
+<h2 id="三、Semaphore：把-state-当停车位"><a href="#三、Semaphore：把-state-当停车位" class="headerlink" title="三、Semaphore：把 state 当停车位"></a>三、Semaphore：把 state 当停车位</h2><pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token class-name">NonfairSync</span><span class="token punctuation">(</span><span class="token keyword">int</span> <span class="token keyword">permits</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+    <span class="token keyword">super</span><span class="token punctuation">(</span><span class="token keyword">permits</span><span class="token punctuation">)</span><span class="token punctuation">;</span>        <span class="token comment">// permits 就是 state 的初值</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<p>取许可就是「减一并检查不为负」：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">final</span> <span class="token keyword">int</span> <span class="token function">nonfairTryAcquireShared</span><span class="token punctuation">(</span><span class="token keyword">int</span> acquires<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+    <span class="token keyword">for</span> <span class="token punctuation">(</span><span class="token punctuation">;</span><span class="token punctuation">;</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+        <span class="token keyword">int</span> available <span class="token operator">=</span> <span class="token function">getState</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token keyword">int</span> remaining <span class="token operator">=</span> available <span class="token operator">-</span> acquires<span class="token punctuation">;</span>
+        <span class="token keyword">if</span> <span class="token punctuation">(</span>remaining <span class="token operator">&lt;</span> <span class="token number">0</span> <span class="token operator">||</span> <span class="token function">compareAndSetState</span><span class="token punctuation">(</span>available<span class="token punctuation">,</span> remaining<span class="token punctuation">)</span><span class="token punctuation">)</span>
+            <span class="token keyword">return</span> remaining<span class="token punctuation">;</span>    <span class="token comment">// 负数表示没抢到，正数/0 表示成功</span>
+    <span class="token punctuation">&#125;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>归还就是「加一」：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">protected</span> <span class="token keyword">final</span> <span class="token keyword">boolean</span> <span class="token function">tryReleaseShared</span><span class="token punctuation">(</span><span class="token keyword">int</span> releases<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+    <span class="token keyword">for</span> <span class="token punctuation">(</span><span class="token punctuation">;</span><span class="token punctuation">;</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+        <span class="token keyword">int</span> current <span class="token operator">=</span> <span class="token function">getState</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token keyword">int</span> next <span class="token operator">=</span> current <span class="token operator">+</span> releases<span class="token punctuation">;</span>
+        <span class="token keyword">if</span> <span class="token punctuation">(</span>next <span class="token operator">&lt;</span> current<span class="token punctuation">)</span> <span class="token keyword">throw</span> <span class="token keyword">new</span> <span class="token class-name">Error</span><span class="token punctuation">(</span><span class="token string">"Maximum permit count exceeded"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token keyword">if</span> <span class="token punctuation">(</span><span class="token function">compareAndSetState</span><span class="token punctuation">(</span>current<span class="token punctuation">,</span> next<span class="token punctuation">)</span><span class="token punctuation">)</span> <span class="token keyword">return</span> <span class="token boolean">true</span><span class="token punctuation">;</span>
+    <span class="token punctuation">&#125;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p><strong><code>release</code> 不校验 owner</strong>，这是 <code>Semaphore</code> 与 <code>ReentrantLock</code> 最大的不同：许可没有「归谁」的概念，任何线程都能 <code>release</code>（甚至可以 release 得比 acquire 多，把 <code>state</code> 加到超过初始值）。这也意味着它不适合表达「谁的锁谁来解」这类语义。</p>
+<p>五个线程抢三个位置的结果：</p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/java/concurrency/theory-06-sem-queued.webp" alt="两个失败者排队"></p>
+<p><em><code>state = 0</code> 时谁都得等；队列结构与 <code>ReentrantLock</code> 完全一样，只是节点是 SHARED｜依据讲义第 75 页重绘</em></p>
+<p>归还一个许可：</p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/java/concurrency/theory-06-sem-release.webp" alt="release 归还许可"></p>
+<p><em><code>tryReleaseShared</code> 加一成功 → <code>doReleaseShared</code> 把 head 的 -1 改 0 → unpark 队首｜依据讲义第 75 页重绘</em></p>
+<p>这里有一个容易被误读的现象：被唤醒的线程<strong>不保证拿到许可</strong>。</p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/java/concurrency/theory-06-sem-propagate.webp" alt="唤醒后抢不到，继续 park"></p>
+<p><em><code>setHeadAndPropagate(node, r)</code> 里的 <code>r</code> 是剩余量；<code>r == 0</code> 时不向后传播，醒来的人自己再试一次，失败就重新 park｜依据讲义第 75–76 页重绘</em></p>
+<h2 id="四、PROPAGATE-3-到底补了什么"><a href="#四、PROPAGATE-3-到底补了什么" class="headerlink" title="四、PROPAGATE(-3) 到底补了什么"></a>四、PROPAGATE(-3) 到底补了什么</h2><p>这是 AQS 里最绕的一个补丁。看修复前的 <code>setHeadAndPropagate</code>：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">private</span> <span class="token keyword">void</span> <span class="token function">setHeadAndPropagate</span><span class="token punctuation">(</span><span class="token class-name">Node</span> node<span class="token punctuation">,</span> <span class="token keyword">int</span> propagate<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+    <span class="token function">setHead</span><span class="token punctuation">(</span>node<span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token keyword">if</span> <span class="token punctuation">(</span>propagate <span class="token operator">></span> <span class="token number">0</span> <span class="token operator">&amp;&amp;</span> node<span class="token punctuation">.</span>waitStatus <span class="token operator">!=</span> <span class="token number">0</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>   <span class="token comment">// 只看剩余量</span>
+        <span class="token class-name">Node</span> s <span class="token operator">=</span> node<span class="token punctuation">.</span>next<span class="token punctuation">;</span>
+        <span class="token keyword">if</span> <span class="token punctuation">(</span>s <span class="token operator">==</span> <span class="token keyword">null</span> <span class="token operator">||</span> s<span class="token punctuation">.</span><span class="token function">isShared</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">)</span> <span class="token function">unparkSuccessor</span><span class="token punctuation">(</span>node<span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token punctuation">&#125;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>复现步骤（队列 <code>head(-1) → t1(-1) → t2(0)</code>，t1、t2 都在 park）：</p>
+<ol>
+<li><code>t3</code> 调 <code>releaseShared(1)</code>，<code>tryReleaseShared</code> 成功后走<strong>旧版</strong> <code>releaseShared</code>：<code>unparkSuccessor(head)</code>，head 的 <code>waitStatus</code> 由 -1 变 0；</li>
+<li><code>t1</code> 被唤醒，<code>tryAcquireShared</code> 拿到许可但剩余量为 0，返回 0；</li>
+<li><code>t4</code> 也调 <code>releaseShared(1)</code>，此时读到的 head 还是同一个、<code>waitStatus</code> 已是 0，旧版 <code>releaseShared</code> 的条件 <code>h.waitStatus != 0</code> 不成立，<strong>什么都没做</strong>；</li>
+<li><code>t1</code> 执行 <code>setHeadAndPropagate(node, 0)</code>，因为 <code>propagate &gt; 0</code> 不成立，<strong>也不唤醒后继</strong>；</li>
+<li>结果：<code>t4</code> 归还的那个许可没人认领，<code>t2</code> 永远 park。这就是「唤醒丢失」。</li>
+</ol>
+<p>修复用了两处配合：<code>releaseShared</code> 改成无条件调 <code>doReleaseShared()</code>；<code>doReleaseShared</code> 在 <code>ws == 0</code> 时把 head 改成 <code>PROPAGATE(-3)</code>；<code>setHeadAndPropagate</code> 判断条件补上 <code>h.waitStatus &lt; 0</code>。于是第 3 步不再是「什么都不做」，而是把 head 标成 -3；第 4 步的 <code>h.waitStatus &lt; 0</code> 成立，成功唤醒 <code>t2</code>。</p>
+<blockquote>
+<p>一句话记法：<code>PROPAGATE</code> 是「有人释放过、但我没亲眼看到有人被唤醒」留下的记号。</p>
+</blockquote>
+<h2 id="五、JDK-7-HashMap-的扩容死链"><a href="#五、JDK-7-HashMap-的扩容死链" class="headerlink" title="五、JDK 7 HashMap 的扩容死链"></a>五、JDK 7 HashMap 的扩容死链</h2><p><code>HashMap</code> 的 <code>transfer</code> 在 JDK 7 里是「头插法」：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">void</span> <span class="token function">transfer</span><span class="token punctuation">(</span><span class="token class-name">Entry</span><span class="token punctuation">[</span><span class="token punctuation">]</span> newTable<span class="token punctuation">,</span> <span class="token keyword">boolean</span> rehash<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+    <span class="token keyword">for</span> <span class="token punctuation">(</span><span class="token class-name">Entry</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token class-name">K</span><span class="token punctuation">,</span><span class="token class-name">V</span><span class="token punctuation">></span></span> e <span class="token operator">:</span> table<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+        <span class="token keyword">while</span> <span class="token punctuation">(</span><span class="token keyword">null</span> <span class="token operator">!=</span> e<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+            <span class="token class-name">Entry</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token class-name">K</span><span class="token punctuation">,</span><span class="token class-name">V</span><span class="token punctuation">></span></span> next <span class="token operator">=</span> e<span class="token punctuation">.</span>next<span class="token punctuation">;</span>
+            <span class="token keyword">if</span> <span class="token punctuation">(</span>rehash<span class="token punctuation">)</span> e<span class="token punctuation">.</span>hash <span class="token operator">=</span> <span class="token punctuation">(</span><span class="token keyword">null</span> <span class="token operator">==</span> e<span class="token punctuation">.</span>key<span class="token punctuation">)</span> <span class="token operator">?</span> <span class="token number">0</span> <span class="token operator">:</span> <span class="token function">hash</span><span class="token punctuation">(</span>e<span class="token punctuation">.</span>key<span class="token punctuation">)</span><span class="token punctuation">;</span>
+            <span class="token keyword">int</span> i <span class="token operator">=</span> <span class="token function">indexFor</span><span class="token punctuation">(</span>e<span class="token punctuation">.</span>hash<span class="token punctuation">,</span> newCapacity<span class="token punctuation">)</span><span class="token punctuation">;</span>
+            e<span class="token punctuation">.</span>next <span class="token operator">=</span> newTable<span class="token punctuation">[</span>i<span class="token punctuation">]</span><span class="token punctuation">;</span>     <span class="token comment">// ② 头插</span>
+            newTable<span class="token punctuation">[</span>i<span class="token punctuation">]</span> <span class="token operator">=</span> e<span class="token punctuation">;</span>
+            e <span class="token operator">=</span> next<span class="token punctuation">;</span>
+        <span class="token punctuation">&#125;</span>
+    <span class="token punctuation">&#125;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>线程 a 执行到 <code>next = e.next</code> 被挂起，线程 b 完整跑完扩容，链表被倒置；a 恢复后继续用<strong>已经变了内容</strong>的引用往下走：</p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/java/concurrency/theory-06-hashmap7-deadloop.webp" alt="死链形成过程"></p>
+<p><em>a 恢复时 <code>e = (1,·)</code>、<code>next = (35,1)</code>，头插两次后 1 与 35 互相指向，成环｜依据讲义第 82–85 页调试过程重绘</em></p>
+<p>后果是遍历时 <code>e = e.next</code> 永不结束，CPU 打满。JDK 8 把扩容改成保持原顺序（尾插），不再成环，但<strong>丢数据</strong>的问题依旧存在——<code>HashMap</code> 在任何版本都不是并发安全的。</p>
+<h2 id="六、ConcurrentHashMap：两代思路"><a href="#六、ConcurrentHashMap：两代思路" class="headerlink" title="六、ConcurrentHashMap：两代思路"></a>六、ConcurrentHashMap：两代思路</h2><h3 id="6-1-JDK-7：分段锁"><a href="#6-1-JDK-7：分段锁" class="headerlink" title="6.1 JDK 7：分段锁"></a>6.1 JDK 7：分段锁</h3><p>JDK 7 维护一个 <code>Segment[]</code>，默认长度 16、<strong>构造后不可变</strong>，每个 <code>Segment</code> 自己是一把 <code>ReentrantLock</code>，内部再有一个 <code>HashEntry[]</code>：</p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/java/concurrency/theory-06-chm7-segment.webp" alt="JDK 7 分段结构"></p>
+<p><em>并发度 &#x3D; 段数；不同段的操作完全无冲突，同段内串行｜依据讲义第 92–93 页重绘</em></p>
+<p>定位段靠「高位右移 + 掩码」：</p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/java/concurrency/theory-06-chm7-shift.webp" alt="定位 segment"></p>
+<p><em><code>segmentShift = 32 - sshift = 28</code>，<code>segmentMask = ssize - 1 = 15</code>｜依据讲义第 93 页重绘</em></p>
+<p>进段之后再用低位定桶，与 <code>HashMap</code> 完全一致：</p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/java/concurrency/theory-06-chm7-mask.webp" alt="段内定桶"></p>
+<p><em>注意两次取的是 hash 的不同位：高位定段、低位定桶，互不浪费｜依据讲义第 93 页重绘</em></p>
+<p>它的 <code>put</code> 用一个 <code>tryLock</code> 的优化值得一提：先 <code>tryLock()</code>，失败则进 <code>scanAndLockForPut</code>，在自旋等待期间<strong>顺便把要插入的节点建好</strong>，等真拿到锁就能直接挂上去。</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token class-name">HashEntry</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token class-name">K</span><span class="token punctuation">,</span><span class="token class-name">V</span><span class="token punctuation">></span></span> node <span class="token operator">=</span> <span class="token function">tryLock</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">?</span> <span class="token keyword">null</span> <span class="token operator">:</span> <span class="token function">scanAndLockForPut</span><span class="token punctuation">(</span>key<span class="token punctuation">,</span> hash<span class="token punctuation">,</span> value<span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span></span></code></pre>
+
+<h3 id="6-2-JDK-8：桶级锁-CAS"><a href="#6-2-JDK-8：桶级锁-CAS" class="headerlink" title="6.2 JDK 8：桶级锁 + CAS"></a>6.2 JDK 8：桶级锁 + CAS</h3><p>JDK 8 去掉了 <code>Segment</code>，直接在 <code>table</code>（<code>Node[]</code>）上操作，三类并发手段按场景分工：</p>
+<table>
+<thead>
+<tr>
+<th>场景</th>
+<th>手段</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>初始化 table</td>
+<td><code>sizeCtl</code> CAS 置 -1</td>
+<td>只有一个线程真的建数组，其余 <code>yield</code> 等</td>
+</tr>
+<tr>
+<td>桶为空</td>
+<td><code>casTabAt</code> 放头节点</td>
+<td>无锁，一次 CAS 成功</td>
+</tr>
+<tr>
+<td>桶非空</td>
+<td><code>synchronized (f)</code> 锁桶头</td>
+<td>只锁这一个桶，粒度远小于 Segment</td>
+</tr>
+<tr>
+<td>扩容</td>
+<td>多线程协作 <code>transfer</code></td>
+<td>迁移过的桶放 <code>ForwardingNode</code>，别的线程看到就帮忙迁</td>
+</tr>
+</tbody></table>
+<p>三个细节：</p>
+<ul>
+<li><strong><code>ForwardingNode</code>（<code>hash = MOVED</code>）</strong>：某个桶迁移完毕就把头换成它；<code>get</code> 遇到它会去 <code>nextTable</code> 查，<code>put</code> 遇到它会先帮忙扩容再重试——「帮忙」是 JDK 8 扩容吞吐高的关键，每个线程平均只迁 1&#x2F;6 的桶。</li>
+<li><strong><code>sizeCtl</code></strong>：0 未初始化，-1 初始化中，<code>-(1 + 扩容线程数)</code> 表示正在扩容，正数则是下次扩容阈值。</li>
+<li><strong>size 计数</strong>：无竞争时累加 <code>baseCount</code>，有竞争时改用 <code>CounterCell[]</code> 分散累加，<code>size()</code> 是 <code>baseCount + Σcell</code> 的求和。这与 <code>LongAdder</code> 是同一套思路，避免全表 CAS 同一个变量。</li>
+</ul>
+<h2 id="七、LinkedBlockingQueue：两把锁与一个-Dummy"><a href="#七、LinkedBlockingQueue：两把锁与一个-Dummy" class="headerlink" title="七、LinkedBlockingQueue：两把锁与一个 Dummy"></a>七、LinkedBlockingQueue：两把锁与一个 Dummy</h2><p><code>LinkedBlockingQueue</code> 的队列是一个单向链表，初始化时 <code>head = last = new Node(null)</code>，那个 <code>item</code> 为 null 的节点就是 Dummy：</p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/java/concurrency/theory-06-lbq-init.webp" alt="初始化"></p>
+<p><em>与 AQS 队列的 Dummy 同一个作用：占位，让入队出队永远有前驱可用｜依据讲义第 99 页重绘</em></p>
+<p>入队只有两步，全在 <code>putLock</code> 下：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">private</span> <span class="token keyword">void</span> <span class="token function">enqueue</span><span class="token punctuation">(</span><span class="token class-name">Node</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token class-name">E</span><span class="token punctuation">></span></span> node<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+    last <span class="token operator">=</span> last<span class="token punctuation">.</span>next <span class="token operator">=</span> node<span class="token punctuation">;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/java/concurrency/theory-06-lbq-enqueue1.webp" alt="入队第一个节点"></p>
+<p><em><code>last.next = node</code> 之后 <code>last</code> 后移；Dummy 永远留在队头｜依据讲义第 99 页重绘</em></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/java/concurrency/theory-06-lbq-enqueue2.webp" alt="继续入队"></p>
+<p><em>链表单向向后生长，<code>head</code> 不动、<code>last</code> 一路后移｜依据讲义第 99 页重绘</em></p>
+<p>出队四步，全在 <code>takeLock</code> 下：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token class-name">Node</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token class-name">E</span><span class="token punctuation">></span></span> h <span class="token operator">=</span> head<span class="token punctuation">;</span>
+<span class="token class-name">Node</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token class-name">E</span><span class="token punctuation">></span></span> first <span class="token operator">=</span> h<span class="token punctuation">.</span>next<span class="token punctuation">;</span>
+h<span class="token punctuation">.</span>next <span class="token operator">=</span> h<span class="token punctuation">;</span>            <span class="token comment">// help GC</span>
+head <span class="token operator">=</span> first<span class="token punctuation">;</span>
+<span class="token class-name">E</span> x <span class="token operator">=</span> first<span class="token punctuation">.</span>item<span class="token punctuation">;</span>
+first<span class="token punctuation">.</span>item <span class="token operator">=</span> <span class="token keyword">null</span><span class="token punctuation">;</span>
+<span class="token keyword">return</span> x<span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/java/concurrency/theory-06-lbq-take1.webp" alt="出队第一步"></p>
+<p><em><code>h</code> 与 <code>first</code> 都是局部变量，先读指针再动共享状态｜依据讲义第 100 页重绘</em></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/java/concurrency/theory-06-lbq-take2.webp" alt="出队第二步：自指"></p>
+<p><em><code>h.next = h</code> 让老 head 自己指向自己，断开与链的引用，可被 GC｜依据讲义第 100 页重绘</em></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/java/concurrency/theory-06-lbq-take3.webp" alt="出队第三步：换头"></p>
+<p><em>新 head 就是刚才要取的元素节点，此时 <code>item</code> 还在｜依据讲义第 100 页重绘</em></p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/java/concurrency/theory-06-lbq-take4.webp" alt="出队第四步：置空"></p>
+<p><em><code>item = null</code> 必不可少，否则节点永远引用业务对象；取出的值直接返回｜依据讲义第 100–101 页重绘</em></p>
+<p><strong>为什么能两把锁并行？</strong> 因为 <code>put</code> 只动 <code>last</code>，<code>take</code> 只动 <code>head</code>，两个指针不重叠。所以一个生产者与一个消费者可以同时跑，而生产者之间、消费者之间仍然串行。</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">private</span> <span class="token keyword">final</span> <span class="token class-name">ReentrantLock</span> putLock <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">ReentrantLock</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token keyword">private</span> <span class="token keyword">final</span> <span class="token class-name">ReentrantLock</span> takeLock <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">ReentrantLock</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token keyword">private</span> <span class="token keyword">final</span> <span class="token class-name">Condition</span> notFull <span class="token operator">=</span> putLock<span class="token punctuation">.</span><span class="token function">newCondition</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token keyword">private</span> <span class="token keyword">final</span> <span class="token class-name">Condition</span> notEmpty <span class="token operator">=</span> takeLock<span class="token punctuation">.</span><span class="token function">newCondition</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>节点数刚好为 1（只剩 Dummy）时，<code>take</code> 会被 <code>notEmpty</code> 阻塞，这时才出现真正的竞争。而 <code>put</code> 里那句 <code>if (c == 0) notEmpty.signal()</code> 是刻意用 <code>signal</code> 而不是 <code>signalAll</code>：唤醒一个消费者就够了，<code>signalAll</code> 只会制造无效竞争。</p>
+<h2 id="八、常见坑清单"><a href="#八、常见坑清单" class="headerlink" title="八、常见坑清单"></a>八、常见坑清单</h2><ol>
+<li><strong>以为 <code>Semaphore(1)</code> 等于锁</strong>。它没有 owner，任何线程都能 <code>release</code>，不能当互斥锁的语义替代品。</li>
+<li><strong>以为 <code>release</code> 会抛「不是持有者」</strong>。不会，<code>Semaphore</code> 不校验，写错位置也不会报错，反而把许可数搞乱。</li>
+<li><strong>把 JDK 7 <code>HashMap</code> 死链当历史故事</strong>。JDK 8 的 <code>HashMap</code> 在并发下仍会丢数据、<code>resize</code> 仍可能读到中间态。</li>
+<li><strong>以为 <code>ConcurrentHashMap</code> 的 <code>size()</code> 精确</strong>。它是弱一致的估计值，并发写入下只是「大致正确」。</li>
+<li><strong><code>ConcurrentHashMap</code> 禁用 null key&#x2F;value</strong>。因为 <code>get</code> 返回 null 无法区分「不存在」与「值为 null」，这也避免了 <code>containsKey</code> 的二义性。</li>
+<li><strong><code>LinkedBlockingQueue</code> 默认容量是 <code>Integer.MAX_VALUE</code></strong>。不指定容量时生产者几乎不会阻塞，容易 OOM，生产环境务必显式给容量。</li>
+</ol>
+<h2 id="九、课堂练习"><a href="#九、课堂练习" class="headerlink" title="九、课堂练习"></a>九、课堂练习</h2><ol>
+<li>用 <code>Semaphore(2)</code> 控制 5 个线程的并发度，打印每个线程的开始&#x2F;结束时间，观察同时最多 2 个在跑。</li>
+<li>写一段 <code>Semaphore</code> 的「release 多于 acquire」代码，观察 <code>state</code> 被加大的现象，再解释为什么这不是 bug 而是设计。</li>
+<li>在 JDK 7 下复现本文的死链（记得加断点条件只停指定线程），JDK 8 下重跑同一段代码，观察结果从「卡死」变成「size 不对」。</li>
+<li>用 <code>LinkedBlockingQueue(2)</code> 跑 1 个生产者 3 个消费者，打印 <code>putLock</code>&#x2F;<code>takeLock</code> 的竞争情况，验证「一生产一消费可并行」。</li>
+</ol>
+<h2 id="十、课后小结"><a href="#十、课后小结" class="headerlink" title="十、课后小结"></a>十、课后小结</h2><ul>
+<li><code>Semaphore</code> 把 <code>state</code> 解释为许可数，<code>release</code> 不校验 owner，语义最松；</li>
+<li><code>PROPAGATE(-3)</code> 是修复「释放被看见、唤醒被漏掉」的补丁，要配合 <code>doReleaseShared</code> 一起看；</li>
+<li>JDK 7 <code>HashMap</code> 死链源于头插 + 无同步，JDK 8 换尾插不再成环但依然不并发安全；</li>
+<li><code>ConcurrentHashMap</code> 从「16 把段锁」演进到「桶级 CAS + 桶头 synchronized + 协作扩容」；</li>
+<li><code>LinkedBlockingQueue</code> 用两把锁锁住两个不同指针，实现了生产者与消费者的真并行。</li>
+</ul>
+<h2 id="十一、思考题"><a href="#十一、思考题" class="headerlink" title="十一、思考题"></a>十一、思考题</h2><p><strong>1、<code>Semaphore</code> 的 <code>release</code> 为什么不校验 owner？</strong></p>
+<p>参考回答：许可与线程之间没有绑定关系，语义是「资源池里有几个空位」。谁归还都可以（例如管道式传递：A 申请、B 归还）。若加上 owner 校验，反而无法实现跨线程释放。代价是使用者要自己保证配对。</p>
+<p><strong>2、JDK 8 的 <code>ConcurrentHashMap</code> 为什么敢只用 <code>synchronized</code> 锁桶头，而不是 <code>ReentrantLock</code>？</strong></p>
+<p>参考回答：锁粒度已经细到一个桶，竞争窗口极短，<code>synchronized</code> 的偏向&#x2F;轻量级优化在小临界区上性价比更高；且它不需要可打断、超时、多条件变量这些 <code>ReentrantLock</code> 的特性。JDK 8 之后 <code>synchronized</code> 的性能已不构成瓶颈。</p>
+<p><strong>3、<code>LinkedBlockingQueue</code> 的 <code>take</code> 里，为什么取完元素后还要判断 <code>c == capacity</code> 并 <code>notFull.signal()</code>？</strong></p>
+<p>参考回答：<code>put</code> 和 <code>take</code> 用的是两把不同的锁，<code>take</code> 线程不能直接唤醒 <code>put</code> 线程（不在同一把锁的等待队列里）。只能在 <code>takeLock</code> 里通过 <code>notFull.signal()</code> 显式通知。同理 <code>put</code> 完成后也要 <code>notEmpty.signal()</code>。这也是「两把锁」方案必须付出的协调成本。</p>
+<h2 id="十二、下一篇预告"><a href="#十二、下一篇预告" class="headerlink" title="十二、下一篇预告"></a>十二、下一篇预告</h2><p><strong>下一篇标题</strong>：07 线程池：从 ctl 到工作线程的生死。</p>
+<p><strong>一句话内容</strong>：<code>ThreadPoolExecutor</code> 用一个 <code>AtomicInteger ctl</code> 同时装下运行状态与线程数，配合 <code>Worker</code> 的 AQS 实现优雅关闭。</p>
+<h2 id="十三、参考资料"><a href="#十三、参考资料" class="headerlink" title="十三、参考资料"></a>十三、参考资料</h2><ul>
+<li>讲义《并发编程·原理篇》第 74–106 页（Semaphore、PROPAGATE、JDK 7 HashMap 死链、CHM 两代实现、LinkedBlockingQueue）；</li>
+<li>OpenJDK 源码 <code>java.util.concurrent.Semaphore</code>、<code>ConcurrentHashMap</code>、<code>LinkedBlockingQueue</code>；</li>
+<li>Doug Lea, <em>Concurrent Programming in Java</em>（第 3 章并发容器）；</li>
+<li>Cliff Click, <em>A Lock-Free Hash Table</em>（JDK 8 CHM 思路来源之一）。</li>
+</ul>
+<p>相关篇目：<a href="/2018/01/08/java/concurrency/theory-05-reentrantlock-rwlock/">THEORY05 ReentrantLock 与读写锁</a> ｜ <a href="/2018/01/04/java/concurrency/note-07-juc-tools/">NOTE07 JUC 工具全家桶</a> ｜ <a href="/2018/01/04/java/concurrency/concurrency-11-sync-tools/">CON11 同步工具类</a> ｜ <a href="/2018/01/07/java/concurrency/theory-00-series-index/">原理篇总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>
