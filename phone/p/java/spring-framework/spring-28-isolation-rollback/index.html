@@ -1,0 +1,618 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>spring-28-隔离与回滚 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2025-11-24</span>
+  </div>
+
+  <h1 class="mb-title">spring-28-隔离与回滚</h1>
+  <div class="mb-sub">
+    分类：java · spring-framework
+     ｜ 标签：Spring
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-spring"></div>
+
+<h1 id="隔离级别与回滚规则"><a href="#隔离级别与回滚规则" class="headerlink" title="隔离级别与回滚规则"></a>隔离级别与回滚规则</h1><h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>记住默认回滚规则的准确边界（<code>RuntimeException</code> + <code>Error</code>，不含受检异常）；</li>
+<li>知道 <code>Try</code> 与 <code>CompletableFuture</code> 返回值在 6.1 后的特殊处理；</li>
+<li>分清 <code>rollbackFor</code>（类型匹配，安全）与 <code>rollbackForClassName</code>（模式匹配，危险）；</li>
+<li>掌握「最强匹配规则胜出」的裁决顺序；</li>
+<li>记住隔离级别五个枚举值，以及它只在<strong>新建物理事务</strong>时生效；</li>
+<li>知道编程式回滚的唯一正确写法，以及官方为什么劝你别用。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><p><a href="/java/spring-framework/spring-27-propagation/">S27</a> 的物理事务与 rollback-only 传导机制。</p>
+<h2 id="三、默认规则：只回滚两种东西"><a href="#三、默认规则：只回滚两种东西" class="headerlink" title="三、默认规则：只回滚两种东西"></a>三、默认规则：只回滚两种东西</h2><blockquote>
+<p>The recommended way to indicate … that a transaction’s work is to be rolled back is to <strong>throw an <code>Exception</code></strong> from code that is currently executing in the context of a transaction. The Spring Framework’s transaction infrastructure code <strong>catches any unhandled <code>Exception</code> as it bubbles up the call stack</strong> and makes a determination whether to mark the transaction for rollback.</p>
+</blockquote>
+<blockquote>
+<p>In its default configuration, the Spring Framework’s transaction infrastructure code marks a transaction for rollback <strong>only in the case of runtime, unchecked exceptions</strong>. That is, when the thrown exception is an <strong>instance or subclass of <code>RuntimeException</code></strong>. (<code>Error</code> instances also, by default, result in a rollback).</p>
+<p><strong>Checked exceptions that are thrown from a transactional method do not result in a rollback in the default configuration.</strong></p>
+</blockquote>
+<table>
+<thead>
+<tr>
+<th>抛出的类型</th>
+<th>默认行为</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>RuntimeException</code> 及子类</td>
+<td><strong>回滚</strong></td>
+</tr>
+<tr>
+<td><code>Error</code> 及子类</td>
+<td><strong>回滚</strong></td>
+</tr>
+<tr>
+<td><strong>受检异常</strong>（<code>Exception</code> 直接子类）</td>
+<td><strong>不回滚 → commit</strong></td>
+</tr>
+</tbody></table>
+<p>这个约定来自 EJB 时代（EJB 的 <code>ApplicationException</code> vs <code>SystemException</code> 之分）。在 Spring 里它的直接后果是：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token annotation punctuation">@Transactional</span>
+<span class="token keyword">public</span> <span class="token keyword">void</span> <span class="token function">transfer</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token keyword">throws</span> <span class="token class-name">IOException</span> <span class="token punctuation">&#123;</span>
+    accountDao<span class="token punctuation">.</span><span class="token function">debit</span><span class="token punctuation">(</span>from<span class="token punctuation">,</span> amount<span class="token punctuation">)</span><span class="token punctuation">;</span>      <span class="token comment">// 已写入</span>
+    <span class="token keyword">if</span> <span class="token punctuation">(</span>someCondition<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+        <span class="token keyword">throw</span> <span class="token keyword">new</span> <span class="token class-name">IOException</span><span class="token punctuation">(</span><span class="token string">"外部服务失败"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>   <span class="token comment">// ← 受检异常</span>
+    <span class="token punctuation">&#125;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p><strong>扣款已写入，事务照样提交。</strong> 这是「事务不生效」类问题里最隐蔽的一种 —— 代码看起来完全正常，异常也确实抛了。</p>
+<blockquote>
+<p>工程结论，非官方原文：这就是 S26 提到的「新项目建议开 <code>rollbackOn = ALL_EXCEPTIONS</code>」的核心理由。业务方法抛受检异常却提交事务，几乎总是 bug。</p>
+</blockquote>
+<h3 id="补一：Vavr-Try"><a href="#补一：Vavr-Try" class="headerlink" title="补一：Vavr Try"></a>补一：Vavr <code>Try</code></h3><blockquote>
+<p>The default configuration also provides support for <strong>Vavr’s <code>Try</code></strong> method to trigger transaction rollbacks when it returns a ‘<strong>Failure</strong>‘.</p>
+</blockquote>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token annotation punctuation">@Transactional</span>
+<span class="token keyword">public</span> <span class="token class-name">Try</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token class-name">String</span><span class="token punctuation">></span></span> <span class="token function">myTransactionalMethod</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+    <span class="token comment">// 若委托方法抛异常，会被 Try.of() 捕获并包成 Failure</span>
+    <span class="token keyword">return</span> <span class="token class-name">Try</span><span class="token punctuation">.</span><span class="token function">of</span><span class="token punctuation">(</span>delegate<span class="token operator">::</span><span class="token function">myDataAccessOperation</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>函数式风格里不抛异常，用 <code>Try</code> 表达失败 —— Spring 认这个约定，返回 <code>Failure</code> 时照样回滚。</p>
+<h3 id="补二：6-1-起-CompletableFuture-也认"><a href="#补二：6-1-起-CompletableFuture-也认" class="headerlink" title="补二：6.1 起 CompletableFuture 也认"></a>补二：6.1 起 <code>CompletableFuture</code> 也认</h3><blockquote>
+<p><strong>As of Spring Framework 6.1</strong>, there is also special treatment of <code>CompletableFuture</code> (and general <code>Future</code>) return values, triggering a rollback for such a handle if it was <strong>exceptionally completed at the time of being returned</strong> from the original method. This is intended for <code>@Async</code> methods … <strong>preferring exposure in the returned handle rather than rethrowing an exception</strong>.</p>
+</blockquote>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token annotation punctuation">@Transactional</span>
+<span class="token annotation punctuation">@Async</span>
+<span class="token keyword">public</span> <span class="token class-name">CompletableFuture</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token class-name">String</span><span class="token punctuation">></span></span> <span class="token function">myTransactionalMethod</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+    <span class="token keyword">try</span> <span class="token punctuation">&#123;</span>
+        <span class="token keyword">return</span> <span class="token class-name">CompletableFuture</span><span class="token punctuation">.</span><span class="token function">completedFuture</span><span class="token punctuation">(</span>delegate<span class="token punctuation">.</span><span class="token function">myDataAccessOperation</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token punctuation">&#125;</span> <span class="token keyword">catch</span> <span class="token punctuation">(</span><span class="token class-name">DataAccessException</span> ex<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+        <span class="token keyword">return</span> <span class="token class-name">CompletableFuture</span><span class="token punctuation">.</span><span class="token function">failedFuture</span><span class="token punctuation">(</span>ex<span class="token punctuation">)</span><span class="token punctuation">;</span>     <span class="token comment">// ← 6.1 起会触发回滚</span>
+    <span class="token punctuation">&#125;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p><strong>为什么需要这个</strong>：<code>@Async</code> 方法不能往外抛异常（异常得放进返回的 Future 里传递给调用方）。6.1 之前，这种「异常装在 Future 里返回」的写法<strong>事务会正常提交</strong> —— 失败被静默吞掉。</p>
+<blockquote>
+<p>工程结论，非官方原文：<code>@Async</code> + <code>@Transactional</code> 本来就是高危组合（S25 讲过跨线程事务不传播）。这里的细节是：<strong>同一个方法上</strong>同时有这两个注解时，<code>@Async</code> 让方法体在另一个线程执行，<code>@Transactional</code> 的代理拦截发生在<strong>调用方线程</strong>，两者的边界对不上。所以真正可靠的写法是「异步方法内部再调用一个事务方法」。</p>
+</blockquote>
+<h2 id="四、回滚规则：类型-vs-模式"><a href="#四、回滚规则：类型-vs-模式" class="headerlink" title="四、回滚规则：类型 vs 模式"></a>四、回滚规则：类型 vs 模式</h2><table>
+<thead>
+<tr>
+<th>配置方式</th>
+<th>XML 属性</th>
+<th>注解属性</th>
+<th>匹配方式</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>类型</td>
+<td>—（XML 只能用模式）</td>
+<td><code>rollbackFor</code> &#x2F; <code>noRollbackFor</code></td>
+<td><strong>类型判定</strong></td>
+</tr>
+<tr>
+<td>模式</td>
+<td><code>rollback-for</code> &#x2F; <code>no-rollback-for</code></td>
+<td><code>rollbackForClassName</code> &#x2F; <code>noRollbackForClassName</code></td>
+<td><strong>子串匹配</strong></td>
+</tr>
+</tbody></table>
+<h3 id="类型匹配（安全）"><a href="#类型匹配（安全）" class="headerlink" title="类型匹配（安全）"></a>类型匹配（安全）</h3><blockquote>
+<p>given a configured exception type <code>C</code>, a thrown exception of type <code>T</code> will be considered a match against <code>C</code> if <strong><code>T</code> is equal to <code>C</code> or a subclass of <code>C</code></strong>. This provides <strong>type safety and avoids any unintentional matches</strong> that may occur when using a pattern.</p>
+</blockquote>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token annotation punctuation">@Transactional</span><span class="token punctuation">(</span>rollbackFor <span class="token operator">=</span> <span class="token class-name">ServletException</span><span class="token punctuation">.</span><span class="token keyword">class</span><span class="token punctuation">)</span><span aria-hidden="true" class="line-numbers-rows"><span></span></span></code></pre>
+
+<p>只匹配 <code>ServletException</code> 及其子类。<strong>这就是官方推荐 <code>rollbackFor</code> 而不是 <code>rollbackForClassName</code> 的原因。</strong></p>
+<h3 id="模式匹配（有坑，但-XML-只有它）"><a href="#模式匹配（有坑，但-XML-只有它）" class="headerlink" title="模式匹配（有坑，但 XML 只有它）"></a>模式匹配（有坑，但 XML 只有它）</h3><blockquote>
+<p>the pattern can be a <strong>fully qualified class name or a substring of a fully qualified class name</strong> … <strong>with no wildcard support at present</strong>.</p>
+</blockquote>
+<table>
+<thead>
+<tr>
+<th>写法</th>
+<th>匹配范围</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>&quot;jakarta.servlet.ServletException&quot;</code></td>
+<td>该类及子类</td>
+</tr>
+<tr>
+<td><code>&quot;ServletException&quot;</code></td>
+<td>同上（子串）</td>
+</tr>
+<tr>
+<td><code>&quot;Exception&quot;</code></td>
+<td><strong>几乎所有</strong></td>
+</tr>
+<tr>
+<td><code>&quot;java.lang.Exception&quot;</code></td>
+<td>所有受检异常</td>
+</tr>
+</tbody></table>
+<p>官方对 <code>&quot;Exception&quot;</code> 的警告：</p>
+<blockquote>
+<p><strong><code>&quot;Exception&quot;</code> will match nearly anything and will probably hide other rules.</strong> <code>&quot;java.lang.Exception&quot;</code> would be correct if <code>&quot;Exception&quot;</code> were meant to define a rule for all checked exceptions.</p>
+</blockquote>
+<h3 id="模式匹配的三个坑"><a href="#模式匹配的三个坑" class="headerlink" title="模式匹配的三个坑"></a>模式匹配的三个坑</h3><p><strong>坑一：没有通配符，但子串匹配等价于「任意位置包含」</strong></p>
+<p>不是「前缀匹配」，是「<strong>包含</strong>」。</p>
+<p><strong>坑二：相似的类名会被意外命中</strong></p>
+<blockquote>
+<p>pattern-based rollback rules may result in <strong>unintentional matches for similarly named exceptions and nested classes</strong> … a thrown exception is considered to be a match … if the <strong>name of the thrown exception contains the exception pattern</strong>.</p>
+</blockquote>
+<p>官方举的例子：</p>
+<table>
+<thead>
+<tr>
+<th>配置的模式</th>
+<th>意外命中的异常</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>&quot;com.example.CustomException&quot;</code></td>
+<td><code>com.example.CustomExceptionV2</code></td>
+</tr>
+<tr>
+<td><code>&quot;com.example.CustomException&quot;</code></td>
+<td><code>com.example.CustomException$AnotherException</code>（嵌套类）</td>
+</tr>
+</tbody></table>
+<p><strong><code>CustomExceptionV2</code> 和 <code>CustomException$AnotherException</code> 都会命中</strong> —— 因为它们<strong>包含</strong> <code>com.example.CustomException</code> 这个字符串。</p>
+<p><strong>坑三：包名可省略，也可省略得过头</strong></p>
+<blockquote>
+<p>You must carefully consider <strong>how specific a pattern is</strong> and <strong>whether to include package information</strong> (which isn’t mandatory).</p>
+</blockquote>
+<blockquote>
+<p>工程结论，非官方原文：结论很简单 —— <strong>注解场景一律用 <code>rollbackFor</code>（类型），不要用 <code>rollbackForClassName</code></strong>。只有 XML 配置（<code>&lt;tx:method rollback-for=&quot;&quot;&gt;</code>）被迫用模式时，才写全限定名，并且别写 <code>&quot;Exception&quot;</code>。</p>
+</blockquote>
+<h2 id="五、「最强匹配规则胜出」"><a href="#五、「最强匹配规则胜出」" class="headerlink" title="五、「最强匹配规则胜出」"></a>五、「最强匹配规则胜出」</h2><p>当 <code>rollbackFor</code> 和 <code>noRollbackFor</code> 同时命中一个异常时：</p>
+<blockquote>
+<p>When the Spring Framework’s transaction infrastructure catches an exception and consults the configured rollback rules …, <strong>the strongest matching rule wins</strong>.</p>
+</blockquote>
+<p>官方例子：</p>
+<pre class="line-numbers language-markup" data-language="markup"><code class="language-markup"><span class="token tag"><span class="token tag"><span class="token punctuation">&lt;</span><span class="token namespace">tx:</span>method</span> <span class="token attr-name">name</span><span class="token attr-value"><span class="token punctuation attr-equals">=</span><span class="token punctuation">"</span>*<span class="token punctuation">"</span></span> <span class="token attr-name">rollback-for</span><span class="token attr-value"><span class="token punctuation attr-equals">=</span><span class="token punctuation">"</span>Throwable<span class="token punctuation">"</span></span> <span class="token attr-name">no-rollback-for</span><span class="token attr-value"><span class="token punctuation attr-equals">=</span><span class="token punctuation">"</span>InstrumentNotFoundException<span class="token punctuation">"</span></span><span class="token punctuation">/></span></span><span aria-hidden="true" class="line-numbers-rows"><span></span></span></code></pre>
+
+<p>效果：<strong>除 <code>InstrumentNotFoundException</code> 外，任何异常都回滚。</strong></p>
+<table>
+<thead>
+<tr>
+<th>异常</th>
+<th>命中规则</th>
+<th>结果</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>InstrumentNotFoundException</code></td>
+<td>只命中 <code>no-rollback-for</code></td>
+<td><strong>不回滚</strong></td>
+</tr>
+<tr>
+<td><code>InstrumentNotFoundException</code> 的子类</td>
+<td>只命中 <code>no-rollback-for</code></td>
+<td><strong>不回滚</strong></td>
+</tr>
+<tr>
+<td>其他任何 <code>Throwable</code></td>
+<td>只命中 <code>rollback-for</code></td>
+<td>回滚</td>
+</tr>
+</tbody></table>
+<p>「最强」的判定是：<strong>更具体的那个赢</strong>。<code>no-rollback-for</code> 指定的是一个具体类型，而 <code>rollback-for=&quot;Throwable&quot;</code> 是最宽的类型 —— 具体胜宽泛。</p>
+<p><strong>顺序不影响结果</strong>：把两个属性写反一样。</p>
+<blockquote>
+<p>工程结论，非官方原文：这条规则的实际用途是「全局兜底回滚 + 少数例外不回滚」。比如全项目 <code>rollback-for=&quot;Throwable&quot;</code>，但对「幂等重试类」异常 <code>no-rollback-for</code>。<strong>这也是唯一推荐用模式的地方</strong>（XML）。</p>
+</blockquote>
+<h2 id="六、隔离级别：五个值，一个前提"><a href="#六、隔离级别：五个值，一个前提" class="headerlink" title="六、隔离级别：五个值，一个前提"></a>六、隔离级别：五个值，一个前提</h2><pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">public</span> <span class="token keyword">enum</span> <span class="token class-name">Isolation</span> <span class="token punctuation">&#123;</span>
+    <span class="token constant">DEFAULT</span><span class="token punctuation">,</span>              <span class="token comment">// 用数据库默认</span>
+    <span class="token constant">READ_UNCOMMITTED</span><span class="token punctuation">,</span>     <span class="token comment">// 脏读</span>
+    <span class="token constant">READ_COMMITTED</span><span class="token punctuation">,</span>       <span class="token comment">// 不可重复读</span>
+    <span class="token constant">REPEATABLE_READ</span><span class="token punctuation">,</span>      <span class="token comment">// 幻读（MySQL InnoDB 默认）</span>
+    <span class="token constant">SERIALIZABLE</span>          <span class="token comment">// 串行</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<table>
+<thead>
+<tr>
+<th>级别</th>
+<th>脏读</th>
+<th>不可重复读</th>
+<th>幻读</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>READ_UNCOMMITTED</code></td>
+<td>✔ 可能</td>
+<td>✔</td>
+<td>✔</td>
+</tr>
+<tr>
+<td><code>READ_COMMITTED</code></td>
+<td>✘</td>
+<td>✔</td>
+<td>✔</td>
+</tr>
+<tr>
+<td><code>REPEATABLE_READ</code></td>
+<td>✘</td>
+<td>✘</td>
+<td>✔</td>
+</tr>
+<tr>
+<td><code>SERIALIZABLE</code></td>
+<td>✘</td>
+<td>✘</td>
+<td>✘</td>
+</tr>
+</tbody></table>
+<p><strong>前提（S27 已讲，这里重申）</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>条件</th>
+<th>隔离级别是否生效</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>REQUIRED</code> 且<strong>新建</strong>物理事务</td>
+<td>✔</td>
+</tr>
+<tr>
+<td><code>REQUIRED</code> 但<strong>加入</strong>外层</td>
+<td><strong>✘ 静默忽略</strong></td>
+</tr>
+<tr>
+<td><code>REQUIRES_NEW</code></td>
+<td>✔</td>
+</tr>
+<tr>
+<td>其他传播行为</td>
+<td>✘</td>
+</tr>
+</tbody></table>
+<p><strong><code>DEFAULT</code> 是最常用的值</strong>，在生产里几乎总是它 —— 因为隔离级别应该由数据库统一配置，而不是散落在几十个 <code>@Transactional</code> 上。</p>
+<blockquote>
+<p>工程结论，非官方原文：什么时候真的该在注解上写 <code>isolation</code>？答案是<strong>几乎从不</strong>。理由：①大部分系统靠数据库默认（MySQL 的 <code>REPEATABLE_READ</code>、Oracle&#x2F;PG 的 <code>READ_COMMITTED</code>）就能跑；②一旦在方法上写死，换库就得改代码；③如果外层已有事务，写了也不生效。真正的场景是「某个报表查询必须 <code>SERIALIZABLE</code> 且它自己开事务」。</p>
+</blockquote>
+<h2 id="七、编程式回滚：唯一正确写法"><a href="#七、编程式回滚：唯一正确写法" class="headerlink" title="七、编程式回滚：唯一正确写法"></a>七、编程式回滚：唯一正确写法</h2><pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">public</span> <span class="token keyword">void</span> <span class="token function">resolvePosition</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+    <span class="token keyword">try</span> <span class="token punctuation">&#123;</span>
+        <span class="token comment">// 业务逻辑</span>
+    <span class="token punctuation">&#125;</span> <span class="token keyword">catch</span> <span class="token punctuation">(</span><span class="token class-name">NoProductInStockException</span> ex<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+        <span class="token comment">// 手动触发回滚</span>
+        <span class="token class-name">TransactionAspectSupport</span><span class="token punctuation">.</span><span class="token function">currentTransactionStatus</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">.</span><span class="token function">setRollbackOnly</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+    <span class="token punctuation">&#125;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>官方对这个做法的态度非常明确：</p>
+<blockquote>
+<p>You are <strong>strongly encouraged to use the declarative approach</strong> to rollback, if at all possible. Programmatic rollback is available should you absolutely need it, but <strong>its usage flies in the face of achieving a clean POJO-based architecture</strong>.</p>
+</blockquote>
+<p><strong>「flie in the face of」&#x3D; 「公然违背」</strong>。理由：</p>
+<table>
+<thead>
+<tr>
+<th>问题</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>侵入框架</td>
+<td>业务类直接依赖 <code>TransactionAspectSupport</code></td>
+</tr>
+<tr>
+<td>无法单测</td>
+<td>没事务上下文时 <code>currentTransactionStatus()</code> 抛 <code>NoTransactionException</code></td>
+</tr>
+<tr>
+<td>违背 POJO</td>
+<td>服务类不再是纯业务对象</td>
+</tr>
+</tbody></table>
+<blockquote>
+<p>工程结论，非官方原文：<code>setRollbackOnly()</code> 真正合理的场景只有一个 —— <strong>在 catch 块里「已经处理完异常，但决定让整个事务失败」</strong>。其余情况一律用「抛一个 <code>RuntimeException</code>」或声明式 <code>rollbackFor</code>。而且如果一定要用，应包一层自己的工具方法，避免业务代码直接 <code>import</code> Spring 事务类。</p>
+</blockquote>
+<h2 id="八、一张表收束「异常与事务」的关系"><a href="#八、一张表收束「异常与事务」的关系" class="headerlink" title="八、一张表收束「异常与事务」的关系"></a>八、一张表收束「异常与事务」的关系</h2><table>
+<thead>
+<tr>
+<th>场景</th>
+<th>事务结果</th>
+<th>原因</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>抛 <code>RuntimeException</code></td>
+<td>回滚</td>
+<td>默认规则</td>
+</tr>
+<tr>
+<td>抛 <code>Error</code></td>
+<td>回滚</td>
+<td>默认规则</td>
+</tr>
+<tr>
+<td>抛受检异常</td>
+<td><strong>提交</strong></td>
+<td>默认规则（除非配 <code>rollbackFor</code>）</td>
+</tr>
+<tr>
+<td>抛异常但被本方法内 catch 且未 rethrow</td>
+<td><strong>提交</strong></td>
+<td>拦截器看不到异常</td>
+</tr>
+<tr>
+<td>内层 <code>REQUIRED</code> 抛异常，外层 catch 吞掉</td>
+<td><strong>回滚</strong> + <code>UnexpectedRollbackException</code></td>
+<td>rollback-only 已标记（S27）</td>
+</tr>
+<tr>
+<td><code>setRollbackOnly()</code> 后正常返回</td>
+<td>回滚</td>
+<td>标记生效</td>
+</tr>
+<tr>
+<td><code>REQUIRES_NEW</code> 内层抛异常，外层 catch</td>
+<td>内层回滚，外层继续</td>
+<td>独立物理事务</td>
+</tr>
+<tr>
+<td><code>NESTED</code> 内层抛异常，外层 catch</td>
+<td>回到 savepoint，外层继续</td>
+<td>部分回滚</td>
+</tr>
+<tr>
+<td><code>@Async</code> 方法返回 failed Future</td>
+<td>6.1 起回滚</td>
+<td>特殊处理</td>
+</tr>
+</tbody></table>
+<p><strong>「抛异常但被本方法内 catch」这一条值得单独强调</strong>：事务拦截器在方法<strong>外层</strong>，它只看得到从方法里逃出来的异常。方法自己 try-catch 掉了，拦截器就认为是正常返回 → 提交。</p>
+<h2 id="九、小结与下一篇"><a href="#九、小结与下一篇" class="headerlink" title="九、小结与下一篇"></a>九、小结与下一篇</h2><ul>
+<li>默认只回滚 <code>RuntimeException</code> &#x2F; <code>Error</code>，<strong>受检异常提交</strong>；</li>
+<li>Vavr <code>Try</code> 返回 <code>Failure</code>、6.1 起 <code>CompletableFuture</code> 返回失败态，都触发回滚；</li>
+<li>注解一律用 <code>rollbackFor</code>（类型匹配、安全）；<code>rollbackForClassName</code> 是<strong>子串匹配</strong>，会误伤 <code>XxxV2</code> 和 <code>Xxx$Inner</code>；</li>
+<li><code>rollbackFor</code> &#x2F; <code>noRollbackFor</code> 同时命中时，<strong>更具体的赢</strong>；</li>
+<li>隔离级别五个值，<code>DEFAULT</code> 是常态，且只在<strong>新建物理事务</strong>时生效；</li>
+<li>编程式回滚用 <code>TransactionAspectSupport.currentTransactionStatus().setRollbackOnly()</code>，官方「强烈建议」别用。</li>
+</ul>
+<p>下一篇 <a href="/java/spring-framework/spring-29-programmatic-tx/">S29 编程式事务与事务失效</a>：<code>TransactionTemplate</code> 的正确用法、<code>PlatformTransactionManager</code> 裸用、以及「事务失效清单」的完整归因表 —— 这是本模块的工程结论篇。</p>
+<p>上一篇：<a href="/java/spring-framework/spring-27-propagation/">传播行为</a> ｜ 下一篇：<a href="/java/spring-framework/spring-29-programmatic-tx/">编程式事务与失效</a> ｜ <a href="/java/spring-framework/spring-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

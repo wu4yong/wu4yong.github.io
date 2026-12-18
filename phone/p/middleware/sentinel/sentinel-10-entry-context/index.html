@@ -1,0 +1,413 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>sentinel-10-调用树与ContextUtil - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2025-10-19</span>
+  </div>
+
+  <h1 class="mb-title">sentinel-10-调用树与ContextUtil</h1>
+  <div class="mb-sub">
+    分类：middleware · sentinel
+     ｜ 标签：Sentinel
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-sentinel"></div>
+
+<h1 id="调用树与链路限流：ContextUtil-到底做了什么"><a href="#调用树与链路限流：ContextUtil-到底做了什么" class="headerlink" title="调用树与链路限流：ContextUtil 到底做了什么"></a>调用树与链路限流：ContextUtil 到底做了什么</h1><h2 id="一、先看官方给了哪两块拼图"><a href="#一、先看官方给了哪两块拼图" class="headerlink" title="一、先看官方给了哪两块拼图"></a>一、先看官方给了哪两块拼图</h2><p>关于「调用树」，官方在 flow-control 页有一段：</p>
+<blockquote>
+<p><code>NodeSelectorSlot</code> 中记录了资源之间的调用链路，这些资源通过调用关系，相互之间构成一棵调用树。这棵树的根节点是一个名字为 <code>machine-root</code> 的虚拟节点，调用链的入口都是这个虚节点的子节点。<RichMediaReference>[“<a target="_blank" rel="noopener" href="https://sentinelguard.io/zh-cn/docs/flow-control.html%22]">https://sentinelguard.io/zh-cn/docs/flow-control.html&quot;]</a></RichMediaReference></p>
+</blockquote>
+<p>关于「入口是谁」，官方在同一节最后一句：</p>
+<blockquote>
+<p>调用链的入口是通过 API 方法 <code>ContextUtil.enter(name)</code> 定义的。<RichMediaReference>[“<a target="_blank" rel="noopener" href="https://sentinelguard.io/zh-cn/docs/flow-control.html%22]">https://sentinelguard.io/zh-cn/docs/flow-control.html&quot;]</a></RichMediaReference></p>
+</blockquote>
+<p>关于「origin 从哪来」，官方在来源访问控制页：</p>
+<blockquote>
+<p>调用方信息通过 <code>ContextUtil.enter(resourceName, origin)</code> 方法中的 <code>origin</code> 参数传入。<RichMediaReference>[“<a target="_blank" rel="noopener" href="https://sentinelguard.io/zh-cn/docs/origin-authority-control.html%22]">https://sentinelguard.io/zh-cn/docs/origin-authority-control.html&quot;]</a></RichMediaReference></p>
+</blockquote>
+<p>三句话拼起来，<code>ContextUtil.enter</code> 的作用就清楚了：<strong>它既是”这棵树从哪长出来”的起点，也是”这个调用是谁发起的”的记录点。</strong></p>
+<h2 id="二、调用树的层级：三种节点"><a href="#二、调用树的层级：三种节点" class="headerlink" title="二、调用树的层级：三种节点"></a>二、调用树的层级：三种节点</h2><p>官方只给了树形结构和一个虚拟根的名字，没说节点的类型名。补全这部分需要看源码，我把它标成「源码事实，官方文档未展开」：</p>
+<table>
+<thead>
+<tr>
+<th>节点</th>
+<th>粒度</th>
+<th>谁在读写</th>
+<th>作用</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>EntranceNode</code></td>
+<td>一个 Context（入口名）一棵</td>
+<td><code>NodeSelectorSlot</code> 建</td>
+<td>树的根，挂 <code>machine-root</code> 下面</td>
+</tr>
+<tr>
+<td><code>DefaultNode</code></td>
+<td>「某个入口 + 某个资源」一份</td>
+<td><code>NodeSelectorSlot</code> 建</td>
+<td><strong>链路限流读的就是它</strong></td>
+</tr>
+<tr>
+<td><code>ClusterNode</code></td>
+<td>一个资源全局一份</td>
+<td><code>ClusterBuilderSlot</code> 建</td>
+<td>普通限流（直接策略）读的是它</td>
+</tr>
+</tbody></table>
+<p>这张表能解释一个非常常见的困惑：</p>
+<blockquote>
+<p>「同一个资源，为什么链路限流和直接限流的数字对不上？」</p>
+</blockquote>
+<p>因为它们读的根本不是同一份数据。直接限流读 <code>ClusterNode</code>（全入口汇总），链路限流读 <code>DefaultNode</code>（单个入口）。数字不可能相等。</p>
+<p><img loading="lazy" decoding="async" src="https://wu4yong.github.io/starry-images/assets/img/sentinel/sentinel-10-context-tree.svg" alt="Context 与调用树"></p>
+<p><em>依据官方 flow-control &#x2F; basic-implementation &#x2F; origin-authority-control 三页正文自绘</em></p>
+<h2 id="三、ContextUtil-的三个方法"><a href="#三、ContextUtil-的三个方法" class="headerlink" title="三、ContextUtil 的三个方法"></a>三、<code>ContextUtil</code> 的三个方法</h2><p>官方文档里散落着三个方法，这里集中起来：</p>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>作用</th>
+<th>官方出处</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>ContextUtil.enter(String name)</code></td>
+<td>定义调用链入口名</td>
+<td>flow-control「调用链的入口是通过 API 方法 <code>ContextUtil.enter(name)</code> 定义的」</td>
+</tr>
+<tr>
+<td><code>ContextUtil.enter(String name, String origin)</code></td>
+<td>定义入口名 + 调用方身份</td>
+<td>origin-authority-control、flow-control 3.1</td>
+</tr>
+<tr>
+<td><code>ContextUtil.runOnContext(Context, Runnable)</code></td>
+<td>在指定 Context 下执行，用于异步链路</td>
+<td>basic-api-resource-rule「方式五」</td>
+</tr>
+</tbody></table>
+<p><code>runOnContext</code> 的必要性在 S05 已经讲过：<code>asyncEntry</code> 不改变当前线程的 Context，异步回调里再建资源会变成「兄弟节点」而不是「子节点」。<code>runOnContext</code> 就是手动把 Context 切过去。</p>
+<h2 id="四、不调-enter-会怎样"><a href="#四、不调-enter-会怎样" class="headerlink" title="四、不调 enter 会怎样"></a>四、不调 <code>enter</code> 会怎样</h2><p>这是本篇最实用的一节。官方没有直接写「不调会怎样」，但从它的机制描述可以推导出来，源码验证也一致：</p>
+<p><strong>结论一：调用依然会被统计，只是挂在一个默认入口下。</strong></p>
+<p><code>ContextUtil</code> 内部用 ThreadLocal 保存当前 Context。如果线程上没有显式 <code>enter</code>，<code>SphU.entry()</code> 会自动创建一个默认 Context。</p>
+<blockquote>
+<p><strong>源码事实，官方文档未展开</strong>：这个默认 Context 的名字是 <code>sentinel_default_context</code>（常量 <code>Constants.CONTEXT_DEFAULT_NAME</code>），origin 为空字符串。</p>
+</blockquote>
+<p><strong>结论二：链路限流必然失效。</strong></p>
+<p><code>CHAIN</code> 规则要匹配 <code>ref_identity</code>。如果你的入口名全是 <code>sentinel_default_context</code>，那 <code>ref_identity = &quot;Entrance1&quot;</code> 永远匹配不上任何 <code>DefaultNode</code>，规则形同虚设——<strong>而且不报错</strong>。</p>
+<p><strong>结论三：<code>limitApp</code> 的 <code>{origin}</code> 和 <code>other</code> 两种取值也失效。</strong></p>
+<p>origin 是空字符串，<code>{origin}</code> 规则匹配不到，<code>other</code> 规则会把所有调用都算成「非指定来源」，行为与预期相反。</p>
+<blockquote>
+<p><strong>工程结论，非官方原文</strong>：这三条合起来说明一件事——<code>ContextUtil.enter</code> 是整个「调用关系」体系的开关。你用链路限流或调用方限流之前，先确认业务入口有没有正确 <code>enter</code>。<strong>验证方法只有两个：<code>/cnode</code> 看树形视图有没有出现你期望的入口名；<code>/origin?id=xxx</code> 看有没有列出 origin。</strong> 这两个接口都看不到，规则配得再对也没用。</p>
+</blockquote>
+<h2 id="五、enter-exit-也要配对"><a href="#五、enter-exit-也要配对" class="headerlink" title="五、enter &#x2F; exit 也要配对"></a>五、<code>enter</code> &#x2F; <code>exit</code> 也要配对</h2><p>官方虽然在文档里只写了 <code>enter</code>，但从 Entry 的约束可以合理推断，Context 也遵循「进来要出去」的模式：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token class-name">ContextUtil</span><span class="token punctuation">.</span><span class="token function">enter</span><span class="token punctuation">(</span><span class="token string">"Entrance1"</span><span class="token punctuation">,</span> <span class="token string">"caller1"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token keyword">try</span> <span class="token punctuation">&#123;</span>
+    <span class="token comment">// 业务调用，中间可能有多个 SphU.entry</span>
+<span class="token punctuation">&#125;</span> <span class="token keyword">finally</span> <span class="token punctuation">&#123;</span>
+    <span class="token class-name">ContextUtil</span><span class="token punctuation">.</span><span class="token function">exit</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>   <span class="token comment">// 必须放在 finally</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>如果 <code>enter</code> 了不 <code>exit</code>，ThreadLocal 里的 Context 不会被清理。在线程池复用的场景下，<strong>下一个任务会继承上一个任务的 Context</strong>——表现是「A 请求的调用量被算到了 B 请求的入口下」，这种串数据的 bug 极难排查。</p>
+<blockquote>
+<p><strong>工程结论，非官方原文</strong>：这也是为什么 <code>enter</code>&#x2F;<code>exit</code> 一定要包在 Web 拦截器或 Dubbo Filter 的最外层，且 <code>exit</code> 必须写进 <code>finally</code>。自己在业务代码里随手 <code>enter</code> 是隐患的源头。</p>
+</blockquote>
+<h2 id="六、一个完整例子：把调用链讲清楚"><a href="#六、一个完整例子：把调用链讲清楚" class="headerlink" title="六、一个完整例子：把调用链讲清楚"></a>六、一个完整例子：把调用链讲清楚</h2><p>假设订单服务有两个入口：<code>/order/create</code>（下单）和 <code>/order/export</code>（后台导出），两者都会调用 <code>queryStock</code>（查库存）。</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token comment">// 入口 1</span>
+<span class="token class-name">ContextUtil</span><span class="token punctuation">.</span><span class="token function">enter</span><span class="token punctuation">(</span><span class="token string">"createOrder"</span><span class="token punctuation">,</span> <span class="token string">"web"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token keyword">try</span> <span class="token punctuation">&#123;</span>
+    <span class="token comment">// 中间会 SphU.entry("queryStock")</span>
+<span class="token punctuation">&#125;</span> <span class="token keyword">finally</span> <span class="token punctuation">&#123;</span>
+    <span class="token class-name">ContextUtil</span><span class="token punctuation">.</span><span class="token function">exit</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token punctuation">&#125;</span>
+
+<span class="token comment">// 入口 2</span>
+<span class="token class-name">ContextUtil</span><span class="token punctuation">.</span><span class="token function">enter</span><span class="token punctuation">(</span><span class="token string">"exportOrder"</span><span class="token punctuation">,</span> <span class="token string">"admin"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token keyword">try</span> <span class="token punctuation">&#123;</span>
+    <span class="token comment">// 同样会 SphU.entry("queryStock")</span>
+<span class="token punctuation">&#125;</span> <span class="token keyword">finally</span> <span class="token punctuation">&#123;</span>
+    <span class="token class-name">ContextUtil</span><span class="token punctuation">.</span><span class="token function">exit</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>此时的调用树：</p>
+<pre class="line-numbers language-none"><code class="language-none">machine-root
+├── EntranceNode(createOrder, origin&#x3D;web)
+│     └── DefaultNode(queryStock)
+└── EntranceNode(exportOrder, origin&#x3D;admin)
+      └── DefaultNode(queryStock)
+                     ↓
+            ClusterNode(queryStock)   ← 两个入口汇总到这里<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>于是你可以配两条截然不同的规则：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token comment">// 规则 A：整体保护库存查询，不区分入口</span>
+<span class="token class-name">FlowRule</span> a <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">FlowRule</span><span class="token punctuation">(</span><span class="token string">"queryStock"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+a<span class="token punctuation">.</span><span class="token function">setGrade</span><span class="token punctuation">(</span><span class="token class-name">RuleConstant</span><span class="token punctuation">.</span><span class="token constant">FLOW_GRADE_QPS</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+a<span class="token punctuation">.</span><span class="token function">setCount</span><span class="token punctuation">(</span><span class="token number">200</span><span class="token punctuation">)</span><span class="token punctuation">;</span>           <span class="token comment">// limitApp 默认 default</span>
+
+<span class="token comment">// 规则 B：只限制导出入口对库存的调用，保护下单</span>
+<span class="token class-name">FlowRule</span> b <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">FlowRule</span><span class="token punctuation">(</span><span class="token string">"queryStock"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+b<span class="token punctuation">.</span><span class="token function">setGrade</span><span class="token punctuation">(</span><span class="token class-name">RuleConstant</span><span class="token punctuation">.</span><span class="token constant">FLOW_GRADE_QPS</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+b<span class="token punctuation">.</span><span class="token function">setCount</span><span class="token punctuation">(</span><span class="token number">20</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+b<span class="token punctuation">.</span><span class="token function">setStrategy</span><span class="token punctuation">(</span><span class="token class-name">RuleConstant</span><span class="token punctuation">.</span><span class="token constant">CHAIN</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+b<span class="token punctuation">.</span><span class="token function">setRefIdentity</span><span class="token punctuation">(</span><span class="token string">"exportOrder"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>   <span class="token comment">// 只统计导出这条链</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p><strong>规则 A 生效时读 <code>ClusterNode</code>，规则 B 生效时读 <code>exportOrder</code> 下的 <code>DefaultNode</code>。</strong> 两条规则互不干扰，同时生效——因为它们作用在不同层级的统计上。这就是「调用树」这个设计的全部价值。</p>
+<h2 id="七、M3-小结：流量控制四篇的骨架"><a href="#七、M3-小结：流量控制四篇的骨架" class="headerlink" title="七、M3 小结：流量控制四篇的骨架"></a>七、M3 小结：流量控制四篇的骨架</h2><table>
+<thead>
+<tr>
+<th>篇</th>
+<th>讲清了什么</th>
+<th>一句话记忆</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>S07</td>
+<td><code>grade</code> 两种阈值</td>
+<td>QPS 数进门的人，线程数数屋里的人</td>
+</tr>
+<tr>
+<td>S08</td>
+<td><code>controlBehavior</code> 三种效果</td>
+<td>直接拒绝 &#x2F; 慢慢爬 &#x2F; 排队漏桶</td>
+</tr>
+<tr>
+<td>S09</td>
+<td>调用关系三手段</td>
+<td>谁在调、从哪进、和谁抢</td>
+</tr>
+<tr>
+<td>S10</td>
+<td>调用树与 Context</td>
+<td>没有 <code>enter</code>，调用关系全瘫</td>
+</tr>
+</tbody></table>
+<h2 id="八、下一篇"><a href="#八、下一篇" class="headerlink" title="八、下一篇"></a>八、下一篇</h2><p>M4 进入熔断降级。第一篇先把三种熔断策略的判定公式讲准确——它是整套规则里最容易配错的一块。</p>
+<p>上一篇：<a href="/middleware/sentinel/sentinel-09-flow-strategy/">三种调用关系</a> ｜ 下一篇：<a href="/middleware/sentinel/sentinel-11-degrade-rule/">熔断降级三策略</a> ｜ <a href="/middleware/sentinel/sentinel-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

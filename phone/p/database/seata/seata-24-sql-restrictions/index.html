@@ -1,0 +1,475 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>seata-24-AT的SQL支持边界 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-02-02</span>
+  </div>
+
+  <h1 class="mb-title">seata-24-AT的SQL支持边界</h1>
+  <div class="mb-sub">
+    分类：database · seata
+     ｜ 标签：Seata
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-seata"></div>
+
+<h1 id="AT-的-SQL-支持边界：哪些语句会踩雷"><a href="#AT-的-SQL-支持边界：哪些语句会踩雷" class="headerlink" title="AT 的 SQL 支持边界：哪些语句会踩雷"></a>AT 的 SQL 支持边界：哪些语句会踩雷</h1><h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>背下 DML 支持的正面清单与负面清单；</li>
+<li>掌握四条使用限制，以及 1.6.0 起 <code>UPDATE JOIN</code> 的变化；</li>
+<li>会把「AT 不支持的 SQL」改写成支持的形态。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><p>SE22 一阶段的「解析 SQL」步骤——<strong>不支持 &#x3D; 解析不出来 &#x3D; 无法生成镜像</strong>。</p>
+<h2 id="三、四条使用限制"><a href="#三、四条使用限制" class="headerlink" title="三、四条使用限制"></a>三、四条使用限制</h2><p>官方《SQL 限制》页的开场定调很重要：</p>
+<blockquote>
+<p>Seata 事务目前支持 INSERT、UPDATE、DELETE 三类 DML 语法的<strong>部分功能</strong>，这些类型都是已经经过 Seata 开源社区的验证。SQL 的支持范围还在不断扩大，<strong>建议在本文限制的范围内使用</strong>。<RichMediaReference>[“<a target="_blank" rel="noopener" href="https://seata.apache.org/zh-cn/docs/user/sqlreference/sql-restrictions/%22]">https://seata.apache.org/zh-cn/docs/user/sqlreference/sql-restrictions/&quot;]</a></RichMediaReference></p>
+</blockquote>
+<p>四条限制原文：</p>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>限制</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>1</td>
+<td><strong>不支持 SQL 嵌套</strong></td>
+<td>子查询里再包 DML 这类结构</td>
+</tr>
+<tr>
+<td>2</td>
+<td><strong>不支持多表复杂 SQL</strong></td>
+<td>自 1.6.0 起，MySQL 支持 <code>UPDATE JOIN</code>（见 DML 页）</td>
+</tr>
+<tr>
+<td>3</td>
+<td><strong>不支持存储过程、触发器</strong></td>
+<td>逻辑在数据库端，JDBC 层看不到</td>
+</tr>
+<tr>
+<td>4</td>
+<td><strong>部分数据库不支持批量更新</strong></td>
+<td>MySQL、MariaDB、PostgreSQL 9.6+ 支持批量</td>
+</tr>
+</tbody></table>
+<p>第 3 条值得多讲一句：存储过程和触发器在数据库内部执行，<strong>AT 的代理只能看到「调用存储过程」这一条语句</strong>，看不到里面改了哪些行，自然取不到镜像。所以用 AT 的系统里，业务逻辑不能下沉到数据库。</p>
+<p>第 4 条是「能不能用 JDBC batch」的问题，官方给了两种正确写法：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token comment">// JdbcTemplate</span>
+jdbcTemplate<span class="token punctuation">.</span><span class="token function">batchUpdate</span><span class="token punctuation">(</span>
+    <span class="token string">"update storage_tbl set count = count -1 where id = 1"</span><span class="token punctuation">,</span>
+    <span class="token string">"update storage_tbl set count = count -1 where id = 2"</span>
+<span class="token punctuation">)</span><span class="token punctuation">;</span>
+
+<span class="token comment">// Statement</span>
+statement<span class="token punctuation">.</span><span class="token function">addBatch</span><span class="token punctuation">(</span><span class="token string">"update storage_tbl set count = count -1 where id = 1"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+statement<span class="token punctuation">.</span><span class="token function">addBatch</span><span class="token punctuation">(</span><span class="token string">"update storage_tbl set count = count -1 where id = 2"</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+statement<span class="token punctuation">.</span><span class="token function">executeBatch</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>注意这两种都是<strong>多条独立的 UPDATE 语句</strong>，不是 <code>update ... where id in (1,2)</code> 之后的多行更新。</p>
+<h2 id="四、DML-正面与负面清单"><a href="#四、DML-正面与负面清单" class="headerlink" title="四、DML 正面与负面清单"></a>四、DML 正面与负面清单</h2><p>官方《DML 语句》给了一张表，直接照着记：<RichMediaReference>[“<a target="_blank" rel="noopener" href="https://seata.apache.org/zh-cn/docs/user/sqlreference/dml/%22]">https://seata.apache.org/zh-cn/docs/user/sqlreference/dml/&quot;]</a></RichMediaReference></p>
+<table>
+<thead>
+<tr>
+<th>类型</th>
+<th>SQL 形态</th>
+<th>是否支持</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>INSERT</strong></td>
+<td><code>INSERT INTO t (cols) VALUES (...),(...),...</code></td>
+<td>✅</td>
+</tr>
+<tr>
+<td><strong>INSERT</strong></td>
+<td><code>INSERT INTO t SET col=...</code></td>
+<td>✅</td>
+</tr>
+<tr>
+<td><strong>INSERT</strong></td>
+<td><code>INSERT ... ON DUPLICATE KEY UPDATE ...</code></td>
+<td>✅</td>
+</tr>
+<tr>
+<td><strong>UPDATE</strong></td>
+<td><code>UPDATE t SET col=expr [WHERE ...]</code></td>
+<td>✅</td>
+</tr>
+<tr>
+<td><strong>DELETE</strong></td>
+<td><code>DELETE FROM t [WHERE ...]</code></td>
+<td>✅</td>
+</tr>
+<tr>
+<td><strong>SELECT</strong></td>
+<td><code>SELECT ... FROM t [WHERE ...]</code></td>
+<td>✅</td>
+</tr>
+<tr>
+<td><strong>REPLACE</strong></td>
+<td><code>REPLACE INTO t ...</code></td>
+<td>❌</td>
+</tr>
+<tr>
+<td><strong>TRUNCATE</strong></td>
+<td><code>TRUNCATE [TABLE] t</code></td>
+<td>❌</td>
+</tr>
+<tr>
+<td><strong>UPDATE JOIN</strong></td>
+<td><code>UPDATE t1 JOIN t2 ON ... SET t1.col=...</code></td>
+<td>✅ <strong>since 1.6.0</strong></td>
+</tr>
+</tbody></table>
+<p>三个值得注意的点：</p>
+<ol>
+<li><strong><code>INSERT ... ON DUPLICATE KEY UPDATE</code> 是支持的</strong>。这条比很多人以为的宽松——但这种语句的回滚行为要实测（更新与插入走不同分支逻辑）。</li>
+<li><strong><code>REPLACE</code> 不支持</strong>。<code>REPLACE</code> 语义上是「删了再插」，AT 无法确定前镜像该怎么取。用 <code>INSERT ... ON DUPLICATE KEY UPDATE</code> 替代。</li>
+<li><strong><code>TRUNCATE</code> 不支持</strong>。<code>TRUNCATE</code> 是 DDL 语义，无法逐行记录镜像。清表要么 <code>DELETE</code>，要么不在全局事务里做。</li>
+</ol>
+<h2 id="五、UPDATE-JOIN-的特殊性与版本门槛"><a href="#五、UPDATE-JOIN-的特殊性与版本门槛" class="headerlink" title="五、UPDATE JOIN 的特殊性与版本门槛"></a>五、<code>UPDATE JOIN</code> 的特殊性与版本门槛</h2><p><code>UPDATE JOIN</code> 在 1.6.0 之前<strong>明确不支持</strong>，1.6.0 起<strong>仅 MySQL 支持</strong>。</p>
+<p>这带来一条升级决策：</p>
+<table>
+<thead>
+<tr>
+<th>你的情况</th>
+<th>结论</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>用 1.5.x 且业务有 <code>UPDATE JOIN</code></td>
+<td>要么升 1.6.0+，要么改写</td>
+</tr>
+<tr>
+<td>用 1.6.0+ 但数据库不是 MySQL</td>
+<td>仍然不支持</td>
+</tr>
+<tr>
+<td>用 MySQL 且是 1.6.0+</td>
+<td>可以用，但建议实测镜像是否正确</td>
+</tr>
+</tbody></table>
+<blockquote>
+<p>工程结论，非官方原文：<code>UPDATE JOIN</code> 属于「官方说支持，但边界复杂」的类型——多表更新的镜像与锁粒度都比单表难。<strong>关键链路上优先改写成「先查主键，再按主键单表更新」</strong>，这样镜像最干净、锁最精确。</p>
+</blockquote>
+<h2 id="六、为什么「主键」是硬要求"><a href="#六、为什么「主键」是硬要求" class="headerlink" title="六、为什么「主键」是硬要求"></a>六、为什么「主键」是硬要求</h2><p>这一点官方文档散落在多处，汇总成一句：<strong>AT 靠主键定位后镜像与回滚行</strong>。</p>
+<p>回到 SE22 的一阶段第 4 步：后镜像是用 <code>where id = 1</code> 查的，<code>id</code> 来自前镜像。如果表没有主键：</p>
+<ul>
+<li>前镜像可能返回多行，无法唯一确定「刚被改的是哪一行」；</li>
+<li>回滚语句会退化成按全字段匹配（<code>where col1=... and col2=...</code>），性能差且可能误伤。</li>
+</ul>
+<p>所以：</p>
+<table>
+<thead>
+<tr>
+<th>表结构</th>
+<th>AT 可用性</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>有单列主键</td>
+<td>最好</td>
+</tr>
+<tr>
+<td>有唯一索引但无主键</td>
+<td>可用，但定位靠唯一索引</td>
+</tr>
+<tr>
+<td>无主键无唯一索引</td>
+<td><strong>不要用 AT</strong></td>
+</tr>
+</tbody></table>
+<p>FAQ 里也把「单列主键」列为 AT 的注意事项之一。</p>
+<h2 id="七、改写的四个套路"><a href="#七、改写的四个套路" class="headerlink" title="七、改写的四个套路"></a>七、改写的四个套路</h2><blockquote>
+<p>工程结论，非官方原文，以下是把不支持的 SQL 变成支持形态的常用手法：</p>
+</blockquote>
+<table>
+<thead>
+<tr>
+<th>原写法</th>
+<th>改写</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>REPLACE INTO t ...</code></td>
+<td><code>INSERT ... ON DUPLICATE KEY UPDATE ...</code></td>
+</tr>
+<tr>
+<td><code>TRUNCATE TABLE t</code></td>
+<td>移出全局事务；或 <code>DELETE FROM t WHERE ...</code> 分批</td>
+</tr>
+<tr>
+<td>子查询更新 <code>UPDATE t SET c=(SELECT ...)</code></td>
+<td>先 <code>SELECT</code> 出值，再 <code>UPDATE t SET c=?</code></td>
+</tr>
+<tr>
+<td>多表复杂更新</td>
+<td>按主键拆成多条单表 <code>UPDATE</code></td>
+</tr>
+<tr>
+<td>存储过程</td>
+<td>逻辑上移到应用层，逐条 SQL 执行</td>
+</tr>
+</tbody></table>
+<p>改写的代价是「多次数据库交互」，收益是「镜像可生成、锁可定位」。</p>
+<h2 id="八、验证你的-SQL-是否被正确支持"><a href="#八、验证你的-SQL-是否被正确支持" class="headerlink" title="八、验证你的 SQL 是否被正确支持"></a>八、验证你的 SQL 是否被正确支持</h2><p>三种验证手段（由快到慢）：</p>
+<ol>
+<li><strong>看 <code>undo_log.rollback_info</code></strong>：执行一条写 SQL 后，检查里面是否正确记录了 <code>beforeImage</code>&#x2F;<code>afterImage</code> 与你预期的列；</li>
+<li><strong>故意制造回滚</strong>：抛异常，看数据是否精确还原到执行前；</li>
+<li><strong>看 TC 日志</strong>：分支注册与二阶段下发的日志里有 <code>resourceId</code>（通常是「库名.表名」），对得上说明解析成功。</li>
+</ol>
+<p>第 1 条最直接：<strong>镜像不对，回滚一定不对</strong>。</p>
+<h2 id="九、小结与下一篇"><a href="#九、小结与下一篇" class="headerlink" title="九、小结与下一篇"></a>九、小结与下一篇</h2><table>
+<thead>
+<tr>
+<th>清单</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>支持</td>
+<td>INSERT（三种形态）、UPDATE、DELETE、SELECT、UPDATE JOIN（1.6.0+&#x2F;MySQL）</td>
+</tr>
+<tr>
+<td>不支持</td>
+<td>嵌套 SQL、多表复杂 SQL、存储过程&#x2F;触发器、REPLACE、TRUNCATE</td>
+</tr>
+<tr>
+<td>硬要求</td>
+<td>有主键（或唯一索引）</td>
+</tr>
+<tr>
+<td>批量</td>
+<td>MySQL&#x2F;MariaDB&#x2F;PG9.6+ 支持 JDBC batch</td>
+</tr>
+</tbody></table>
+<p>下一篇 SE25 讲函数与 SQL 修饰：哪些函数能用、<code>LIMIT</code>&#x2F;<code>ORDER BY</code> 在 <code>UPDATE</code> 里会怎样、为什么「带函数的 where」会影响镜像定位。</p>
+<p>上一篇：<a href="/database/seata/seata-23-isolation/">AT 的写隔离与读隔离：全局锁到底锁了什么</a> ｜ 下一篇：<a href="/database/seata/seata-25-sql-decoration-function/">SQL 修饰与函数支持：解锁正确写法的两张表</a> ｜ <a href="/database/seata/seata-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

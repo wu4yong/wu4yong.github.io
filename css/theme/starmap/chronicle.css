@@ -62,6 +62,8 @@ html.post-page body {
   min-height: 0;
   max-height: none;
   overflow-y: auto;
+  /* 块间距统一由 gap 提供（年份块自身不带外边距），卡片之间留 10px */
+  gap: 10px;
 }
 /* 作用：高 auto · 最小高 0 · 裁掉溢出 */
 .archive-main .starmap-center {
@@ -78,10 +80,10 @@ html.post-page body {
   padding: 16px;
 }
 
-/* ---------- 宽屏：让面板自己撑满剩余高度 ----------
+/* ---------- 宽屏（≥1281，含 1366 / 1440）：让面板自己撑满剩余高度 ----------
    头部高度会随字号/文案变，写死 calc(100vh - 124px) 必然留下几像素的缝
    或者溢出几像素。这里交给 flex：头部 auto、网格吃满剩下的高度。 */
-@media (min-width: 1501px) {
+@media (min-width: 1281px) {
   /* 作用：flex 排布 · 纵向排列 */
   .main-content.archive-main {
     display: flex;
@@ -107,10 +109,10 @@ html.post-page body {
 }
 
 /* ---------- 窄屏分档 ----------
-   三栏放不下时（≤1500 转两栏、≤1280 转单列）原来那套「锁死视口高度 +
+   三栏放不下时（≤1280 转两栏、≤1024 转单列）原来那套「锁死视口高度 +
    minmax(0,1fr) 190px」会把雷达区压成一条 190px 的细缝，
    这里改成按内容自然铺（每块自己定高），行数跟随 tags.css 的分档 areas */
-@media (max-width: 1500px) {
+@media (max-width: 1280px) {
   /* 作用：高 auto */
   .archive-main .starmap-main {
     height: auto;
@@ -125,8 +127,8 @@ html.post-page body {
     height: 560px;
   }
 }
-/* 作用：媒体查询 (宽度≤ 1280px) 时生效 */
-@media (max-width: 1280px) {
+/* 单列堆叠档（≤1024）：四块各占一行 */
+@media (max-width: 1024px) {
   /* 作用：行高 auto auto auto auto */
   .archive-main .starmap-main {
     grid-template-rows: auto auto auto auto;
@@ -178,15 +180,142 @@ html.post-page body {
 }
 
 /* ---------- 左侧：时间坐标矩阵 ---------- */
+/* 每一年 = 一张独立的边框卡片，各自配色（--cg 由模板按 year % 9 写在内联 style 上），
+   块与块之间由 .coord-grid 的 gap 拉开，视觉上跟索引矩阵的 AI / BIGDATA 分组一致 */
 .year-block {
-  margin-bottom: 14px;
+  --cg: 0, 238, 255;
+  margin-bottom: 0;
+  border: 1px solid rgba(var(--cg), 0.3);
+  border-radius: 6px;
+  background: rgba(var(--cg), 0.045);
+  overflow: hidden;
+  /* .coord-grid 是 flex column，年份块必须不收缩：否则展开某一年时几百条条目
+     会被 flex 压回容器高度，scrollHeight 依然等于可视高度，滚动条不出、下半截滚不到。 */
+  flex: 0 0 auto;
+  /* 屏外年份整块跳过布局与绘制：1348 条的归档页单次全量布局从 233ms 降下来。
+     估算高度按「篇数 × 每行 55px（37 行高 + 18 间距）」给，滚动条长度才准。
+     收起态只有标题行，由下面的 .is-collapsed 覆盖成 44px。 */
+  content-visibility: auto;
+  contain-intrinsic-size: auto calc(var(--n, 6) * 55px);
+}
+/* 块内所有标识跟随本年份颜色：年份字、圆点、篇数、日期、条目文字。
+   年份字/篇数用 :not(#xd_none) + !important 抬到 id 级，压过全站统一青色的 !important。 */
+html body .archive-main .left-panel .year-block .year-label:not(#xd_none):not(#xd_none) {
+  color: rgb(var(--cg)) !important;
+}
+.archive-main .left-panel .year-block .year-label {
+  border-left-color: rgba(var(--cg), 0.7);
+  background: linear-gradient(90deg, rgba(var(--cg), 0.16), transparent 82%);
+}
+.archive-main .left-panel .year-block .year-label::after {
+  color: rgba(var(--cg), 0.9);
+}
+.archive-main .left-panel .year-block .year-dot {
+  background: rgb(var(--cg));
+  box-shadow: 0 0 8px rgba(var(--cg), 0.8);
+}
+html body .archive-main .left-panel .year-block .year-count:not(#xd_none):not(#xd_none) {
+  color: rgba(var(--cg), 0.92) !important;
+}
+.archive-main .left-panel .year-block .coord-item[data-date]::before {
+  color: rgba(var(--cg), 0.68);
+}
+/* 条目字色带年份色但压暗一档，保证长标题仍然好读；高 pass 掉全站青色 !important */
+.archive-main .left-panel .year-block .coord-item > a:not(#xd_none):not(#xd_none) {
+  color: rgba(var(--cg), 0.94) !important;
+}
+.archive-main .left-panel .year-block .coord-item:hover {
+  border-color: rgba(var(--cg), 0.5);
 }
 /* 作用：下外边距 0 */
 .year-block:last-child {
   margin-bottom: 0;
 }
+/* ---------- 年月分组：年份就地展开后先列月份，再点月份铺文章 ----------
+   2026 一年 497 篇，平铺会把矩阵拉成几万像素；按月折叠后首屏只渲染一个月，
+   月体再交给 content-visibility 把屏外月份跳过布局与绘制 */
+.year-block .month-group {
+  border-top: 1px solid rgba(var(--cg), 0.16);
+}
+.year-block .month-group:first-of-type {
+  border-top: 0;
+}
+.month-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 10px;
+  border: 0;
+  border-left: 2px solid rgba(var(--cg), 0.55);
+  background: rgba(var(--cg), 0.06);
+  color: rgba(var(--cg), 0.95);
+  font-size: 11px;
+  letter-spacing: 1px;
+  cursor: pointer;
+  transition: background-color 0.16s ease;
+}
+.month-head:hover,
+.month-head:focus-visible {
+  background: rgba(var(--cg), 0.14);
+}
+.month-head .month-name {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+}
+.month-head .month-count {
+  font-size: 10px;
+  opacity: 0.8;
+  font-variant-numeric: tabular-nums;
+}
+.month-body {
+  display: none;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 600px;
+}
+.month-group.is-open .month-body {
+  display: block;
+}
+/* 年份收起时连月份头一起收掉 */
+.year-block.is-collapsed .month-group {
+  display: none;
+}
+/* 作用：收起：只留年份标题，列表行整块不参与布局 */
+.year-block.is-collapsed {
+  contain-intrinsic-size: auto 44px;
+}
+.year-block.is-collapsed .coord-item {
+  display: none;
+}
+/* ---------- 收起态：年份行在矩阵可视高度里均分铺满 ----------
+   默认不展开任何年份，只留 9 行年份标题。用 flex 均分高度让这 9 行铺满
+   整列（不留底部一大片空白），点某一年再把它自己的条目铺开，其余年继续收着。
+   展开态会移除 is-even-fill，回到正常 gap 流式排列。 */
+.archive-main .left-panel .coord-grid.is-even-fill {
+  gap: 10px;
+}
+.archive-main .left-panel .coord-grid.is-even-fill > .year-block {
+  flex: 1 1 0;
+  min-height: 0;
+  margin-bottom: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  /* 只剩标题行，关掉 content-visibility 免得固有尺寸估算干扰均分 */
+  content-visibility: visible;
+  contain-intrinsic-size: none;
+}
+/* 标题行撑满整格：渐变底、左描边、点击区都跟着铺满，视觉上就是一行行矩阵 */
+.archive-main .left-panel .coord-grid.is-even-fill > .year-block > .year-label {
+  height: 100%;
+  margin-bottom: 0;
+  box-sizing: border-box;
+  background: linear-gradient(90deg, rgba(0, 238, 255, 0.09), transparent 72%);
+}
 /* 作用：flex 排布 · 内边距 6px 10px · 间距 8px · 字号 13px */
 .year-label {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -197,12 +326,47 @@ html.post-page body {
   color: #00eeff;
   border-left: 2px solid rgba(0, 238, 255, 0.6);
   background: linear-gradient(90deg, rgba(0, 238, 255, 0.12), transparent);
+  /* 整行即折叠开关 */
+  cursor: pointer;
+  user-select: none;
+}
+/* 展开/收起指示箭头：展开朝下，收起朝右 */
+.year-label::after {
+  content: '';
+  flex: 0 0 auto;
+  margin-left: 2px;
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(45deg) translateY(-1px);
+  transition: transform 0.2s ease;
+  opacity: 0.85;
+}
+.year-block.is-collapsed .year-label::after {
+  transform: rotate(-45deg);
+}
+.year-label:hover,
+.year-label:focus-visible {
+  background: linear-gradient(90deg, rgba(0, 238, 255, 0.22), transparent);
+  outline: none;
+}
+/* 单年份页面没有折叠语义，不显示箭头 */
+.year-block:only-child .year-label::after {
+  display: none;
 }
 /* 作用：字距 3px · 字色 #00eeff */
 .year-label a {
   color: #00eeff;
   text-decoration: none;
   letter-spacing: 3px;
+}
+/* /archives/ 主页：年份行整行作为跳转入口，覆盖一条隐形链接 */
+.year-jump {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  border-radius: 8px;
 }
 /* 作用：文字投影 0 0 10px rgba(0, 238… */
 .year-label a:hover {
@@ -222,12 +386,22 @@ html.post-page body {
   font-size: 12px;
   color: #88ccff;
 }
-/* 列表行内的日期（替代原来被删掉的 S-序号位置） */
-.coord-date {
+/* 列表行内的日期（替代原来被删掉的 S-序号位置）
+   /archives/ 已把日期 <span> 换成 .coord-item[data-date]::before，每行省一个节点 */
+.coord-date,
+.archive-main .coord-item[data-date]::before {
   font-size: 12px;
   color: #88ccff;
   margin-right: 10px;
   letter-spacing: 1px;
+}
+.archive-main .coord-item[data-date]::before {
+  content: attr(data-date);
+  flex: 0 0 auto;
+  font-variant-numeric: tabular-nums;
+}
+.archive-main .coord-item[data-date]:hover::before {
+  color: #c6dbe6;
 }
 /* 作用：flex 排布 · 间距 0 */
 .archive-main .coord-item {
@@ -381,12 +555,12 @@ html.post-page body {
 
 
 /* ============================================================
-  2026-11-30 小屏（≤1500）星图手记：滚动交给 main 自身
+  2026-11-30 小屏（≤1280）星图手记：滚动交给 main 自身
   祖先 .app-layout 锁 100vh + overflow:hidden，窄屏行高改成 auto 后内容
   超出视口却被裁剪，底部「年度分布 / 档案总览」看不到、外框右边线悬空；
   现在 main 视口高 + 纵向滚动
   ============================================================ */
-@media (max-width: 1500px) {
+@media (max-width: 1280px) {
   .main-content.archive-main {
     height: 100vh;
     padding-right: 6px;
@@ -394,3 +568,115 @@ html.post-page body {
     overflow-x: hidden;
   }
 }
+
+/* ==========================================================
+   2026-12-03 手记右栏只剩一张信息日志卡（档案总览 / 记录图例 / 频谱已删）
+   卡片撑满整栏，日志区自己滚，写法与星迹索引一致
+   ========================================================== */
+.archive-main .right-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  padding: 16px;
+  gap: 10px;
+}
+.archive-main .right-panel > .sub-card {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.archive-main .right-panel .log-box {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 0;
+  max-height: none;
+  overflow: hidden;
+  /* 上下渐隐，条目滚动时不会硬切在标题下 */
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 12px, #000 calc(100% - 14px), transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 12px, #000 calc(100% - 14px), transparent 100%);
+}
+/* 窄栏两行：上排时间 + 级别，下排正文整行 */
+.archive-main .right-panel .log-item {
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "time tag"
+    "text text";
+  row-gap: 3px;
+  align-items: center;
+  padding: 6px 5px;
+}
+.archive-main .right-panel .log-time { grid-area: time; font-size: 10.5px; }
+.archive-main .right-panel .log-tag {
+  grid-area: tag;
+  min-width: 52px;
+  padding: 1px 6px;
+}
+.archive-main .right-panel .log-text {
+  grid-area: text;
+  font-size: 11.5px;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+}
+/* 窄屏（≤1500）三栏塌成两栏，右栏改由整行托底、宽度翻倍，
+   日志回到「时间 / 级别 / 正文」三列单行，拉伸的宽屏才不浪费 */
+@media (max-width: 1500px) {
+  .archive-main .right-panel { min-height: 0; }
+  .archive-main .right-panel > .sub-card { min-height: 0; }
+  .archive-main .right-panel .log-item {
+    grid-template-columns: 84px 52px minmax(0, 1fr);
+    grid-template-areas: "time tag text";
+    row-gap: 0;
+    padding: 6px 8px;
+  }
+  .archive-main .right-panel .log-text { font-size: 12px; }
+  .archive-main .right-panel .log-box { min-height: 0; max-height: 268px; }
+}
+
+
+/* 星图手记：≤1500 时改为整行托底，日志同样走极简数据流单行 */
+@media (max-width: 1500px) {
+  .archive-main .right-panel .log-item {
+    grid-template-columns: max-content 1px max-content minmax(0, 1fr) auto;
+    grid-template-areas: "time sep tag text act";
+    column-gap: 10px;
+    padding: 6px 8px;
+  }
+  .archive-main .right-panel .log-text { font-size: 12px; white-space: nowrap; }
+}
+
+/* 2026-12-03 统一极简数据流：时间 | 细竖线 | 级别 | 正文；
+   操作按钮绝对定位浮在行尾（不能占栅格列，否则挤掉时间与正文） */
+.archive-main .right-panel .log-item {
+  position: relative;
+  grid-template-columns: max-content 1px max-content minmax(0, 1fr);
+  grid-template-areas: "time sep tag text";
+  row-gap: 0;
+  column-gap: 9px;
+  align-items: center;
+  padding: 6px 10px 6px 6px;
+}
+.archive-main .right-panel .log-time { grid-area: time; font-size: 9.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.archive-main .right-panel .log-sep { grid-area: sep; display: block; }
+.archive-main .right-panel .log-tag { grid-area: tag; min-width: 42px; padding: 0; font-size: 9.5px; color: #8b98a8; background: transparent; border: 0; }
+.archive-main .right-panel .log-text {
+  grid-area: text;
+  font-size: 11.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.archive-main .right-panel .log-actions {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  padding-left: 16px;
+  background: linear-gradient(90deg, rgba(6, 18, 34, 0) 0%, rgba(6, 18, 34, 0.94) 34%);
+  opacity: 0;
+  transform: translate(4px, -50%);
+  pointer-events: none;
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+.archive-main .right-panel .log-item:hover .log-actions { opacity: 1; transform: translate(0, -50%); pointer-events: auto; }

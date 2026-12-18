@@ -376,11 +376,36 @@
 
   function refreshGlobeSync() {
     if (!fgLine3) return;
-    fgLine3.textContent = 'ORBIT 11s · SYNC ' + (94 + Math.floor(Math.random() * 7)) + '%';
+    var pct = 94 + Math.floor(Math.random() * 7);
+    fgLine3.textContent = 'ORBIT 11s · SYNC ' + pct + '%';
+    var syncDom = document.getElementById('fgSyncVal');
+    if (syncDom) syncDom.textContent = pct + '%';
+  }
+
+  /* 分区速览的迷你占比条：以当前最大分区为满格，读的是左矩阵的 data-count，
+     歌单数异步回来后会再刷新一次（见 fillMusicCount） */
+  function refreshStatBars() {
+    var rows = document.querySelectorAll('.fun-stat[data-sector]');
+    if (!rows.length) return;
+    var max = 1;
+    Array.prototype.forEach.call(rows, function (r) {
+      var it = grid.querySelector('.coord-item[data-sector="' + r.getAttribute('data-sector') + '"]');
+      var n = it ? parseInt(it.getAttribute('data-count'), 10) || 0 : 0;
+      r.setAttribute('data-n', n);
+      if (n > max) max = n;
+    });
+    Array.prototype.forEach.call(rows, function (r) {
+      var n = parseInt(r.getAttribute('data-n'), 10) || 0;
+      var bar = r.querySelector('.fun-stat-bar');
+      if (bar) bar.style.setProperty('--p', Math.max(6, Math.round((n / max) * 100)) + '%');
+    });
   }
 
   function updateGlobe(key) {
     if (!fgLine1) return;
+    /* 同步率一格：STANDBY 与锁定态都要有值，不能停在 --% */
+    var syncDom = document.getElementById('fgSyncVal');
+    if (syncDom) syncDom.textContent = (94 + Math.floor(Math.random() * 7)) + '%';
     if (globeTimer) { clearInterval(globeTimer); globeTimer = null; }
     if (!key) {
       fgLine1.textContent = 'SECTOR · CORE';
@@ -415,6 +440,8 @@
         /* 右栏「分区速览」那一行也要跟着歌单数走，而且单位是「首」不是「篇」 */
         var stat = document.querySelector('[data-music-stat]');
         if (stat) stat.textContent = n + ' 首';
+        /* 占比条以最大分区为满格，歌单数变了要重算 */
+        refreshStatBars();
         /* 歌单到了就重算一次：日志里的「共 N 首」与球体的「N TRACKS」都要是真数 */
         if (curSector === 'music') {
           switchSectorLog('music');
@@ -429,10 +456,46 @@
 
   /* 右栏「星屿漫游」：随机挑一篇就地展开。
      池子直接取 fun-board 里已渲染好的四区文章按钮（音乐区是播放器，不参与），
-     所以不需要额外拉接口；跳到哪一篇就把左栏日志与右栏球体一起带过去。 */
+     所以不需要额外拉接口；跳到哪一篇就把左栏日志与右栏球体一起带过去。
+     落点记在 localStorage，下次进页面还能一键回去。 */
   (function bindWarp() {
     var btn = document.getElementById('funWarpBtn');
     if (!btn) return;
+
+    var lastBox = document.getElementById('funWarpLast');
+    var lastLink = document.getElementById('funWarpLastLink');
+    var last = null;
+    try { last = JSON.parse(localStorage.getItem('starry:funWarp') || 'null'); } catch (e) { last = null; }
+
+    function renderLast() {
+      if (!lastBox || !lastLink) return;
+      if (!last || !last.title) { lastBox.hidden = true; return; }
+      lastBox.hidden = false;
+      lastLink.textContent = last.title;
+      lastLink.title = last.title;
+    }
+    renderLast();
+
+    function jumpTo(url, title, sector) {
+      var el = url ? document.querySelector('.fun-board .fun-post[data-url="' + url + '"]') : null;
+      if (el) {
+        var sec = el.closest ? el.closest('.fun-sector') : null;
+        var key = sec ? sec.getAttribute('data-sector') : (sector || '');
+        if (key && key !== curSector) toggleSector(rowOf(key), key);
+        openPost(el);
+        return true;
+      }
+      if (url) { location.href = url; return true; }
+      return false;
+    }
+
+    if (lastLink) {
+      lastLink.addEventListener('click', function () {
+        if (!last) return;
+        if (!jumpTo(last.url, last.title, last.sector)) addLog('WARP', '上次落点已失效');
+      });
+    }
+
     btn.addEventListener('click', function () {
       var pool = Array.prototype.slice.call(document.querySelectorAll('.fun-board .fun-post'));
       if (!pool.length) {
@@ -445,12 +508,22 @@
       if (key && key !== curSector) toggleSector(rowOf(key), key);
       var title = pick.getAttribute('data-title') || '未命名';
       addLog('WARP', '随机跳跃 · ' + title);
+
+      last = {
+        url: pick.getAttribute('data-url') || '',
+        title: title,
+        sector: key || ''
+      };
+      try { localStorage.setItem('starry:funWarp', JSON.stringify(last)); } catch (e) { /* 隐私模式忽略 */ }
+      renderLast();
+
       openPost(pick);
     });
   })();
 
   /* 首屏就把两块点亮：日志先给「待命」，球体给 STANDBY，
      不等用户点专区也不会留一块死白 */
+  refreshStatBars();
   switchSectorLog(null);
   updateGlobe(null);
 

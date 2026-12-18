@@ -444,17 +444,14 @@
 
   /* 共现：同一篇文章同时属于两个标签 → 一条关联 */
   function computeCooccurrence() {
-    var dataset = document.querySelector('.tag-dataset');
-    if (!dataset) return [];
+    /* 数据来自 tags.njk 解析出的 window.STARMAP_POSTS（页面里不再有 .tag-dataset 节点） */
+    var SP = window.STARMAP_POSTS;
+    if (!SP || !SP.all) return [];
 
     var postTags = {};
-    dataset.querySelectorAll('.tag-posts').forEach(function (box) {
-      var tag = box.getAttribute('data-tag');
-      box.querySelectorAll('.tag-post-data').forEach(function (p) {
-        var url = p.getAttribute('data-url');
-        if (!url) return;
-        (postTags[url] || (postTags[url] = [])).push(tag);
-      });
+    SP.all.forEach(function (p) {
+      if (!p.url) return;
+      (postTags[p.url] || (postTags[p.url] = [])).push(p.tag);
     });
 
     var weights = {};
@@ -520,17 +517,8 @@
     starLinks = [];
     if (!stars.length) return;
 
-    var tagOfPost = {};
-    var dataset = document.querySelector('.tag-dataset');
-    if (dataset) {
-      dataset.querySelectorAll('.tag-posts').forEach(function (box) {
-        var tag = box.getAttribute('data-tag');
-        box.querySelectorAll('.tag-post-data').forEach(function (p) {
-          var u = p.getAttribute('data-url');
-          if (u) tagOfPost[u] = tag;
-        });
-      });
-    }
+    /* 文章 → 主归属标签：直接读内存里的全局表，不再遍历隐藏 DOM */
+    var tagOfPost = (window.STARMAP_POSTS && window.STARMAP_POSTS.tagOfUrl) || {};
 
     var used = {};                       /* 每个宿主节点已吸了几颗，避免糊成一团 */
 
@@ -798,10 +786,10 @@
     if (!node) return;
     /* 真实点击 → 信息日志（节点这一层统一在这里写，两页都覆盖） */
     if (VIEW === 'timeline') {
-      logUser('锁定年份：' + node.id + '（' + node.value + ' 篇）');
+      logUser('锁定年份：' + node.id);
       focusTimeline(node);
     } else {
-      logUser('点击标签：' + node.id + '（' + node.value + ' 篇）');
+      logUser('点击标签：' + node.id);
       focusGraph(node);
     }
   }
@@ -840,16 +828,7 @@
     }
 
     if (VIEW === 'graph' && store.articleUrl) {
-      var dataset = document.querySelector('.tag-dataset');
-      var hitTag = '';
-      if (dataset) {
-        dataset.querySelectorAll('.tag-posts').forEach(function (box) {
-          if (hitTag) return;
-          box.querySelectorAll('.tag-post-data').forEach(function (p) {
-            if (!hitTag && p.getAttribute('data-url') === store.articleUrl) hitTag = box.getAttribute('data-tag');
-          });
-        });
-      }
+      var hitTag = (window.STARMAP_POSTS && window.STARMAP_POSTS.tagOfUrl[store.articleUrl]) || '';
       if (hitTag) {
         var tagNode = focusById(hitTag);
         if (tagNode) tagNode.el.classList.add('rv-anchor-pulse');
@@ -954,13 +933,15 @@
     if (!list || !text) return;
     var d = new Date();
     var item = document.createElement('div');
-    item.className = 'log-item log-item-user' + (cls ? ' log-item-' + cls : '');
+    item.className = 'log-item log-item-user ' + (cls ? 'log-item-' + cls : 'log-item-normal');
     item.innerHTML = '<span class="log-time">' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds()) +
-      '</span><span class="log-tag">操作</span><span class="log-text"></span>';
+      '</span><span class="log-tag">操作</span><span class="log-text"></span>' +
+      '<span class="log-date">' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds()) + '</span>';
     item.querySelector('.log-text').textContent = text;
     /* 模拟日志都在 .log-scroller 里循环滚，真实点击也挂进去，视觉上连着往下排 */
     var host = list.querySelector('.log-scroller') || list;
-    host.appendChild(item);
+    if (window.StarmapLogAppend) window.StarmapLogAppend(item);
+    else host.appendChild(item);
 
     /* 只保留最近 12 条点击，避免长时间挂页把滚动队列撑爆 */
     var users = host.querySelectorAll('.log-item-user');
@@ -1025,14 +1006,14 @@
       var rt = t.closest('.rt-node');
       if (rt) {
         var ttl = labelOf(rt, '.rt-label', 'data-title');
-        if (ttl) logUser('打开文章：' + ttl);
+        if (ttl) logUser('打开 ' + ttl);
         return;
       }
 
       var row = t.closest('.coord-item, .coord-child');
       if (row) {
         var title = labelOf(row, null, 'data-title') || (row.querySelector('a') ? row.querySelector('a').textContent.trim() : '');
-        if (title) logUser('打开文章：' + title);
+        if (title) logUser('打开 ' + title);
       }
     }, true);
 

@@ -1,0 +1,634 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>spring-22-AOP失效的四个根因 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2025-11-23</span>
+  </div>
+
+  <h1 class="mb-title">spring-22-AOP失效的四个根因</h1>
+  <div class="mb-sub">
+    分类：java · spring-framework
+     ｜ 标签：Spring
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-spring"></div>
+
+<h1 id="AOP-失效的四个根因"><a href="#AOP-失效的四个根因" class="headerlink" title="AOP 失效的四个根因"></a>AOP 失效的四个根因</h1><blockquote>
+<p><strong>本篇性质说明</strong>：官方文档在 <code>Understanding AOP Proxies</code> 一节明确承认了自调用失效，并给出三种解法。其余「失效场景」的归类与排查顺序属于<strong>工程归纳</strong>，不是官方条目。凡标「工程结论」的部分，都是可复现的行为，不是官方承诺。</p>
+</blockquote>
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>用一张表记住 AOP 失效的四个根因；</li>
+<li>掌握自调用的三种解法及其代价，知道官方推荐哪个；</li>
+<li>理解「代理没生效」和「切点没匹配」在现象上的区别；</li>
+<li>学会一眼判断「这个对象是不是容器管理的」；</li>
+<li>拿到一张可以直接照着走的排查决策树。</li>
+</ol>
+<h2 id="二、四个根因总表"><a href="#二、四个根因总表" class="headerlink" title="二、四个根因总表"></a>二、四个根因总表</h2><table>
+<thead>
+<tr>
+<th>#</th>
+<th>根因</th>
+<th>典型症状</th>
+<th>判定方法</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>1</strong></td>
+<td><strong>自调用</strong>（<code>this.method()</code>）</td>
+<td>方法执行了，通知没执行</td>
+<td>看调用链是否从代理进入</td>
+</tr>
+<tr>
+<td><strong>2</strong></td>
+<td><strong>对象不是容器管理的</strong>（<code>new</code> 出来 &#x2F; 静态工具类）</td>
+<td>完全没代理，日志也没有</td>
+<td>打印 <code>getClass()</code> 看是不是 <code>$$...CGLIB$$</code> &#x2F; <code>$Proxy</code></td>
+</tr>
+<tr>
+<td><strong>3</strong></td>
+<td><strong>切点不匹配</strong></td>
+<td>部分方法生效、部分不生效</td>
+<td>临时放宽切点看是否有输出</td>
+</tr>
+<tr>
+<td><strong>4</strong></td>
+<td><strong>方法不可被代理</strong>（<code>private</code>&#x2F;<code>final</code>&#x2F;<code>static</code>）</td>
+<td>该方法是唯一失效的</td>
+<td>方法修饰符</td>
+</tr>
+</tbody></table>
+<p><strong>这四个根因覆盖了 95% 的「AOP 不生效」问题。</strong> 剩下 5% 是代理类型不兼容（注入失败）和顺序问题（S20）。</p>
+<h2 id="三、根因一：自调用"><a href="#三、根因一：自调用" class="headerlink" title="三、根因一：自调用"></a>三、根因一：自调用</h2><h3 id="官方怎么说的"><a href="#官方怎么说的" class="headerlink" title="官方怎么说的"></a>官方怎么说的</h3><blockquote>
+<p>once the call has finally reached the target object …, <strong>any method calls that it may make on itself, such as <code>this.bar()</code> or <code>this.foo()</code>, are going to be invoked against the <code>this</code> reference, and not the proxy</strong>. … In other words, <strong>self invocation via an explicit or implicit <code>this</code> reference will bypass the advice</strong>.</p>
+</blockquote>
+<pre class="line-numbers language-none"><code class="language-none">外部调用 → proxy.foo() → [拦截器链] → target.foo()
+                                        └→ this.bar()  ← 直接调原始对象，无代理<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<p><strong>关键区分</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>调用方式</th>
+<th>是否走代理</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>其他 Bean 调 <code>userService.save()</code></td>
+<td>✔（注入的是代理）</td>
+</tr>
+<tr>
+<td>同一个 Bean 内 <code>this.save()</code></td>
+<td>✘</td>
+</tr>
+<tr>
+<td>同一个 Bean 内直接写 <code>save()</code>（隐式 this）</td>
+<td>✘</td>
+</tr>
+</tbody></table>
+<h3 id="三种解法与代价"><a href="#三种解法与代价" class="headerlink" title="三种解法与代价"></a>三种解法与代价</h3><h4 id="解法-A：避免自调用（官方称最佳）"><a href="#解法-A：避免自调用（官方称最佳）" class="headerlink" title="解法 A：避免自调用（官方称最佳）"></a>解法 A：避免自调用（官方称最佳）</h4><blockquote>
+<p>The <strong>best approach</strong> (the term “best” is used loosely here) is to <strong>refactor your code such that the self invocation does not happen</strong>. This does entail some work on your part, but it is the <strong>best, least-invasive approach</strong>.</p>
+</blockquote>
+<p>做法：把被调用的方法拆到一个<strong>独立的 Bean</strong> 里。</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token comment">// 改前：自调用失效</span>
+<span class="token annotation punctuation">@Service</span>
+<span class="token keyword">public</span> <span class="token keyword">class</span> <span class="token class-name">OrderService</span> <span class="token punctuation">&#123;</span>
+    <span class="token keyword">public</span> <span class="token keyword">void</span> <span class="token function">create</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span> <span class="token keyword">this</span><span class="token punctuation">.</span><span class="token function">sendMail</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span> <span class="token punctuation">&#125;</span>
+    <span class="token annotation punctuation">@Async</span> <span class="token keyword">public</span> <span class="token keyword">void</span> <span class="token function">sendMail</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span> <span class="token punctuation">&#125;</span>
+<span class="token punctuation">&#125;</span>
+
+<span class="token comment">// 改后：拆 Bean</span>
+<span class="token annotation punctuation">@Service</span>
+<span class="token keyword">public</span> <span class="token keyword">class</span> <span class="token class-name">OrderService</span> <span class="token punctuation">&#123;</span>
+    <span class="token keyword">private</span> <span class="token keyword">final</span> <span class="token class-name">MailService</span> mailService<span class="token punctuation">;</span>
+    <span class="token keyword">public</span> <span class="token class-name">OrderService</span><span class="token punctuation">(</span><span class="token class-name">MailService</span> mailService<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span> <span class="token keyword">this</span><span class="token punctuation">.</span>mailService <span class="token operator">=</span> mailService<span class="token punctuation">;</span> <span class="token punctuation">&#125;</span>
+    <span class="token keyword">public</span> <span class="token keyword">void</span> <span class="token function">create</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span> mailService<span class="token punctuation">.</span><span class="token function">sendMail</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span> <span class="token punctuation">&#125;</span>   <span class="token comment">// 走代理</span>
+<span class="token punctuation">&#125;</span>
+
+<span class="token annotation punctuation">@Service</span>
+<span class="token keyword">public</span> <span class="token keyword">class</span> <span class="token class-name">MailService</span> <span class="token punctuation">&#123;</span>
+    <span class="token annotation punctuation">@Async</span> <span class="token keyword">public</span> <span class="token keyword">void</span> <span class="token function">sendMail</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span> <span class="token punctuation">&#125;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<table>
+<thead>
+<tr>
+<th>代价</th>
+<th>收益</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>多一个类</td>
+<td>语义清晰，事务&#x2F;异步边界明确</td>
+</tr>
+<tr>
+<td>可能暴露「本来不该公开」的方法</td>
+<td>可测试性好</td>
+</tr>
+</tbody></table>
+<h4 id="解法-B：注入自身引用"><a href="#解法-B：注入自身引用" class="headerlink" title="解法 B：注入自身引用"></a>解法 B：注入自身引用</h4><blockquote>
+<p>An alternative approach is to make use of <strong>self injection</strong>, and invoke methods on the <strong>proxy via the self reference</strong> instead of via <code>this</code>.</p>
+</blockquote>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token annotation punctuation">@Service</span>
+<span class="token keyword">public</span> <span class="token keyword">class</span> <span class="token class-name">OrderService</span> <span class="token punctuation">&#123;</span>
+
+    <span class="token annotation punctuation">@Autowired</span>
+    <span class="token annotation punctuation">@Lazy</span>                       <span class="token comment">// 避免循环依赖（S16），通常需要</span>
+    <span class="token keyword">private</span> <span class="token class-name">OrderService</span> self<span class="token punctuation">;</span>
+
+    <span class="token keyword">public</span> <span class="token keyword">void</span> <span class="token function">create</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+        self<span class="token punctuation">.</span><span class="token function">sendMail</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>        <span class="token comment">// 走代理</span>
+    <span class="token punctuation">&#125;</span>
+
+    <span class="token annotation punctuation">@Async</span>
+    <span class="token keyword">public</span> <span class="token keyword">void</span> <span class="token function">sendMail</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span> <span class="token punctuation">&#125;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>回忆 S07 讲的自注入优先级：</p>
+<blockquote>
+<p>self references do not participate in regular autowiring candidate selection and are therefore <strong>in particular never primary</strong>. … they always end up as <strong>lowest precedence</strong>.</p>
+</blockquote>
+<table>
+<thead>
+<tr>
+<th>代价</th>
+<th>收益</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>类里多一个「指向自己的字段」，可读性差</td>
+<td>不用拆类</td>
+</tr>
+<tr>
+<td>需要 <code>@Lazy</code> 防循环依赖</td>
+<td>改动范围小</td>
+</tr>
+<tr>
+<td>自注入的语义对新人来说很怪</td>
+<td>官方承认可用</td>
+</tr>
+</tbody></table>
+<h4 id="解法-C：AopContext-currentProxy-（官方强烈不推荐）"><a href="#解法-C：AopContext-currentProxy-（官方强烈不推荐）" class="headerlink" title="解法 C：AopContext.currentProxy()（官方强烈不推荐）"></a>解法 C：AopContext.currentProxy()（官方强烈不推荐）</h4><blockquote>
+<p>This last approach is <strong>highly discouraged</strong>, and <strong>we hesitate to point it out</strong>, in favor of the previous options. However, as a <strong>last resort</strong> you can choose to tie the logic within your class to Spring AOP.</p>
+</blockquote>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">public</span> <span class="token keyword">void</span> <span class="token function">create</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+    <span class="token punctuation">(</span><span class="token punctuation">(</span><span class="token class-name">OrderService</span><span class="token punctuation">)</span> <span class="token class-name">AopContext</span><span class="token punctuation">.</span><span class="token function">currentProxy</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">.</span><span class="token function">sendMail</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<p>必须开启 <code>setExposeProxy(true)</code>：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token annotation punctuation">@EnableAspectJAutoProxy</span><span class="token punctuation">(</span>exposeProxy <span class="token operator">=</span> <span class="token boolean">true</span><span class="token punctuation">)</span><span aria-hidden="true" class="line-numbers-rows"><span></span></span></code></pre>
+
+<p>官方的批评很直接：</p>
+<blockquote>
+<p>The use of <code>AopContext.currentProxy()</code> <strong>totally couples your code to Spring AOP</strong>, and it makes the class itself <strong>aware of the fact that it is being used in an AOP context</strong>, which <strong>reduces some of the benefits of AOP</strong>. It also requires that the <code>ProxyFactory</code> is configured to <strong>expose the proxy</strong>.</p>
+</blockquote>
+<table>
+<thead>
+<tr>
+<th>代价</th>
+<th>收益</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>业务代码直接依赖 <code>AopContext</code></td>
+<td>几乎无</td>
+</tr>
+<tr>
+<td>必须全局开 <code>exposeProxy</code>（有性能开销）</td>
+<td>—</td>
+</tr>
+<tr>
+<td>单元测试里直接调会抛 <code>IllegalStateException</code></td>
+<td>—</td>
+</tr>
+</tbody></table>
+<h3 id="三种解法的选择"><a href="#三种解法的选择" class="headerlink" title="三种解法的选择"></a>三种解法的选择</h3><pre class="line-numbers language-none"><code class="language-none">需要保留类结构、能接受拆类 → 解法 A（官方最佳）
+不想拆类、能接受自注入    → 解法 B
+历史代码、临时救火        → 解法 C（并记技术债）<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<h3 id="为什么-AspectJ-没有这个问题"><a href="#为什么-AspectJ-没有这个问题" class="headerlink" title="为什么 AspectJ 没有这个问题"></a>为什么 AspectJ 没有这个问题</h3><p>官方最后一句：</p>
+<blockquote>
+<p><strong>AspectJ compile-time weaving and load-time weaving do not have this self-invocation issue</strong> because they apply advice <strong>within the bytecode</strong> instead of via a proxy.</p>
+</blockquote>
+<p><strong>这是「代理式 AOP」与「织入式 AOP」的本质差异</strong>，不是 Spring 的实现缺陷。想在 Spring 里彻底摆脱，只能用 S19 提到的 native AspectJ weaving。</p>
+<h2 id="四、根因二：对象不是容器管理的"><a href="#四、根因二：对象不是容器管理的" class="headerlink" title="四、根因二：对象不是容器管理的"></a>四、根因二：对象不是容器管理的</h2><pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token comment">// 自己 new 的，没有代理</span>
+<span class="token class-name">OrderService</span> service <span class="token operator">=</span> <span class="token keyword">new</span> <span class="token class-name">OrderServiceImpl</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+service<span class="token punctuation">.</span><span class="token function">create</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>          <span class="token comment">// @Transactional / @Cacheable 全部失效，且无任何报错</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<p><strong>判定方法</strong>（两行）：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token class-name">System</span><span class="token punctuation">.</span>out<span class="token punctuation">.</span><span class="token function">println</span><span class="token punctuation">(</span>service<span class="token punctuation">.</span><span class="token function">getClass</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">.</span><span class="token function">getName</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+<span class="token comment">// 有代理：com.example.OrderServiceImpl$$SpringCGLIB$$0  或  jdk.proxy2.$Proxy42</span>
+<span class="token comment">// 无代理：com.example.OrderServiceImpl</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<p>常见来源：</p>
+<table>
+<thead>
+<tr>
+<th>来源</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>new XxxService()</code></td>
+<td>最直接</td>
+</tr>
+<tr>
+<td><code>@Bean</code> 方法里 <code>new</code> 后<strong>不作为 Bean 返回</strong></td>
+<td>比如返回了包装对象</td>
+</tr>
+<tr>
+<td>静态工具类里持有实例</td>
+<td>生命周期不受容器管理</td>
+</tr>
+<tr>
+<td>反序列化出来的对象</td>
+<td>不经过容器</td>
+</tr>
+<tr>
+<td>从缓存&#x2F;线程池里带出来的旧引用</td>
+<td>可能是容器关闭前的对象</td>
+</tr>
+</tbody></table>
+<blockquote>
+<p>工程结论，非官方原文：这类问题的隐蔽之处在于<strong>完全静默</strong> —— 方法正常执行，只是没有事务、没有缓存、没有日志。防范手段是「<strong>领域层不许出现 <code>new</code> 服务类</strong>」这条纪律，以及代码评审时盯 <code>new XxxService</code>。</p>
+</blockquote>
+<h2 id="五、根因三：切点不匹配"><a href="#五、根因三：切点不匹配" class="headerlink" title="五、根因三：切点不匹配"></a>五、根因三：切点不匹配</h2><p>S19 给了完整排查清单，这里只强调三个高频错误：</p>
+<table>
+<thead>
+<tr>
+<th>错误</th>
+<th>表现</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>漏了返回类型的 <code>*</code></td>
+<td>完全不匹配，不报错</td>
+</tr>
+<tr>
+<td>包名用了 <code>.</code> 而不是 <code>..</code></td>
+<td>子包里的方法漏掉</td>
+</tr>
+<tr>
+<td><code>@annotation</code> 与 <code>@within</code> 混用</td>
+<td>注解标在类上却用 <code>@annotation</code> 匹配方法</td>
+</tr>
+</tbody></table>
+<p><strong>快速验证手段</strong>：把切点临时改成最宽的形式，看有没有输出。</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token comment">// 临时放宽，确认代理链路是否通</span>
+<span class="token annotation punctuation">@Pointcut</span><span class="token punctuation">(</span><span class="token string">"execution(* *(..))"</span><span class="token punctuation">)</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<p>有输出 → 说明代理是通的，问题在切点表达式；没输出 → 问题在根因 1、2 或 4。</p>
+<h2 id="六、根因四：方法不可被代理"><a href="#六、根因四：方法不可被代理" class="headerlink" title="六、根因四：方法不可被代理"></a>六、根因四：方法不可被代理</h2><table>
+<thead>
+<tr>
+<th>修饰符</th>
+<th>能否被通知</th>
+<th>原因</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>public</code></td>
+<td>✔（JDK 代理仅限接口方法）</td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>protected</code></td>
+<td>✔（仅 CGLIB）</td>
+<td>子类可覆盖</td>
+</tr>
+<tr>
+<td><code>private</code></td>
+<td><strong>✘</strong></td>
+<td>子类无法覆盖</td>
+</tr>
+<tr>
+<td><code>final</code> 方法</td>
+<td><strong>✘</strong></td>
+<td>无法覆盖</td>
+</tr>
+<tr>
+<td><code>static</code> 方法</td>
+<td><strong>✘</strong></td>
+<td>不属于实例</td>
+</tr>
+<tr>
+<td>不同包的包私有方法</td>
+<td><strong>✘</strong>（等同 private）</td>
+<td>子类不可见</td>
+</tr>
+</tbody></table>
+<p>官方原文（S21 引过）：</p>
+<blockquote>
+<p><code>final</code> methods cannot be advised, because they cannot be overridden. <code>private</code> methods cannot be advised, because they cannot be overridden.</p>
+</blockquote>
+<p><strong><code>@Transactional</code> 标在 <code>private</code> 方法上不会生效，也不会报错</strong> —— 这是 Spring 事务里最高频的坑之一。</p>
+<blockquote>
+<p>工程结论，非官方原文：Spring 6.x 起对「<code>@Transactional</code> 标在非 public 方法上」会输出警告日志；但 <code>@Async</code>、<code>@Cacheable</code> 等仍可能是静默的。所以「注解加在 private 方法上」这件事要靠 code review 拦，不能指望框架报错。</p>
+</blockquote>
+<h2 id="七、根因五（补充）：代理类型导致注入失败"><a href="#七、根因五（补充）：代理类型导致注入失败" class="headerlink" title="七、根因五（补充）：代理类型导致注入失败"></a>七、根因五（补充）：代理类型导致注入失败</h2><p>严格说这不是「失效」，而是「没注入上」，但现象常被误认为失效：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token annotation punctuation">@Service</span>
+<span class="token keyword">public</span> <span class="token keyword">class</span> <span class="token class-name">UserServiceImpl</span> <span class="token keyword">implements</span> <span class="token class-name">UserService</span> <span class="token punctuation">&#123;</span> <span class="token punctuation">&#125;</span>
+
+<span class="token annotation punctuation">@Autowired</span>
+<span class="token keyword">private</span> <span class="token class-name">UserServiceImpl</span> userServiceImpl<span class="token punctuation">;</span>   <span class="token comment">// JDK 代理下失败！</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>JDK 动态代理对象<strong>不是 <code>UserServiceImpl</code> 的实例</strong>，只实现 <code>UserService</code> 接口。所以：</p>
+<pre class="line-numbers language-none"><code class="language-none">NoSuchBeanDefinitionException: No qualifying bean of type &#39;com.example.UserServiceImpl&#39;<span aria-hidden="true" class="line-numbers-rows"><span></span></span></code></pre>
+
+<p><strong>表现是启动失败，不是运行期失效</strong> —— 所以严格讲它不在「AOP 失效」范畴，但很多人排查时会往 AOP 方向想，白绕一圈。</p>
+<p><strong>解法</strong>：注入接口；或对这一个 Bean 用 <code>@Proxyable(ProxyType.TARGET_CLASS)</code>（S21）。</p>
+<h2 id="八、三个注解叠在一起的经典故障"><a href="#八、三个注解叠在一起的经典故障" class="headerlink" title="八、三个注解叠在一起的经典故障"></a>八、三个注解叠在一起的经典故障</h2><p>最麻烦的不是单个根因，而是组合：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token annotation punctuation">@Service</span>
+<span class="token keyword">public</span> <span class="token keyword">class</span> <span class="token class-name">ReportService</span> <span class="token punctuation">&#123;</span>
+
+    <span class="token annotation punctuation">@Transactional</span>
+    <span class="token keyword">public</span> <span class="token keyword">void</span> <span class="token function">generate</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+        <span class="token keyword">this</span><span class="token punctuation">.</span><span class="token function">build</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>          <span class="token comment">// ① 自调用，@Async 失效</span>
+    <span class="token punctuation">&#125;</span>
+
+    <span class="token annotation punctuation">@Async</span>
+    <span class="token annotation punctuation">@Transactional</span>
+    <span class="token keyword">private</span> <span class="token keyword">void</span> <span class="token function">build</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span> <span class="token punctuation">&#125;</span>   <span class="token comment">// ② private，两个注解都失效</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p><strong>两行代码，两个根因，三个注解全部失效，且没有任何报错。</strong></p>
+<p>排查这种代码的正确顺序：</p>
+<pre class="line-numbers language-none"><code class="language-none">① 打印 getClass()  → 确认 ReportService 有没有代理
+② 看调用入口      → generate() 是从外部调的吗
+③ 看 build() 修饰符 → private？→ 换成 public 并挪到独立 Bean<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<h2 id="九、排查决策树"><a href="#九、排查决策树" class="headerlink" title="九、排查决策树"></a>九、排查决策树</h2><pre class="line-numbers language-none"><code class="language-none">AOP 没生效
+├─ 打印 bean.getClass().getName()
+│  ├─ 不是 $$...CGLIB$$ &#x2F; $Proxy
+│  │   ├─ 对象是 new 出来的？ → 根因二
+│  │   └─ 完全没有切点匹配它？ → 根因三（放宽切点验证）
+│  └─ 是代理
+│      ├─ 方法修饰符是 private&#x2F;final&#x2F;static？ → 根因四
+│      ├─ 调用来自同一个类内部？ → 根因一
+│      ├─ 方法不在接口里，且用 JDK 代理？ → 根因四（用 CGLIB 或加接口）
+│      └─ 通知执行了但顺序不对？ → 不是失效，看 S20 的顺序规则<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<h2 id="十、把四个根因映射回前面的章节"><a href="#十、把四个根因映射回前面的章节" class="headerlink" title="十、把四个根因映射回前面的章节"></a>十、把四个根因映射回前面的章节</h2><table>
+<thead>
+<tr>
+<th>根因</th>
+<th>来自哪一章</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>自调用</td>
+<td>S17 三条边界之「基于代理」、S21 第七节</td>
+</tr>
+<tr>
+<td>不是容器管理</td>
+<td>S17 三条边界之「只能拦容器 Bean」</td>
+</tr>
+<tr>
+<td>切点不匹配</td>
+<td>S19 全章</td>
+</tr>
+<tr>
+<td>方法不可代理</td>
+<td>S19 第十节、S21 第四节</td>
+</tr>
+<tr>
+<td>代理类型不兼容</td>
+<td>S21 第三节</td>
+</tr>
+</tbody></table>
+<p><strong>这也说明一件事</strong>：AOP 的所有「坑」都不是 Spring 的 bug，而是「代理 + 只能拦方法执行」这两条前提的必然推论。理解了前提，这些坑就不需要背。</p>
+<h2 id="十一、小结与下一篇"><a href="#十一、小结与下一篇" class="headerlink" title="十一、小结与下一篇"></a>十一、小结与下一篇</h2><ul>
+<li>四个根因：自调用、非容器对象、切点不匹配、方法不可代理；</li>
+<li>自调用三解法：拆 Bean（官方最佳）&gt; 自注入 &gt; <code>AopContext</code>（强烈不推荐）；</li>
+<li>判定「有没有代理」只用一个 <code>getClass().getName()</code>；</li>
+<li><code>private</code> + <code>@Transactional</code> 是最常见的静默失效；</li>
+<li>这些限制源自「代理式 AOP」，AspectJ 的织入式 AOP 没有自调用问题。</li>
+</ul>
+<p>AOP 模块（S17–S22）到此结束。下一篇 <a href="/java/spring-framework/spring-23-resources-conversion/">S23 Resource 与类型转换</a>：<code>Resource</code> 抽象、<code>PropertyEditor</code> 与 <code>Converter</code> 两代类型转换机制的区别，以及为什么 <code>@Value</code> 能把字符串转成 <code>Duration</code>。</p>
+<p>上一篇：<a href="/java/spring-framework/spring-21-proxy/">代理机制</a> ｜ 下一篇：<a href="/java/spring-framework/spring-23-resources-conversion/">Resource 与类型转换</a> ｜ <a href="/java/spring-framework/spring-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>
