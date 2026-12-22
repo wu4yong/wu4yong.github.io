@@ -1,0 +1,430 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>seata-20-事务上下文的传播 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-02-01</span>
+  </div>
+
+  <h1 class="mb-title">seata-20-事务上下文的传播</h1>
+  <div class="mb-sub">
+    分类：database · seata
+     ｜ 标签：Seata
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-seata"></div>
+
+<h1 id="事务上下文的传播：XID-怎么跨线程、跨服务"><a href="#事务上下文的传播：XID-怎么跨线程、跨服务" class="headerlink" title="事务上下文的传播：XID 怎么跨线程、跨服务"></a>事务上下文的传播：XID 怎么跨线程、跨服务</h1><h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>掌握 <code>RootContext</code> 的三个 API 与「是否在全局事务中」的判定方法；</li>
+<li>理解默认 <code>ThreadLocal</code> 实现的边界，以及「挂起」的正确用法；</li>
+<li>看懂 Dubbo 的 <code>TransactionPropagationFilter</code>，从而能给任意框架写适配。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><p>SE03 三角色、SE19 第一个全局事务。</p>
+<h2 id="三、RootContext：XID-的家"><a href="#三、RootContext：XID-的家" class="headerlink" title="三、RootContext：XID 的家"></a>三、RootContext：XID 的家</h2><p>官方定义很清楚：<RichMediaReference>[“<a target="_blank" rel="noopener" href="https://seata.apache.org/zh-cn/docs/user/microservice/%22]">https://seata.apache.org/zh-cn/docs/user/microservice/&quot;]</a></RichMediaReference></p>
+<blockquote>
+<p>Seata 的事务上下文由 RootContext 来管理。应用开启一个全局事务后，RootContext 会自动绑定该事务的 XID，事务结束（提交或回滚完成），RootContext 会自动解绑 XID。</p>
+</blockquote>
+<p>三个 API：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token class-name">RootContext</span><span class="token punctuation">.</span><span class="token function">bind</span><span class="token punctuation">(</span>xid<span class="token punctuation">)</span><span class="token punctuation">;</span>              <span class="token comment">// 绑定</span>
+<span class="token class-name">String</span> xid <span class="token operator">=</span> <span class="token class-name">RootContext</span><span class="token punctuation">.</span><span class="token function">unbind</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>  <span class="token comment">// 解绑并返回原值</span>
+<span class="token class-name">String</span> xid <span class="token operator">=</span> <span class="token class-name">RootContext</span><span class="token punctuation">.</span><span class="token function">getXID</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>  <span class="token comment">// 读取</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<p>判定是否在全局事务中，官方给的是这段实现：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">public</span> <span class="token keyword">static</span> <span class="token keyword">boolean</span> <span class="token function">inGlobalTransaction</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+    <span class="token keyword">return</span> <span class="token constant">CONTEXT_HOLDER</span><span class="token punctuation">.</span><span class="token function">get</span><span class="token punctuation">(</span><span class="token constant">KEY_XID</span><span class="token punctuation">)</span> <span class="token operator">!=</span> <span class="token keyword">null</span><span class="token punctuation">;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<p><strong>这条判定是整个集成体系的地基</strong>：<code>Branch Register</code> 发不发、undo 记不记、消息发半消息还是普通消息，全都看它。</p>
+<h2 id="四、服务内部：ThreadLocal-的天然后果"><a href="#四、服务内部：ThreadLocal-的天然后果" class="headerlink" title="四、服务内部：ThreadLocal 的天然后果"></a>四、服务内部：ThreadLocal 的天然后果</h2><p>官方直接贴了默认实现：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token keyword">public</span> <span class="token keyword">class</span> <span class="token class-name">ThreadLocalContextCore</span> <span class="token keyword">implements</span> <span class="token class-name">ContextCore</span> <span class="token punctuation">&#123;</span>
+    <span class="token keyword">private</span> <span class="token class-name">ThreadLocal</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token class-name">Map</span><span class="token punctuation">&lt;</span><span class="token class-name">String</span><span class="token punctuation">,</span> <span class="token class-name">String</span><span class="token punctuation">></span><span class="token punctuation">></span></span> threadLocal <span class="token operator">=</span> <span class="token punctuation">.</span><span class="token punctuation">.</span><span class="token punctuation">.</span><span class="token punctuation">;</span>
+    <span class="token punctuation">.</span><span class="token punctuation">.</span><span class="token punctuation">.</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>结论有三条，都是官方原意：</p>
+<ol>
+<li><strong>同一线程内天然传播</strong>：「服务内部的 XID 传播通常是天然地通过同一个线程的调用链路串连起来的。默认不做任何处理，事务的上下文就是传播下去的。」</li>
+<li><strong>新线程不传播</strong>：<code>new Thread</code>、线程池里的任务拿不到 XID。这就是 SE19 里 RocketMQ 那条注的根因。</li>
+<li><strong>异步回调不传播</strong>：<code>CompletableFuture</code> 的默认执行器不会继承 ThreadLocal。</li>
+</ol>
+<h3 id="挂起与恢复"><a href="#挂起与恢复" class="headerlink" title="挂起与恢复"></a>挂起与恢复</h3><p>需要「临时跳出全局事务」时，官方给了标准写法：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token class-name">String</span> xid <span class="token operator">=</span> <span class="token class-name">RootContext</span><span class="token punctuation">.</span><span class="token function">unbind</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>   <span class="token comment">// 挂起</span>
+<span class="token comment">// TODO: 运行在全局事务外的业务逻辑</span>
+<span class="token class-name">RootContext</span><span class="token punctuation">.</span><span class="token function">bind</span><span class="token punctuation">(</span>xid<span class="token punctuation">)</span><span class="token punctuation">;</span>               <span class="token comment">// 恢复</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<p>典型场景：全局事务里要写一条<strong>不需要回滚的审计日志</strong>，或者要查一个<strong>不能被全局锁阻塞</strong>的第三方接口。</p>
+<blockquote>
+<p>工程结论，非官方原文：<code>unbind</code> 之后忘了 <code>bind</code>，是比「忘记加注解」更隐蔽的 bug。事务看似正常提交，但后续分支因为 XID 不在而没注册，回滚时缺一块。务必用 <code>try/finally</code>。</p>
+</blockquote>
+<h2 id="五、跨服务：把-XID-塞进调用头"><a href="#五、跨服务：把-XID-塞进调用头" class="headerlink" title="五、跨服务：把 XID 塞进调用头"></a>五、跨服务：把 XID 塞进调用头</h2><p>官方的判断很干脆：</p>
+<blockquote>
+<p>跨服务调用场景下的事务传播，本质上就是要把 XID 通过服务调用传递到服务提供方，并绑定到 RootContext 中去。只要能做到这点，理论上 Seata 可以支持任意的微服务框架。</p>
+</blockquote>
+<p>所以「支持某个框架」&#x3D; 写一个拦截器，做四件事：</p>
+<pre class="line-numbers language-none"><code class="language-none">消费方：XID 存在 → 塞进调用头
+提供方：头里有 XID → 绑定到 RootContext
+提供方：调用结束 → 解绑（如果有新 XID 则绑回去）<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<h2 id="六、Dubbo-的实现（官方源码解析）"><a href="#六、Dubbo-的实现（官方源码解析）" class="headerlink" title="六、Dubbo 的实现（官方源码解析）"></a>六、Dubbo 的实现（官方源码解析）</h2><p>官方用 Dubbo 的 <code>Filter</code> 机制实现，代码值得逐段读：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token annotation punctuation">@Activate</span><span class="token punctuation">(</span>group <span class="token operator">=</span> <span class="token punctuation">&#123;</span> <span class="token class-name">Constants</span><span class="token punctuation">.</span><span class="token constant">PROVIDER</span><span class="token punctuation">,</span> <span class="token class-name">Constants</span><span class="token punctuation">.</span><span class="token constant">CONSUMER</span> <span class="token punctuation">&#125;</span><span class="token punctuation">,</span> order <span class="token operator">=</span> <span class="token number">100</span><span class="token punctuation">)</span>
+<span class="token keyword">public</span> <span class="token keyword">class</span> <span class="token class-name">TransactionPropagationFilter</span> <span class="token keyword">implements</span> <span class="token class-name">Filter</span> <span class="token punctuation">&#123;</span>
+
+    <span class="token keyword">public</span> <span class="token class-name">Result</span> <span class="token function">invoke</span><span class="token punctuation">(</span><span class="token class-name">Invoker</span><span class="token generics"><span class="token punctuation">&lt;</span><span class="token operator">?</span><span class="token punctuation">></span></span> invoker<span class="token punctuation">,</span> <span class="token class-name">Invocation</span> invocation<span class="token punctuation">)</span> <span class="token keyword">throws</span> <span class="token class-name">RpcException</span> <span class="token punctuation">&#123;</span>
+        <span class="token class-name">String</span> xid <span class="token operator">=</span> <span class="token class-name">RootContext</span><span class="token punctuation">.</span><span class="token function">getXID</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token class-name">String</span> rpcXid <span class="token operator">=</span> <span class="token class-name">RpcContext</span><span class="token punctuation">.</span><span class="token function">getContext</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">.</span><span class="token function">getAttachment</span><span class="token punctuation">(</span><span class="token class-name">RootContext</span><span class="token punctuation">.</span><span class="token constant">KEY_XID</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token keyword">boolean</span> bind <span class="token operator">=</span> <span class="token boolean">false</span><span class="token punctuation">;</span>
+
+        <span class="token keyword">if</span> <span class="token punctuation">(</span>xid <span class="token operator">!=</span> <span class="token keyword">null</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+            <span class="token comment">// Consumer：把 XID 置入 RPC 的 attachment</span>
+            <span class="token class-name">RpcContext</span><span class="token punctuation">.</span><span class="token function">getContext</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">.</span><span class="token function">setAttachment</span><span class="token punctuation">(</span><span class="token class-name">RootContext</span><span class="token punctuation">.</span><span class="token constant">KEY_XID</span><span class="token punctuation">,</span> xid<span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token punctuation">&#125;</span> <span class="token keyword">else</span> <span class="token punctuation">&#123;</span>
+            <span class="token comment">// Provider：把 RPC 传来的 XID 绑定到当前运行时</span>
+            <span class="token keyword">if</span> <span class="token punctuation">(</span>rpcXid <span class="token operator">!=</span> <span class="token keyword">null</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+                <span class="token class-name">RootContext</span><span class="token punctuation">.</span><span class="token function">bind</span><span class="token punctuation">(</span>rpcXid<span class="token punctuation">)</span><span class="token punctuation">;</span>
+                bind <span class="token operator">=</span> <span class="token boolean">true</span><span class="token punctuation">;</span>
+            <span class="token punctuation">&#125;</span>
+        <span class="token punctuation">&#125;</span>
+
+        <span class="token keyword">try</span> <span class="token punctuation">&#123;</span>
+            <span class="token keyword">return</span> invoker<span class="token punctuation">.</span><span class="token function">invoke</span><span class="token punctuation">(</span>invocation<span class="token punctuation">)</span><span class="token punctuation">;</span>
+        <span class="token punctuation">&#125;</span> <span class="token keyword">finally</span> <span class="token punctuation">&#123;</span>
+            <span class="token keyword">if</span> <span class="token punctuation">(</span>bind<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+                <span class="token class-name">String</span> unbindXid <span class="token operator">=</span> <span class="token class-name">RootContext</span><span class="token punctuation">.</span><span class="token function">unbind</span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+                <span class="token keyword">if</span> <span class="token punctuation">(</span><span class="token operator">!</span>rpcXid<span class="token punctuation">.</span><span class="token function">equalsIgnoreCase</span><span class="token punctuation">(</span>unbindXid<span class="token punctuation">)</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+                    <span class="token constant">LOGGER</span><span class="token punctuation">.</span><span class="token function">warn</span><span class="token punctuation">(</span><span class="token string">"xid in change during RPC from "</span> <span class="token operator">+</span> rpcXid <span class="token operator">+</span> <span class="token string">" to "</span> <span class="token operator">+</span> unbindXid<span class="token punctuation">)</span><span class="token punctuation">;</span>
+                    <span class="token keyword">if</span> <span class="token punctuation">(</span>unbindXid <span class="token operator">!=</span> <span class="token keyword">null</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+                        <span class="token class-name">RootContext</span><span class="token punctuation">.</span><span class="token function">bind</span><span class="token punctuation">(</span>unbindXid<span class="token punctuation">)</span><span class="token punctuation">;</span>
+                    <span class="token punctuation">&#125;</span>
+                <span class="token punctuation">&#125;</span>
+            <span class="token punctuation">&#125;</span>
+        <span class="token punctuation">&#125;</span>
+    <span class="token punctuation">&#125;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>这段代码有四个值得学的设计：</p>
+<table>
+<thead>
+<tr>
+<th>设计</th>
+<th>为什么这么做</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>@Activate(group = {PROVIDER, CONSUMER}, order = 100)</code></td>
+<td>同一段逻辑同时装在消费方和提供方，靠「本线程有没有 XID」自动分流</td>
+</tr>
+<tr>
+<td><code>if (xid != null) setAttachment</code></td>
+<td>消费方：只传递，不覆盖已成为提供方的上下文</td>
+</tr>
+<tr>
+<td><code>finally</code> 里 unbind</td>
+<td>提供方必须清理，否则线程复用会串事务</td>
+</tr>
+<tr>
+<td><code>!rpcXid.equalsIgnoreCase(unbindXid)</code> 时把 <code>unbindXid</code> 绑回去</td>
+<td>保护「RPC 内部开启了新全局事务」的场景，不能把新上下文清掉</td>
+</tr>
+</tbody></table>
+<p>最后那一条（<code>bind [xid] back to RootContext</code>）是很多人写自定义拦截器时漏掉的：<strong>提供方内部又发起了一个新的全局事务</strong>，这时不能简单 unbind 完就走。</p>
+<h2 id="七、其他框架怎么做"><a href="#七、其他框架怎么做" class="headerlink" title="七、其他框架怎么做"></a>七、其他框架怎么做</h2><p>官方这一页只详细讲了 Dubbo，其他框架的处理方式需要按第 5 节的四步套路自行实现：</p>
+<table>
+<thead>
+<tr>
+<th>框架</th>
+<th>传递位置</th>
+<th>现成支持</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Dubbo</td>
+<td><code>RpcContext</code> attachment</td>
+<td>内置 <code>TransactionPropagationFilter</code></td>
+</tr>
+<tr>
+<td>Spring Cloud（Feign&#x2F;RestTemplate）</td>
+<td>HTTP Header</td>
+<td>官方说明需 <code>spring-cloud-starter-alibaba-seata</code> 做上下文传递</td>
+</tr>
+<tr>
+<td>gRPC</td>
+<td>Metadata</td>
+<td>需自行实现 <code>ClientInterceptor</code> &#x2F; <code>ServerInterceptor</code></td>
+</tr>
+<tr>
+<td>自研 RPC</td>
+<td>协议头</td>
+<td>自己写，按四步走</td>
+</tr>
+</tbody></table>
+<p>Spring Cloud 那一条在官方升级指南里有明确表述：</p>
+<blockquote>
+<p>使用 spring cloud 框架时需要使用 <strong>Spring Cloud Alibaba</strong> 来进行 seata 事务上下文的传递</p>
+</blockquote>
+<p>也就是说：<strong>纯 Spring Cloud 官方组件不带 Seata 上下文传递</strong>，必须引 Alibaba 的封装。</p>
+<blockquote>
+<p>工程结论，非官方原文：Feign 调用的 XID 传递靠 <code>RequestInterceptor</code> 把 XID 写进 header，服务端靠 <code>HandlerInterceptor</code> 读出来 bind。如果你自己写，务必覆盖「服务端读取后必须解绑」——Tomcat 线程是复用的，不解绑会把上一个请求的 XID 带到下一个请求。</p>
+</blockquote>
+<h2 id="八、XID-丢失的四种现象与定位"><a href="#八、XID-丢失的四种现象与定位" class="headerlink" title="八、XID 丢失的四种现象与定位"></a>八、XID 丢失的四种现象与定位</h2><table>
+<thead>
+<tr>
+<th>现象</th>
+<th>原因</th>
+<th>定位</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>只有发起方有全局事务，下游数据没回滚</td>
+<td>header&#x2F;attachment 没传</td>
+<td>抓包看调用头有没有 <code>TX_XID</code></td>
+</tr>
+<tr>
+<td>下游报「无全局事务」但日志里有 XID</td>
+<td>提供方没 bind</td>
+<td>看拦截器是否生效（Dubbo 看 <code>@Activate</code> 是否被加载）</td>
+</tr>
+<tr>
+<td>偶发串事务</td>
+<td>提供方没 unbind</td>
+<td>线程复用导致 XID 残留</td>
+</tr>
+<tr>
+<td>异步任务里没有 XID</td>
+<td>ThreadLocal 不跨线程</td>
+<td>手动 <code>RootContext.bind(xid)</code> 后 <code>finally</code> 解绑</td>
+</tr>
+</tbody></table>
+<h2 id="九、小结与下一篇"><a href="#九、小结与下一篇" class="headerlink" title="九、小结与下一篇"></a>九、小结与下一篇</h2><p>三句话：</p>
+<ol>
+<li><code>RootContext</code> 用 <code>ThreadLocal</code> 存 XID，<strong>同线程天然传播，跨线程必须手传</strong>；</li>
+<li>跨服务传播 &#x3D; 消费方塞头 + 提供方绑定 + 提供方解绑，官方 Dubbo Filter 是标准范本；</li>
+<li>挂起用 <code>unbind</code>&#x2F;<code>bind</code>，必须 <code>try/finally</code>。</li>
+</ol>
+<p>下一篇 SE21 讲 ORM 框架支持：MyBatis、MyBatis-Plus、JPA 在 Seata 下的注意事项，尤其是批量操作与自定义 SQL 对镜像生成的影响。</p>
+<p>上一篇：<a href="/database/seata/seata-19-first-global-tx/">第一个全局事务：把官方 Quickstart 拆开看</a> ｜ 下一篇：<a href="/database/seata/seata-21-orm-framework/">ORM 框架支持与 JDBC 边界</a> ｜ <a href="/database/seata/seata-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

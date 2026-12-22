@@ -1,0 +1,433 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>seata-23-AT的写隔离与读隔离 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-02-02</span>
+  </div>
+
+  <h1 class="mb-title">seata-23-AT的写隔离与读隔离</h1>
+  <div class="mb-sub">
+    分类：database · seata
+     ｜ 标签：Seata
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-seata"></div>
+
+<h1 id="AT-的写隔离与读隔离：全局锁到底锁了什么"><a href="#AT-的写隔离与读隔离：全局锁到底锁了什么" class="headerlink" title="AT 的写隔离与读隔离：全局锁到底锁了什么"></a>AT 的写隔离与读隔离：全局锁到底锁了什么</h1><h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>说清全局锁的获取时机与「拿不到就回滚」的机制；</li>
+<li>用 tx1&#x2F;tx2 的时序推导「不会脏写」的结论；</li>
+<li>掌握默认隔离级别「读未提交」的含义，以及 <code>SELECT FOR UPDATE</code> 与 <code>@GlobalLock</code> 的取舍。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><p>SE22 一阶段的第 6 步（申请全局锁）。这一篇把这一步展开。</p>
+<h2 id="三、写隔离的三条规则"><a href="#三、写隔离的三条规则" class="headerlink" title="三、写隔离的三条规则"></a>三、写隔离的三条规则</h2><p>官方原文，只有三行，但每行都是硬约束：<RichMediaReference>[“<a target="_blank" rel="noopener" href="https://seata.apache.org/zh-cn/docs/dev/mode/at-mode/%22]">https://seata.apache.org/zh-cn/docs/dev/mode/at-mode/&quot;]</a></RichMediaReference></p>
+<blockquote>
+<ul>
+<li>一阶段本地事务提交前，需要确保先拿到 <strong>全局锁</strong>。</li>
+<li>拿不到 <strong>全局锁</strong>，不能提交本地事务。</li>
+<li>拿 <strong>全局锁</strong> 的尝试被限制在一定范围内，超出范围将放弃，并回滚本地事务，释放本地锁。</li>
+</ul>
+</blockquote>
+<p>第三条对应两个参数（SE13 已列）：</p>
+<table>
+<thead>
+<tr>
+<th>参数</th>
+<th>默认</th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>client.rm.lock.retryInterval</code></td>
+<td>10 ms</td>
+<td>重试间隔</td>
+</tr>
+<tr>
+<td><code>client.rm.lock.retryTimes</code></td>
+<td>30</td>
+<td>重试次数</td>
+</tr>
+</tbody></table>
+<p>所以<strong>默认最多等 300ms</strong>，超时就放弃、回滚本地事务。这就是 <code>LockConflictException</code> 的来源。</p>
+<h2 id="四、时序推演：为什么不会脏写"><a href="#四、时序推演：为什么不会脏写" class="headerlink" title="四、时序推演：为什么不会脏写"></a>四、时序推演：为什么不会脏写</h2><p>官方给的例子：两个全局事务 tx1、tx2 同时更新 <code>a</code> 表 <code>m</code> 字段，初值 1000。</p>
+<h3 id="场景一：tx1-先成功"><a href="#场景一：tx1-先成功" class="headerlink" title="场景一：tx1 先成功"></a>场景一：tx1 先成功</h3><pre class="line-numbers language-none"><code class="language-none">tx1：拿本地锁 → UPDATE m &#x3D; 1000-100 &#x3D; 900 → 申请全局锁（成功）
+     → 本地提交（释放本地锁）→ 全局锁仍被 tx1 持有
+tx2：拿本地锁 → UPDATE m &#x3D; 900-100 &#x3D; 800 → 申请全局锁（失败，tx1 持有）
+     → 重试等待 → tx1 全局提交释放全局锁 → tx2 拿到 → 本地提交<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>结果：<code>m = 800</code>，两次扣减都生效。</p>
+<p><strong>关键点</strong>：tx2 的本地事务已经执行了（内存里 800），但<strong>不能提交</strong>，因为全局锁没拿到。它在等，而不是在写。</p>
+<h3 id="场景二：tx1-全局回滚"><a href="#场景二：tx1-全局回滚" class="headerlink" title="场景二：tx1 全局回滚"></a>场景二：tx1 全局回滚</h3><p>这是最能说明问题的场景，官方描述得很细：</p>
+<blockquote>
+<p>如果 tx1 的二阶段全局回滚，则 tx1 需要重新获取该数据的本地锁，进行反向补偿的更新操作。此时，如果 tx2 仍在等待该数据的全局锁，同时持有本地锁，则 <strong>tx1 的分支回滚会失败</strong>。分支的回滚会一直重试，直到 tx2 的全局锁等锁超时，放弃全局锁并回滚本地事务释放本地锁，tx1 的分支回滚最终成功。</p>
+</blockquote>
+<p>时序：</p>
+<pre class="line-numbers language-none"><code class="language-none">tx1：一阶段提交 m&#x3D;900，持有全局锁
+tx2：本地 UPDATE m&#x3D;800（未提交），等全局锁
+tx1：全局回滚 → 需要拿本地锁改回 1000 → 但 tx2 持有本地锁 → tx1 回滚失败，重试
+tx2：等全局锁超时（300ms）→ 放弃 → 回滚本地事务 → 释放本地锁，m 回到 900
+tx1：拿到本地锁 → 补偿 UPDATE m&#x3D;1000 → 成功<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>官方的结论：</p>
+<blockquote>
+<p>因为整个过程 <strong>全局锁</strong> 在 tx1 结束前一直是被 tx1 持有的，所以<strong>不会发生脏写</strong>的问题。</p>
+</blockquote>
+<p><strong>这就是全局锁存在的全部理由</strong>：它保证「一个数据行在某个全局事务结束前，别人不能提交对它的修改」。没有它，tx2 提交 800、tx1 再回滚成 1000，就会丢掉 tx2 的扣减。</p>
+<h3 id="代价：可能「饿死」"><a href="#代价：可能「饿死」" class="headerlink" title="代价：可能「饿死」"></a>代价：可能「饿死」</h3><p>场景二里 tx2 白干了（回滚本地事务）。高并发热点行上，这种「重试-超时-回滚」会反复发生，表现为<strong>大量 <code>LockConflictException</code> 和业务失败</strong>。</p>
+<blockquote>
+<p>工程结论，非官方原文：全局锁是「以可用性换一致性」的设计。热点行更新要么排队（业务层串行化），要么分散（拆行、分片），指望调大 <code>retryTimes</code> 解决问题只会把 RT 拉长。</p>
+</blockquote>
+<h2 id="五、读隔离：默认是「读未提交」"><a href="#五、读隔离：默认是「读未提交」" class="headerlink" title="五、读隔离：默认是「读未提交」"></a>五、读隔离：默认是「读未提交」</h2><p>官方这段是很多人第一次看到会愣住的：</p>
+<blockquote>
+<p>在数据库本地事务隔离级别<strong>读已提交（Read Committed）<strong>或以上的基础上，Seata（AT 模式）的默认全局隔离级别是</strong>读未提交（Read Uncommitted）</strong>。</p>
+</blockquote>
+<p>为什么？因为一阶段就提交了本地事务——<strong>别的全局事务能立刻看到你还没最终确定的修改</strong>。如果那时你全局回滚，别人读到的就是「脏数据」（严格说是「脏读在全局事务层面」）。</p>
+<h3 id="需要读已提交怎么办"><a href="#需要读已提交怎么办" class="headerlink" title="需要读已提交怎么办"></a>需要读已提交怎么办</h3><p>官方给了唯一方案：</p>
+<blockquote>
+<p>如果应用在特定场景下，必需要求全局的<strong>读已提交</strong>，目前 Seata 的方式是通过 <code>SELECT FOR UPDATE</code> 语句的代理。</p>
+</blockquote>
+<p>机制（官方描述）：</p>
+<blockquote>
+<p><code>SELECT FOR UPDATE</code> 语句的执行会申请<strong>全局锁</strong>，如果<strong>全局锁</strong>被其他事务持有，则释放本地锁（回滚 SELECT FOR UPDATE 语句的本地执行）并重试。这个过程中，查询是被 block 住的，直到<strong>全局锁</strong>拿到，即读取的相关数据是<strong>已提交</strong>的，才返回。</p>
+</blockquote>
+<p>而官方也说明了范围限制：</p>
+<blockquote>
+<p>出于总体性能上的考虑，Seata 目前的方案并没有对所有 SELECT 语句都进行代理，<strong>仅针对 FOR UPDATE 的 SELECT 语句</strong>。</p>
+</blockquote>
+<h2 id="六、-GlobalLock：不想开全局事务时的读隔离"><a href="#六、-GlobalLock：不想开全局事务时的读隔离" class="headerlink" title="六、@GlobalLock：不想开全局事务时的读隔离"></a>六、<code>@GlobalLock</code>：不想开全局事务时的读隔离</h2><p>FAQ 里给了第三种做法，适用于「我只是想读得准一点，不想开全局事务」：</p>
+<p>在业务方法上加 <code>@GlobalLock</code> + <code>@Transactional</code>，配合 <code>SELECT ... FOR UPDATE</code>，就能在没有 <code>@GlobalTransactional</code> 的情况下拿到全局锁。</p>
+<p>它解决的具体问题是：<strong>只是查一下库存够不够，不需要参与全局事务，但要防止读到别人未定的数据</strong>。官方还提到，这样能减少一次 RPC 开销（因为不注册分支）。</p>
+<table>
+<thead>
+<tr>
+<th>方案</th>
+<th>需要全局事务</th>
+<th>效果</th>
+<th>开销</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>默认查询</td>
+<td>不需要</td>
+<td>读未提交（可能读到未定数据）</td>
+<td>最低</td>
+</tr>
+<tr>
+<td><code>SELECT FOR UPDATE</code></td>
+<td>需要（在全局事务内）</td>
+<td>读已提交</td>
+<td>一次全局锁申请</td>
+</tr>
+<tr>
+<td><code>@GlobalLock</code> + <code>@Transactional</code> + <code>FOR UPDATE</code></td>
+<td><strong>不需要</strong></td>
+<td>读已提交</td>
+<td>一次全局锁申请，但不注册分支</td>
+</tr>
+</tbody></table>
+<h2 id="七、隔离性的三种「坑」与判断"><a href="#七、隔离性的三种「坑」与判断" class="headerlink" title="七、隔离性的三种「坑」与判断"></a>七、隔离性的三种「坑」与判断</h2><table>
+<thead>
+<tr>
+<th>现象</th>
+<th>根因</th>
+<th>处理</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>查到别人还没提交的库存</td>
+<td>默认读未提交</td>
+<td><code>FOR UPDATE</code> 或 <code>@GlobalLock</code></td>
+</tr>
+<tr>
+<td>高并发下 <code>LockConflictException</code> 频发</td>
+<td>等锁 300ms 超时</td>
+<td>业务串行化 &#x2F; 拆热点 &#x2F; 换模式</td>
+</tr>
+<tr>
+<td>回滚时校验失败（脏数据）</td>
+<td>数据被外部改过</td>
+<td>查 <code>dataValidation</code> 与外部写入来源</td>
+</tr>
+</tbody></table>
+<p>第二种是最常见的生产问题。它的本质不是配置错，而是<strong>设计问题</strong>。</p>
+<h2 id="八、全局锁存在哪"><a href="#八、全局锁存在哪" class="headerlink" title="八、全局锁存在哪"></a>八、全局锁存在哪</h2><p>全局锁不是数据库锁，而是 <strong>TC 里的一条记录</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>store 模式</th>
+<th>全局锁存放位置</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>file</td>
+<td>TC 内存 + 异步落盘</td>
+</tr>
+<tr>
+<td>db</td>
+<td><code>lock_table</code>（<code>store.db.lockTable</code>）</td>
+</tr>
+<tr>
+<td>redis</td>
+<td>redis KV</td>
+</tr>
+<tr>
+<td>raft</td>
+<td>raft 状态机</td>
+</tr>
+</tbody></table>
+<p>所以「全局锁的性能」取决于 TC 的 store 模式。db 模式下 <code>lock_table</code> 就是热点表，行数会随并发上升而增长。</p>
+<blockquote>
+<p>工程结论，非官方原文：如果你在 <code>lock_table</code> 里看到大量 <code>xid</code>&#x2F;<code>branch_id</code> 组合长期不消失，说明有二阶段没走完的分支（通常是 RM 一直失败），需要按 <code>server.maxCommitRetryTimeout</code> 的重试日志去追。</p>
+</blockquote>
+<h2 id="九、小结与下一篇"><a href="#九、小结与下一篇" class="headerlink" title="九、小结与下一篇"></a>九、小结与下一篇</h2><table>
+<thead>
+<tr>
+<th>概念</th>
+<th>一句话</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>写隔离</td>
+<td>本地提交前必须拿到全局锁，拿不到就回滚本地事务</td>
+</tr>
+<tr>
+<td>不会脏写</td>
+<td>因为全局锁在全局事务结束前一直被持有</td>
+</tr>
+<tr>
+<td>读隔离</td>
+<td>默认读未提交；要读已提交用 <code>SELECT FOR UPDATE</code></td>
+</tr>
+<tr>
+<td>全局锁位置</td>
+<td>TC 的 store，不是数据库</td>
+</tr>
+</tbody></table>
+<p>下一篇 SE24 讲 AT 的 SQL 限制：哪些 SQL 不支持、<code>INSERT</code>&#x2F;<code>DELETE</code> 的镜像怎么取、为什么「无主键表」在 AT 下几乎不可用。</p>
+<p>上一篇：<a href="/database/seata/seata-22-at-mode/">AT 模式：非侵入式的两阶段到底做了什么</a> ｜ 下一篇：<a href="/database/seata/seata-24-sql-restrictions/">AT 的 SQL 支持边界：哪些语句会踩雷</a> ｜ <a href="/database/seata/seata-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

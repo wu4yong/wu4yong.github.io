@@ -1,0 +1,517 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>spring-16-循环依赖与三级缓存 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2025-11-22</span>
+  </div>
+
+  <h1 class="mb-title">spring-16-循环依赖与三级缓存</h1>
+  <div class="mb-sub">
+    分类：java · spring-framework
+     ｜ 标签：Spring
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-spring"></div>
+
+<h1 id="循环依赖与三级缓存"><a href="#循环依赖与三级缓存" class="headerlink" title="循环依赖与三级缓存"></a>循环依赖与三级缓存</h1><blockquote>
+<p><strong>本篇性质说明</strong>：官方文档只承认「setter 注入可以解循环依赖，但不推荐」这一条结论。三级缓存的实现细节、<code>@Async</code> 叠加循环依赖后的失败原因，属于<strong>对源码行为的工程分析</strong>，不是官方文档的叙述。文中会逐段标注，凡标「工程结论」的部分，都是可验证的代码行为，而非官方承诺。</p>
+</blockquote>
+<h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>分清四种循环依赖形态，以及哪些是容器能解的；</li>
+<li>记住官方在 S06 引过的那句「although it is not recommended」到底在说什么；</li>
+<li>讲清三级缓存各自存什么、为什么必须是三级；</li>
+<li>理解「构造器注入救不了」的机制原因；</li>
+<li>掌握四种断环手段及其代价。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><p><a href="/java/spring-framework/spring-06-dependency-injection/">S06</a> 讲过官方对循环依赖的态度，<a href="/java/spring-framework/spring-08-bean-scopes/">S08</a> 讲了作用域，本系列把这两条线接到一起。</p>
+<h2 id="三、先分类：四种形态"><a href="#三、先分类：四种形态" class="headerlink" title="三、先分类：四种形态"></a>三、先分类：四种形态</h2><p>循环依赖不是一个问题，是一族问题。按注入方式和作用域交叉，有四种：</p>
+<table>
+<thead>
+<tr>
+<th>形态</th>
+<th>例子</th>
+<th>容器能解吗</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>① 构造器 ↔ 构造器</strong></td>
+<td>A(构造器要 B) ↔ B(构造器要 A)</td>
+<td><strong>不能</strong></td>
+</tr>
+<tr>
+<td><strong>② setter&#x2F;字段 ↔ setter&#x2F;字段</strong>（单例）</td>
+<td>A 的字段要 B，B 的字段要 A</td>
+<td><strong>能</strong></td>
+</tr>
+<tr>
+<td><strong>③ 构造器 ↔ setter</strong></td>
+<td>A 的构造器要 B，B 的字段要 A</td>
+<td><strong>能</strong>（取决于谁先创建）</td>
+</tr>
+<tr>
+<td><strong>④ 涉及 prototype</strong></td>
+<td>A(singleton) ↔ B(prototype)</td>
+<td><strong>不能</strong></td>
+</tr>
+</tbody></table>
+<p>先把这张表记住，后面所有讨论都在解释它。</p>
+<h2 id="四、官方能给的答案只有一句"><a href="#四、官方能给的答案只有一句" class="headerlink" title="四、官方能给的答案只有一句"></a>四、官方能给的答案只有一句</h2><p>官方在 DI 章节（S06 引用过）说的：</p>
+<blockquote>
+<p>If you use predominantly constructor injection, it is possible to create an <strong>unresolvable circular dependency</strong> scenario. … One possible solution is to edit the source code of some classes to be configured by <strong>setters</strong> rather than constructors. … although <strong>it is not recommended</strong>, you can configure circular dependencies with setter injection.</p>
+</blockquote>
+<p>拆开就是三句话：</p>
+<ol>
+<li><strong>构造器注入的循环依赖解不了</strong>，抛 <code>BeanCurrentlyInCreationException</code>；</li>
+<li><strong>setter 注入的能解</strong>；</li>
+<li><strong>但官方不推荐你依赖这个能力</strong>。</li>
+</ol>
+<p>第 3 条是重点。官方不是说「setter 循环依赖有问题」，而是说「<strong>你根本不该有循环依赖</strong>」—— 它把「能跑」和「该不该」分开了。</p>
+<blockquote>
+<p>官方还有一句更早的话（S06 引用）：a circular dependency between bean A and bean B forces one of the beans to be injected into the other <strong>prior to being fully initialized</strong> itself (a classic chicken-and-egg scenario).</p>
+<p><strong>「注入的是一个没初始化完的对象」</strong> —— 这是 setter 解法的本质代价。理解了这句，就理解了三级缓存存在的全部理由。</p>
+</blockquote>
+<h2 id="五、三级缓存：三个-Map"><a href="#五、三级缓存：三个-Map" class="headerlink" title="五、三级缓存：三个 Map"></a>五、三级缓存：三个 Map</h2><blockquote>
+<p>以下为<strong>工程结论，非官方原文</strong>，基于 <code>DefaultSingletonBeanRegistry</code> 的公开实现（该类源码在 <code>spring-beans</code> 模块中，可自行核对）。</p>
+</blockquote>
+<p>容器内部有三个 Map：</p>
+<table>
+<thead>
+<tr>
+<th>名称</th>
+<th>字段（源码命名）</th>
+<th>存什么</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>一级缓存</strong></td>
+<td><code>singletonObjects</code></td>
+<td><strong>成品</strong>：完整的单例对象</td>
+</tr>
+<tr>
+<td><strong>二级缓存</strong></td>
+<td><code>earlySingletonObjects</code></td>
+<td><strong>早期引用</strong>：已实例化但未初始化完的对象（或其代理）</td>
+</tr>
+<tr>
+<td><strong>三级缓存</strong></td>
+<td><code>singletonFactories</code></td>
+<td><strong>对象工厂</strong>：<code>ObjectFactory</code>，调用 <code>getObject()</code> 能产出早期引用</td>
+</tr>
+</tbody></table>
+<h3 id="取-Bean-的顺序"><a href="#取-Bean-的顺序" class="headerlink" title="取 Bean 的顺序"></a>取 Bean 的顺序</h3><pre class="line-numbers language-none"><code class="language-none">getSingleton(name):
+  ① 查 singletonObjects      → 命中直接返回（最快路径）
+  ② 查 earlySingletonObjects → 命中直接返回
+  ③ 查 singletonFactories    → 取出 ObjectFactory，调 getObject()
+                              → 结果放入 earlySingletonObjects，删除三级缓存条目<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p><strong>关键点</strong>：三级缓存里的 <code>ObjectFactory</code> 一旦被调用，结果就升到二级，三级条目被删除。所以：</p>
+<ul>
+<li>三级缓存条目<strong>只在「第一次被要」时存在一次</strong>；</li>
+<li>二级缓存条目是「被提前暴露过的对象」。</li>
+</ul>
+<h2 id="六、一次完整的循环依赖创建过程"><a href="#六、一次完整的循环依赖创建过程" class="headerlink" title="六、一次完整的循环依赖创建过程"></a>六、一次完整的循环依赖创建过程</h2><p>假设 <code>A</code> 的字段需要 <code>B</code>，<code>B</code> 的字段需要 <code>A</code>，都是单例。</p>
+<pre class="line-numbers language-none"><code class="language-none">创建 A：
+  ① 实例化 A（new 出来，字段全 null）
+  ② 把 A 的 ObjectFactory 放进三级缓存          ← 关键动作
+  ③ 属性填充 A → 发现需要 B → 去容器要 B
+
+    创建 B：
+      ④ 实例化 B
+      ⑤ 把 B 的 ObjectFactory 放进三级缓存
+      ⑥ 属性填充 B → 发现需要 A → 去容器要 A
+         ⑦ getSingleton(&quot;a&quot;)：
+             一级缓存没有
+             二级缓存没有
+             三级缓存有 → 调 ObjectFactory.getObject() → 得到 A 的「早期引用」
+                        → 放进二级缓存，删掉三级缓存条目
+         ⑧ B 拿到 A 的早期引用，属性填充完成
+         ⑨ B 初始化（@PostConstruct 等）→ B 成为成品 → 进一级缓存
+
+  ⑩ 回到 A：拿到 B（成品），属性填充完成
+  ⑪ A 初始化 → A 成为成品 → 进一级缓存<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p><strong>核心在第 ② 步和第 ⑦ 步</strong>：A 在<strong>属性填充之前</strong>就把自己的「获取方式」暴露出来了，B 才可能拿到它。</p>
+<h2 id="七、为什么必须是三级，两级不行吗"><a href="#七、为什么必须是三级，两级不行吗" class="headerlink" title="七、为什么必须是三级，两级不行吗"></a>七、为什么必须是三级，两级不行吗</h2><p>这是最常见的追问，也是 S16 的核心。</p>
+<h3 id="先看二级缓存够不够"><a href="#先看二级缓存够不够" class="headerlink" title="先看二级缓存够不够"></a>先看二级缓存够不够</h3><p>如果只有两级（成品 + 早期引用），那么在 ② 这一步就必须<strong>直接放一个早期对象</strong>进二级缓存。问题是：<strong>放什么？</strong></p>
+<ul>
+<li>放<strong>原始对象</strong>（没代理的）→ 如果 A 最终需要被 AOP 代理，B 拿到的是原始对象，<strong>事务&#x2F;AOP 在 B 这条线上全部失效</strong>；</li>
+<li>放<strong>代理对象</strong> → 但代理通常在「初始化之后」（<code>postProcessAfterInitialization</code>）才创建，此刻 A 还没初始化完，提前造代理会<strong>打乱 AOP 的正常流程</strong>，而且后续正常流程还会再造一次，出现两个代理。</li>
+</ul>
+<h3 id="三级缓存怎么解决"><a href="#三级缓存怎么解决" class="headerlink" title="三级缓存怎么解决"></a>三级缓存怎么解决</h3><p>三级缓存存的不是对象，是<strong>一个「什么时候造、造什么」的决策点</strong>：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token comment">// 简化示意（工程结论）</span>
+<span class="token function">addSingletonFactory</span><span class="token punctuation">(</span>beanName<span class="token punctuation">,</span> <span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token operator">-></span> <span class="token function">getEarlyBeanReference</span><span class="token punctuation">(</span>beanName<span class="token punctuation">,</span> mbd<span class="token punctuation">,</span> bean<span class="token punctuation">)</span><span class="token punctuation">)</span><span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<p><code>getEarlyBeanReference</code> 会遍历所有 <code>BeanPostProcessor</code>，给它们一次机会「提前返回一个包装对象」。AOP 的 <code>AbstractAutoProxyCreator</code> 正是利用这个时机：<strong>如果要代理，就在此刻生成代理并返回</strong>，同时给自己打标记，保证后面 <code>postProcessAfterInitialization</code> 不再重复代理。</p>
+<p>所以三级缓存的价值是：</p>
+<blockquote>
+<p><strong>把「要不要提前造代理、造什么」这件事延后到「确实有人来要」的那一刻</strong>。没发生循环依赖时，三级缓存里的 <code>ObjectFactory</code> 从头到尾不会被调用，代理仍在正常时机创建。</p>
+</blockquote>
+<p>一句话总结三级与两级的差别：</p>
+<table>
+<thead>
+<tr>
+<th>方案</th>
+<th>无循环依赖时的代价</th>
+<th>有循环依赖时的正确性</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>二级（直接放早期对象）</td>
+<td>每次都要提前造代理或放裸对象</td>
+<td>裸对象会丢失 AOP</td>
+</tr>
+<tr>
+<td>三级（放工厂）</td>
+<td><strong>零代价</strong>（工厂不被调用）</td>
+<td>由 BPP 决定返回裸对象还是代理</td>
+</tr>
+</tbody></table>
+<p><strong>「Lazy 的工厂」是这个设计的全部精髓。</strong></p>
+<blockquote>
+<p>工程结论，非官方原文：这也解释了一个现象 —— 如果你的 Bean 上有 <code>@Transactional</code>，同时它参与了 setter 循环依赖，<strong>事务往往是正常的</strong>。因为 <code>getEarlyBeanReference</code> 已经让代理提前生成了。相反，如果代理是由<strong>另一个 BPP</strong>（比如某些自定义 BPP）在 after 阶段加的，就可能丢。判断标准是：<strong>这个代理是否实现了 <code>SmartInstantiationAwareBeanPostProcessor.getEarlyBeanReference</code></strong>。</p>
+</blockquote>
+<h2 id="八、为什么构造器注入一定失败"><a href="#八、为什么构造器注入一定失败" class="headerlink" title="八、为什么构造器注入一定失败"></a>八、为什么构造器注入一定失败</h2><pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token annotation punctuation">@Service</span>
+<span class="token keyword">public</span> <span class="token keyword">class</span> <span class="token class-name">A</span> <span class="token punctuation">&#123;</span>
+    <span class="token keyword">public</span> <span class="token class-name">A</span><span class="token punctuation">(</span><span class="token class-name">B</span> b<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span> <span class="token punctuation">&#125;</span>      <span class="token comment">// 要 B 才能 new</span>
+<span class="token punctuation">&#125;</span>
+
+<span class="token annotation punctuation">@Service</span>
+<span class="token keyword">public</span> <span class="token keyword">class</span> <span class="token class-name">B</span> <span class="token punctuation">&#123;</span>
+    <span class="token keyword">public</span> <span class="token class-name">B</span><span class="token punctuation">(</span><span class="token class-name">A</span> a<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span> <span class="token punctuation">&#125;</span>      <span class="token comment">// 要 A 才能 new</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-none"><code class="language-none">创建 A → 需要先有 B 才能调构造器
+  创建 B → 需要先有 A 才能调构造器
+    创建 A → 检测到 A 正在创建中 → BeanCurrentlyInCreationException<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<p><strong>根本原因</strong>：三级缓存暴露的是「<strong>已实例化、未初始化</strong>」的对象。而构造器注入要求「<strong>实例化之前</strong>就有依赖」。这两个条件互斥 —— 对象还不存在，没有任何东西可以暴露。</p>
+<p>所以：</p>
+<blockquote>
+<p><strong>构造器注入解不了循环依赖，不是实现偷懒，是逻辑上不可能。</strong></p>
+</blockquote>
+<p>这也意味着：<strong>只要两边都用构造器注入（官方推荐的方式），循环依赖在启动期就会失败</strong>。这其实是好事 —— 官方推荐构造器注入的一个隐性好处是「让循环依赖尽早暴露」。</p>
+<h2 id="九、prototype-为什么也不行"><a href="#九、prototype-为什么也不行" class="headerlink" title="九、prototype 为什么也不行"></a>九、prototype 为什么也不行</h2><p><code>prototype</code> 的 Bean <strong>不缓存</strong>（S08 讲过：容器不记录、不销毁）。既然不缓存，就没有「早期引用」可以暴露，每次都是全新创建 → 无限递归。</p>
+<p>表现：<code>BeanCurrentlyInCreationException</code>，或者栈溢出（取决于作用域组合）。</p>
+<h2 id="十、-Async-叠加循环依赖为什么会失败"><a href="#十、-Async-叠加循环依赖为什么会失败" class="headerlink" title="十、@Async 叠加循环依赖为什么会失败"></a>十、<code>@Async</code> 叠加循环依赖为什么会失败</h2><blockquote>
+<p>以下为<strong>工程结论，非官方原文</strong>，这是社区反复验证过的一类故障现象，不是官方文档的条目。</p>
+</blockquote>
+<p>现象：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token annotation punctuation">@Service</span>
+<span class="token keyword">public</span> <span class="token keyword">class</span> <span class="token class-name">A</span> <span class="token punctuation">&#123;</span>
+    <span class="token annotation punctuation">@Autowired</span> <span class="token keyword">private</span> <span class="token class-name">B</span> b<span class="token punctuation">;</span>
+    <span class="token annotation punctuation">@Async</span> <span class="token keyword">public</span> <span class="token keyword">void</span> <span class="token function">doAsync</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span> <span class="token punctuation">&#125;</span>
+<span class="token punctuation">&#125;</span>
+
+<span class="token annotation punctuation">@Service</span>
+<span class="token keyword">public</span> <span class="token keyword">class</span> <span class="token class-name">B</span> <span class="token punctuation">&#123;</span>
+    <span class="token annotation punctuation">@Autowired</span> <span class="token keyword">private</span> <span class="token class-name">A</span> a<span class="token punctuation">;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>启动报错 <code>BeanCurrentlyInCreationException</code>，或者 <code>A</code> 注入到 <code>B</code> 里的是原始对象、<code>@Async</code> 不生效。</p>
+<p>常见解释链条：</p>
+<ol>
+<li><code>@Async</code> 的代理由 <code>AsyncAnnotationBeanPostProcessor</code> 生成，它是 <code>AbstractAdvisingBeanPostProcessor</code> 的子类；</li>
+<li>这类 BPP 的代理时机偏向 <code>postProcessAfterInitialization</code>；</li>
+<li>循环依赖要求「在初始化之前」就暴露一个可用的引用；</li>
+<li>如果暴露的早期引用是<strong>裸对象</strong>，<code>B</code> 拿到的是没有 <code>@Async</code> 的 <code>A</code>，调用就是同步的；</li>
+<li>如果某些版本&#x2F;配置下代理创建被推迟，<code>B</code> 在等待一个永远拿不到的引用，就会抛 <code>BeanCurrentlyInCreationException</code>。</li>
+</ol>
+<p><strong>结论不是「<code>@Async</code> 不能和循环依赖共存」</strong>，而是：<strong>在循环依赖场景下，注入到别人的那个引用是不是代理，取决于代理创建时机，而这不受你控制。</strong></p>
+<p>正确的做法不是研究时机，而是<strong>不要有循环依赖</strong>。官方那句「not recommended」在这里体现得最彻底。</p>
+<h2 id="十一、四种断环手段"><a href="#十一、四种断环手段" class="headerlink" title="十一、四种断环手段"></a>十一、四种断环手段</h2><h3 id="手段一：-Lazy（最快，但治标）"><a href="#手段一：-Lazy（最快，但治标）" class="headerlink" title="手段一：@Lazy（最快，但治标）"></a>手段一：<code>@Lazy</code>（最快，但治标）</h3><pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token annotation punctuation">@Service</span>
+<span class="token keyword">public</span> <span class="token keyword">class</span> <span class="token class-name">A</span> <span class="token punctuation">&#123;</span>
+    <span class="token annotation punctuation">@Autowired</span> <span class="token annotation punctuation">@Lazy</span> <span class="token keyword">private</span> <span class="token class-name">B</span> b<span class="token punctuation">;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p><code>@Lazy</code> 注入的是一个<strong>代理</strong>，真正调用 <code>b.xxx()</code> 时才去容器取 B。循环被打断，因为它把「获取 B」推迟到了第一次使用。</p>
+<p><strong>代价</strong>：调用时可能才暴露配置问题；代理本身也有开销。适合「先让系统跑起来」的过渡场景。</p>
+<h3 id="手段二：改成-setter-注入（官方提过，但不推荐）"><a href="#手段二：改成-setter-注入（官方提过，但不推荐）" class="headerlink" title="手段二：改成 setter 注入（官方提过，但不推荐）"></a>手段二：改成 setter 注入（官方提过，但不推荐）</h3><p>这就是官方说的 <code>although it is not recommended</code>。能跑，但注入的是早期引用，且掩盖了设计问题。</p>
+<h3 id="手段三：-DependsOn-的误用"><a href="#手段三：-DependsOn-的误用" class="headerlink" title="手段三：@DependsOn 的误用"></a>手段三：<code>@DependsOn</code> 的误用</h3><p><code>@DependsOn</code> <strong>不能解循环依赖</strong>，它只是声明启动顺序。有人误以为加了它就没事，结果是启动顺序冲突报错。<strong>要分清：<code>@DependsOn</code> 解决的是「谁先创建」，循环依赖是「谁都创建不了」。</strong></p>
+<h3 id="手段四：拆-Bean（唯一真正的解法）"><a href="#手段四：拆-Bean（唯一真正的解法）" class="headerlink" title="手段四：拆 Bean（唯一真正的解法）"></a>手段四：拆 Bean（唯一真正的解法）</h3><p>循环依赖几乎总是意味着<strong>职责没划清</strong>。两种典型拆法：</p>
+<p><strong>拆法 A：抽第三个 Bean</strong></p>
+<pre class="line-numbers language-none"><code class="language-none">A → C ← B      （C 承载 A 和 B 共用的部分）<span aria-hidden="true" class="line-numbers-rows"><span></span></span></code></pre>
+
+<p><strong>拆法 B：事件解耦</strong></p>
+<pre class="line-numbers language-none"><code class="language-none">A 发布事件 → B 监听      （A 不再依赖 B）<span aria-hidden="true" class="line-numbers-rows"><span></span></span></code></pre>
+
+<p>这就是 S15 讲的事件机制的执行价值 —— 事件是打破循环依赖的最干净手段，因为它把「调用」变成了「通知」，依赖方向从双向变成单向。</p>
+<h3 id="兜底：直接关掉这个能力"><a href="#兜底：直接关掉这个能力" class="headerlink" title="兜底：直接关掉这个能力"></a>兜底：直接关掉这个能力</h3><pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token comment">// 纯 Spring</span>
+context<span class="token punctuation">.</span><span class="token function">setAllowCircularReferences</span><span class="token punctuation">(</span><span class="token boolean">false</span><span class="token punctuation">)</span><span class="token punctuation">;</span>
+
+<span class="token comment">// Spring Boot 2.6+</span>
+<span class="token comment">// application.properties</span>
+<span class="token comment">// spring.main.allow-circular-references=false</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p><strong>Spring Boot 2.6 起默认就是 <code>false</code></strong> —— 这是官方用默认值表达态度：循环依赖不该存在。老项目升级 Boot 后一片 <code>BeanCurrentlyInCreationException</code>，原因就在这里。</p>
+<blockquote>
+<p>工程结论，非官方原文：<strong>新项目建议保持 <code>allow-circular-references=false</code></strong>，让循环依赖在启动期暴露。升级老项目时如果一时拆不完，临时设为 <code>true</code> 是合理的妥协，但要把它记进技术债清单 —— 因为每多一条循环依赖，就多一个「注入的是不是代理」的隐患。</p>
+</blockquote>
+<h2 id="十二、小结与下一篇"><a href="#十二、小结与下一篇" class="headerlink" title="十二、小结与下一篇"></a>十二、小结与下一篇</h2><table>
+<thead>
+<tr>
+<th>问题</th>
+<th>答案</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>构造器循环依赖</td>
+<td>不可能解，<code>BeanCurrentlyInCreationException</code></td>
+</tr>
+<tr>
+<td>setter 循环依赖</td>
+<td>能解，官方不推荐依赖</td>
+</tr>
+<tr>
+<td>prototype 循环依赖</td>
+<td>不能解（不缓存，无处暴露）</td>
+</tr>
+<tr>
+<td>为什么三级不是两级</td>
+<td>三级存的是「工厂」，零代价地延后「是否提前造代理」的决策</td>
+</tr>
+<tr>
+<td>暴露给别人的是什么</td>
+<td>早期引用，由 <code>getEarlyBeanReference</code> 决定是裸对象还是代理</td>
+</tr>
+<tr>
+<td><code>@Async</code> + 循环依赖</td>
+<td>不保证拿到代理，本质是「代理时机不可控」</td>
+</tr>
+<tr>
+<td>真正的解法</td>
+<td>拆 Bean 或改用事件，<code>@Lazy</code> 只作过渡</td>
+</tr>
+<tr>
+<td>Boot 2.6+</td>
+<td>默认禁止循环依赖</td>
+</tr>
+</tbody></table>
+<p>下一篇进入 AOP：<a href="/java/spring-framework/spring-17-aop-concepts/">S17 AOP 核心概念</a>：切面、连接点、切点、通知、织入这五个词各自指什么 —— 先把术语钉死，后面四篇才不会混。</p>
+<p>上一篇：<a href="/java/spring-framework/spring-15-application-context/">ApplicationContext 的附加能力</a> ｜ 下一篇：<a href="/java/spring-framework/spring-17-aop-concepts/">AOP 核心概念</a> ｜ <a href="/java/spring-framework/spring-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

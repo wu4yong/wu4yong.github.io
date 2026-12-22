@@ -1,0 +1,545 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>spring-26-Transactional详解 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2025-11-24</span>
+  </div>
+
+  <h1 class="mb-title">spring-26-Transactional详解</h1>
+  <div class="mb-sub">
+    分类：java · spring-framework
+     ｜ 标签：Spring
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-spring"></div>
+
+<h1 id="Transactional-详解"><a href="#Transactional-详解" class="headerlink" title="@Transactional 详解"></a>@Transactional 详解</h1><h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>记住「注解只是元数据，<code>@EnableTransactionManagement</code> 才激活行为」这个前提；</li>
+<li>掌握方法可见性在 6.0 前后的变化；</li>
+<li>理解「为什么官方建议标具体类而不是接口」；</li>
+<li>记住 <code>isolation</code> &#x2F; <code>timeout</code> &#x2F; <code>readOnly</code> <strong>只对两种传播行为生效</strong>；</li>
+<li>知道事务通知的默认 order 是最低优先级，及其后果；</li>
+<li>会用 6.2 的 <code>rollbackOn = ALL_EXCEPTIONS</code> 全局调整回滚规则。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><p><a href="/java/spring-framework/spring-25-transaction-abstraction/">S25</a> 讲了三个事务接口，<a href="/java/spring-framework/spring-20-advice/">S20</a> 讲了通知顺序。</p>
+<h2 id="三、第一个前提：注解不激活任何行为"><a href="#三、第一个前提：注解不激活任何行为" class="headerlink" title="三、第一个前提：注解不激活任何行为"></a>三、第一个前提：注解不激活任何行为</h2><blockquote>
+<p>You can apply the <code>@Transactional</code> annotation to an interface definition, a method on an interface, a class definition, or a method on a class. However, <strong>the mere presence of the <code>@Transactional</code> annotation is not enough to activate the transactional behavior</strong>. The <code>@Transactional</code> annotation is merely <strong>metadata</strong> that can be consumed by corresponding runtime infrastructure.</p>
+</blockquote>
+<table>
+<thead>
+<tr>
+<th>写法</th>
+<th>作用</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>@Transactional</code></td>
+<td><strong>只是标记</strong>（元数据）</td>
+</tr>
+<tr>
+<td><code>@EnableTransactionManagement</code></td>
+<td>让标记<strong>生效</strong></td>
+</tr>
+<tr>
+<td><code>&lt;tx:annotation-driven/&gt;</code></td>
+<td>同上，XML 版</td>
+</tr>
+</tbody></table>
+<p><strong>没有第二个，<code>@Transactional</code> 就只是一行注释。</strong> 而且不会报错 —— 这是「事务不生效」类问题的第一大来源。</p>
+<h2 id="四、标注位置：为什么别标接口"><a href="#四、标注位置：为什么别标接口" class="headerlink" title="四、标注位置：为什么别标接口"></a>四、标注位置：为什么别标接口</h2><blockquote>
+<p>The Spring team <strong>recommends that you annotate methods of concrete classes</strong> with the <code>@Transactional</code> annotation, <strong>rather than relying on annotated methods in interfaces</strong>, even if the latter does work for interface-based and target-class proxies <strong>as of 5.0</strong>.</p>
+</blockquote>
+<p>理由非常具体：</p>
+<blockquote>
+<p>Since <strong>Java annotations are not inherited from interfaces</strong>, interface-declared annotations are still <strong>not recognized by the weaving infrastructure when using AspectJ mode</strong>, so the aspect does not get applied. As a consequence, <strong>your transaction annotations may be silently ignored: Your code might appear to “work” until you test a rollback scenario.</strong></p>
+</blockquote>
+<p>最后那句话值得抄在工位上：</p>
+<blockquote>
+<p><strong>「你的代码可能看起来是好的，直到你测试回滚场景。」</strong></p>
+</blockquote>
+<table>
+<thead>
+<tr>
+<th>模式</th>
+<th>接口上的 <code>@Transactional</code></th>
+</tr>
+</thead>
+<tbody><tr>
+<td>proxy 模式（JDK 代理）</td>
+<td>✔ 生效（5.0 起）</td>
+</tr>
+<tr>
+<td>proxy 模式（类代理）</td>
+<td>✔ 生效（5.0 起）</td>
+</tr>
+<tr>
+<td><strong>aspectj 模式</strong></td>
+<td><strong>✘ 不生效</strong>（注解不从接口继承）</td>
+</tr>
+</tbody></table>
+<p>因为「未来可能切到 AspectJ 模式」这件事成本极高（问题只在回滚时才暴露），官方的建议是<strong>一律标具体类</strong>。</p>
+<h3 id="类级注解的传播范围"><a href="#类级注解的传播范围" class="headerlink" title="类级注解的传播范围"></a>类级注解的传播范围</h3><blockquote>
+<p>Used at the class level …, the annotation indicates a default for all methods of the declaring class (<strong>as well as its subclasses</strong>). … Note that a class-level annotation <strong>does not apply to ancestor classes up the class hierarchy</strong>; in such a scenario, inherited methods need to be <strong>locally redeclared</strong> in order to participate.</p>
+</blockquote>
+<pre class="line-numbers language-none"><code class="language-none">父类（无注解）  ← 类级注解影响不到这里
+  └─ 子类 @Transactional  ← 只影响子类自己声明的方法<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<p><strong>继承来的方法要用事务，必须在子类重写一次。</strong> 这与直觉不同 —— 很多人以为给子类加注解，父类的方法就都带事务了。</p>
+<h3 id="最近定位置优先"><a href="#最近定位置优先" class="headerlink" title="最近定位置优先"></a>最近定位置优先</h3><blockquote>
+<p><strong>The most derived location takes precedence</strong> when evaluating the transactional settings for a method.</p>
+</blockquote>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token annotation punctuation">@Transactional</span><span class="token punctuation">(</span>readOnly <span class="token operator">=</span> <span class="token boolean">true</span><span class="token punctuation">)</span>          <span class="token comment">// 类级：只读</span>
+<span class="token keyword">public</span> <span class="token keyword">class</span> <span class="token class-name">DefaultFooService</span> <span class="token punctuation">&#123;</span>
+    <span class="token annotation punctuation">@Transactional</span>                        <span class="token comment">// 方法级：读写，覆盖类级</span>
+    <span class="token keyword">public</span> <span class="token keyword">void</span> <span class="token function">updateFoo</span><span class="token punctuation">(</span><span class="token class-name">Foo</span> foo<span class="token punctuation">)</span> <span class="token punctuation">&#123;</span> <span class="token punctuation">&#125;</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p><strong>方法上的设置覆盖类上的设置。</strong></p>
+<h2 id="五、方法可见性：6-0-是个分水岭"><a href="#五、方法可见性：6-0-是个分水岭" class="headerlink" title="五、方法可见性：6.0 是个分水岭"></a>五、方法可见性：6.0 是个分水岭</h2><blockquote>
+<p>The <code>@Transactional</code> annotation is <strong>typically used on methods with <code>public</code> visibility</strong>. <strong>As of 6.0</strong>, <code>protected</code> or <strong>package-visible</strong> methods can also be made transactional <strong>for class-based proxies by default</strong>. Note that transactional methods <strong>in interface-based proxies must always be <code>public</code> and defined in the proxied interface</strong>.</p>
+<p>For both kinds of proxies, <strong>only external method calls coming in through the proxy are intercepted</strong>.</p>
+</blockquote>
+<table>
+<thead>
+<tr>
+<th>可见性</th>
+<th>接口代理（JDK）</th>
+<th>类代理（CGLIB）</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>public</code></td>
+<td>✔（须在接口中声明）</td>
+<td>✔</td>
+</tr>
+<tr>
+<td><code>protected</code></td>
+<td>✘</td>
+<td>✔（6.0 起默认）</td>
+</tr>
+<tr>
+<td>包可见</td>
+<td>✘</td>
+<td>✔（6.0 起默认）</td>
+</tr>
+<tr>
+<td><code>private</code></td>
+<td>✘</td>
+<td><strong>✘</strong></td>
+</tr>
+</tbody></table>
+<p>想回到 5.3 的「只认 public」行为：</p>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token annotation punctuation">@Bean</span>
+<span class="token class-name">TransactionAttributeSource</span> <span class="token function">transactionAttributeSource</span><span class="token punctuation">(</span><span class="token punctuation">)</span> <span class="token punctuation">&#123;</span>
+    <span class="token keyword">return</span> <span class="token keyword">new</span> <span class="token class-name">AnnotationTransactionAttributeSource</span><span class="token punctuation">(</span><span class="token boolean">true</span><span class="token punctuation">)</span><span class="token punctuation">;</span>   <span class="token comment">// publicMethodsOnly = true</span>
+<span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<blockquote>
+<p>工程结论，非官方原文：6.0 这个变更让「<code>@Transactional</code> 标在 protected 方法上突然生效」成为可能 —— 对升级项目来说这是<strong>行为变化</strong>，不是新特性。原来「标了也没用」的代码，升级后可能开始真的开事务，从而改变并发行为。升级到 6.x 时值得审计一遍非 public 的 <code>@Transactional</code>。</p>
+</blockquote>
+<h2 id="六、只拦截「经代理进来的调用」"><a href="#六、只拦截「经代理进来的调用」" class="headerlink" title="六、只拦截「经代理进来的调用」"></a>六、只拦截「经代理进来的调用」</h2><blockquote>
+<p>In proxy mode (which is the default), <strong>only external method calls coming in through the proxy are intercepted</strong>. This means that <strong>self-invocation … does not lead to an actual transaction at runtime even if the invoked method is marked with <code>@Transactional</code></strong>.</p>
+</blockquote>
+<p>这就是 S22 讲的根因一。而且官方在这里补了一个<strong>新的限制</strong>：</p>
+<blockquote>
+<p>Also, <strong>the proxy must be fully initialized</strong> to provide the expected behavior, so you should <strong>not rely on this feature in your initialization code — for example, in a <code>@PostConstruct</code> method</strong>.</p>
+</blockquote>
+<p><strong><code>@PostConstruct</code> 里调事务方法不会生效</strong>：那时代理还没完全就绪。回想 S10 讲的「<code>@PostConstruct</code> 在单例创建锁内执行」，两件事正好呼应 —— 那个阶段连代理都可能还没生成。</p>
+<h3 id="想彻底摆脱自调用限制"><a href="#想彻底摆脱自调用限制" class="headerlink" title="想彻底摆脱自调用限制"></a>想彻底摆脱自调用限制</h3><blockquote>
+<p>Consider using <strong>AspectJ mode</strong> (see the <code>mode</code> attribute) if you expect self-invocations to be wrapped with transactions as well. In this case, <strong>there is no proxy in the first place</strong>. Instead, the target class is <strong>woven</strong> (that is, its byte code is modified) to support <code>@Transactional</code> runtime behavior <strong>on any kind of method</strong>.</p>
+</blockquote>
+<table>
+<thead>
+<tr>
+<th>模式</th>
+<th>自调用</th>
+<th>需要</th>
+<th>代价</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>proxy</code>（默认）</td>
+<td>✘ 不生效</td>
+<td>无</td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>aspectj</code></td>
+<td>✔ 生效</td>
+<td><code>spring-aspects.jar</code> + LTW&#x2F;CTW</td>
+<td>构建与部署复杂度</td>
+</tr>
+</tbody></table>
+<h2 id="七、属性全表"><a href="#七、属性全表" class="headerlink" title="七、属性全表"></a>七、属性全表</h2><table>
+<thead>
+<tr>
+<th>属性</th>
+<th>默认</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>propagation</code></td>
+<td><code>REQUIRED</code></td>
+<td>传播行为（S27）</td>
+</tr>
+<tr>
+<td><code>isolation</code></td>
+<td><code>DEFAULT</code></td>
+<td><strong>只对 <code>REQUIRED</code> &#x2F; <code>REQUIRES_NEW</code> 生效</strong></td>
+</tr>
+<tr>
+<td><code>timeout</code></td>
+<td><code>-1</code></td>
+<td><strong>同上</strong>，单位秒</td>
+</tr>
+<tr>
+<td><code>timeoutString</code></td>
+<td>—</td>
+<td><code>timeout</code> 的字符串形式，支持占位符</td>
+</tr>
+<tr>
+<td><code>readOnly</code></td>
+<td><code>false</code></td>
+<td><strong>同上</strong></td>
+</tr>
+<tr>
+<td><code>rollbackFor</code></td>
+<td><code>{}</code></td>
+<td>需要回滚的异常类型数组</td>
+</tr>
+<tr>
+<td><code>rollbackForClassName</code></td>
+<td><code>{}</code></td>
+<td>同上，按类名模式</td>
+</tr>
+<tr>
+<td><code>noRollbackFor</code></td>
+<td><code>{}</code></td>
+<td>不需要回滚的异常类型</td>
+</tr>
+<tr>
+<td><code>noRollbackForClassName</code></td>
+<td><code>{}</code></td>
+<td>同上，按类名模式</td>
+</tr>
+</tbody></table>
+<h3 id="那条「只对两种传播生效」的规则"><a href="#那条「只对两种传播生效」的规则" class="headerlink" title="那条「只对两种传播生效」的规则"></a>那条「只对两种传播生效」的规则</h3><p>官方原文：</p>
+<blockquote>
+<p><code>isolation</code>: … <strong>Applies only to propagation values of <code>REQUIRED</code> or <code>REQUIRES_NEW</code>.</strong></p>
+</blockquote>
+<p><code>isolation</code>、<code>timeout</code>、<code>readOnly</code> 三个属性<strong>都只对 <code>REQUIRED</code> 和 <code>REQUIRES_NEW</code> 生效</strong>。</p>
+<p>为什么？因为这两个是<strong>唯一会真正开启新事务</strong>的传播行为。<code>SUPPORTS</code> 可能压根没有事务，<code>MANDATORY</code> 用的是别人的事务，<code>NESTED</code> 只是 savepoint —— 在这些情况下你设的隔离级别和超时<strong>无处安放</strong>。</p>
+<blockquote>
+<p>工程结论，非官方原文：这解释了「我明明设了 <code>readOnly = true</code> 怎么还是慢」—— 如果这个方法的传播行为是 <code>SUPPORTS</code>，且外层没有事务，那这个 <code>readOnly</code> 完全没被用上。</p>
+</blockquote>
+<h3 id="timeout-的实际表现"><a href="#timeout-的实际表现" class="headerlink" title="timeout 的实际表现"></a>timeout 的实际表现</h3><p><code>timeout</code> 到期后，底层事务基础设施会<strong>主动回滚</strong>。但注意：</p>
+<ul>
+<li>数据库侧不一定立即感知（取决于驱动和数据库）；</li>
+<li>长查询可能仍在跑，只是结果被丢弃；</li>
+<li><code>timeout</code> 对 <code>REQUIRED</code> 嵌套调用<strong>不叠加</strong> —— 外层设了 10s，内层设 30s，实际按外层的 10s。</li>
+</ul>
+<h2 id="八、order：默认最低优先级"><a href="#八、order：默认最低优先级" class="headerlink" title="八、order：默认最低优先级"></a>八、order：默认最低优先级</h2><blockquote>
+<p><code>order</code>: … <strong><code>Ordered.LOWEST_PRECEDENCE</code></strong> … Defines the order of the transaction advice that is applied to beans annotated with <code>@Transactional</code>. <strong>No specified ordering means that the AOP subsystem determines the order of the advice.</strong></p>
+</blockquote>
+<p>事务通知的默认 order 是<strong>最低优先级</strong>，也就是<strong>最内层</strong>（S20 讲的洋葱结构）。</p>
+<p>实践含义：</p>
+<pre class="line-numbers language-none"><code class="language-none">自定义 @Around（order 小，外层）
+   └─ 事务（order 最大，内层）
+        └─ 业务方法<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<table>
+<thead>
+<tr>
+<th>你的需求</th>
+<th>做法</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>日志要含事务提交耗时</td>
+<td>自定义切面 order <strong>小</strong>于事务（更外层）</td>
+</tr>
+<tr>
+<td>日志只统计业务本身</td>
+<td>自定义切面 order <strong>大</strong>于事务（更内层）</td>
+</tr>
+<tr>
+<td>缓存要在事务外</td>
+<td><code>@Cacheable</code> 切面 order 小于事务</td>
+</tr>
+</tbody></table>
+<p><strong>「事务与缓存的顺序」是经典面试题，答案就在这个 <code>order</code> 默认值里。</strong></p>
+<h2 id="九、6-2-新增：全局回滚规则"><a href="#九、6-2-新增：全局回滚规则" class="headerlink" title="九、6.2 新增：全局回滚规则"></a>九、6.2 新增：全局回滚规则</h2><p>默认规则（S28 详讲）：<strong>只回滚 <code>RuntimeException</code> 和 <code>Error</code>，不回滚受检异常。</strong></p>
+<p>6.2 起可以全局改：</p>
+<blockquote>
+<p><strong>As of 6.2</strong>, you can globally change the default rollback behavior – for example, through <strong><code>@EnableTransactionManagement(rollbackOn = ALL_EXCEPTIONS)</code></strong>, leading to a <strong>rollback for all exceptions</strong> raised within a transaction, <strong>including any checked exception</strong>.</p>
+</blockquote>
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token annotation punctuation">@Configuration</span>
+<span class="token annotation punctuation">@EnableTransactionManagement</span><span class="token punctuation">(</span>rollbackOn <span class="token operator">=</span> <span class="token class-name">RollbackOn</span><span class="token punctuation">.</span><span class="token constant">ALL_EXCEPTIONS</span><span class="token punctuation">)</span>
+<span class="token keyword">public</span> <span class="token keyword">class</span> <span class="token class-name">TxConfig</span> <span class="token punctuation">&#123;</span> <span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<table>
+<thead>
+<tr>
+<th>配置</th>
+<th>行为</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>默认</td>
+<td>回滚 <code>RuntimeException</code> + <code>Error</code></td>
+</tr>
+<tr>
+<td><code>rollbackOn = ALL_EXCEPTIONS</code></td>
+<td><strong>所有异常都回滚</strong>（含受检异常）</td>
+</tr>
+</tbody></table>
+<p><strong>这是 6.2 之前只能靠给每个方法写 <code>rollbackFor = Exception.class</code> 才能达到的效果</strong>，现在可以全局统一。</p>
+<blockquote>
+<p>工程结论，非官方原文：新项目建议直接开 <code>ALL_EXCEPTIONS</code>。理由是「业务方法抛了受检异常、事务却提交了」几乎总是 bug，而不是设计意图。老项目迁移要谨慎 —— 有代码可能故意依赖「受检异常不回滚」。</p>
+</blockquote>
+<h2 id="十、一个容易被忽略的容器边界"><a href="#十、一个容易被忽略的容器边界" class="headerlink" title="十、一个容易被忽略的容器边界"></a>十、一个容易被忽略的容器边界</h2><blockquote>
+<p><code>@EnableTransactionManagement</code> and <code>&lt;tx:annotation-driven/&gt;</code> look for <code>@Transactional</code> <strong>only on beans in the same application context</strong> in which they are defined. This means that, if you put annotation-driven configuration in a <code>WebApplicationContext</code> for a <code>DispatcherServlet</code>, it checks for <code>@Transactional</code> beans <strong>only in your controllers and not in your services</strong>.</p>
+</blockquote>
+<p><strong>开关只对「同一个容器」里的 Bean 生效。</strong> 在父子容器架构（传统 Spring MVC）里，把 <code>&lt;tx:annotation-driven/&gt;</code> 配在 <code>DispatcherServlet</code> 的上下文里，Service 层（父容器）的事务全部失效。</p>
+<p>这也是 Spring Boot 时代这类问题变少的原因 —— Boot 默认只有一个容器。</p>
+<h2 id="十一、小结与下一篇"><a href="#十一、小结与下一篇" class="headerlink" title="十一、小结与下一篇"></a>十一、小结与下一篇</h2><ul>
+<li><code>@Transactional</code> 只是元数据，必须配 <code>@EnableTransactionManagement</code> &#x2F; <code>&lt;tx:annotation-driven/&gt;</code>；</li>
+<li>标<strong>具体类</strong>，不标接口（AspectJ 模式下接口注解会被静默忽略）；</li>
+<li>类级注解不作用于祖先类，继承的方法要重写；</li>
+<li>6.0 起 protected &#x2F; 包可见方法在类代理下也可事务化（升级时的行为变化）；</li>
+<li>只拦截经代理的调用，自调用和 <code>@PostConstruct</code> 都不生效；</li>
+<li><code>isolation</code> &#x2F; <code>timeout</code> &#x2F; <code>readOnly</code> <strong>只对 <code>REQUIRED</code> &#x2F; <code>REQUIRES_NEW</code> 生效</strong>；</li>
+<li>事务 order 默认 <code>LOWEST_PRECEDENCE</code>（最内层）；</li>
+<li>6.2 起 <code>rollbackOn = ALL_EXCEPTIONS</code> 可全局改回滚规则；</li>
+<li>开关只对同容器 Bean 生效。</li>
+</ul>
+<p>下一篇 <a href="/java/spring-framework/spring-27-propagation/">S27 传播行为</a>：七种传播行为逐一拆解，重点是 <code>REQUIRED</code>、<code>REQUIRES_NEW</code>、<code>NESTED</code> 三者的实际差别 —— 以及 <code>NESTED</code> 为什么需要数据库支持 savepoint。</p>
+<p>上一篇：<a href="/java/spring-framework/spring-25-transaction-abstraction/">事务抽象</a> ｜ 下一篇：<a href="/java/spring-framework/spring-27-propagation/">传播行为</a> ｜ <a href="/java/spring-framework/spring-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

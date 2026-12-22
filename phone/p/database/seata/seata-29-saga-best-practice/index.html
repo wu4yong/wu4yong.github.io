@@ -1,0 +1,427 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>seata-29-Saga补偿设计最佳实践 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-02-03</span>
+  </div>
+
+  <h1 class="mb-title">seata-29-Saga补偿设计最佳实践</h1>
+  <div class="mb-sub">
+    分类：database · seata
+     ｜ 标签：Seata
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-seata"></div>
+
+<h1 id="Saga-补偿设计：空补偿、防悬挂、幂等与「不可回滚」"><a href="#Saga-补偿设计：空补偿、防悬挂、幂等与「不可回滚」" class="headerlink" title="Saga 补偿设计：空补偿、防悬挂、幂等与「不可回滚」"></a>Saga 补偿设计：空补偿、防悬挂、幂等与「不可回滚」</h1><h2 id="一、学习目标"><a href="#一、学习目标" class="headerlink" title="一、学习目标"></a>一、学习目标</h2><ol>
+<li>掌握官方给的三条补偿设计要求：允许空补偿、防悬挂控制、幂等控制；</li>
+<li>理解「不保证隔离性」会造成什么真实事故，以及官方的两条应对；</li>
+<li>知道「向前恢复」与「向后补偿」的分工。</li>
+</ol>
+<h2 id="二、前置知识"><a href="#二、前置知识" class="headerlink" title="二、前置知识"></a>二、前置知识</h2><p>SE28 Saga 状态机。这一篇是官方「最佳实践」章节的完整落地。</p>
+<h2 id="三、允许空补偿"><a href="#三、允许空补偿" class="headerlink" title="三、允许空补偿"></a>三、允许空补偿</h2><p>官方原文：<RichMediaReference>[“<a target="_blank" rel="noopener" href="https://seata.apache.org/zh-cn/docs/user/mode/saga/%22]">https://seata.apache.org/zh-cn/docs/user/mode/saga/&quot;]</a></RichMediaReference></p>
+<blockquote>
+<p><strong>空补偿：原服务未执行，补偿服务执行了</strong><br>出现原因：</p>
+<ul>
+<li>原服务 超时（丢包）</li>
+<li>Saga 事务触发 回滚</li>
+<li>未收到 原服务请求，先收到 补偿请求</li>
+</ul>
+<p>所以服务设计时需要<strong>允许空补偿</strong>，即<strong>没有找到要补偿的业务主键时返回补偿成功并将原业务主键记录下来</strong>。</p>
+</blockquote>
+<p>两个动作，缺一不可：</p>
+<table>
+<thead>
+<tr>
+<th>动作</th>
+<th>要求</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>返回<strong>补偿成功</strong></td>
+<td>不是返回失败。空补偿是合法结果，不是异常</td>
+</tr>
+<tr>
+<td><strong>记录下业务主键</strong></td>
+<td>这条记录就是后面「防悬挂」的依据</td>
+</tr>
+</tbody></table>
+<p>第二点是整篇的枢纽：<strong>空补偿时记下主键，是为了挡住后续迟到的原服务。</strong></p>
+<h2 id="四、防悬挂控制"><a href="#四、防悬挂控制" class="headerlink" title="四、防悬挂控制"></a>四、防悬挂控制</h2><p>官方原文：</p>
+<blockquote>
+<p><strong>悬挂：补偿服务比原服务先执行</strong><br>出现原因：</p>
+<ul>
+<li>原服务 超时（拥堵）</li>
+<li>Saga 事务回滚，触发 回滚</li>
+<li>拥堵的 原服务 到达</li>
+</ul>
+<p>所以要<strong>检查当前业务主键是否已经在空补偿记录下来的业务主键中存在</strong>，如果存在则要<strong>拒绝服务的执行</strong>。</p>
+</blockquote>
+<p>这就是第三节「记录主键」的用处：</p>
+<pre class="line-numbers language-none"><code class="language-none">正常：原服务 → 成功 → 补偿（撤销）
+异常：原服务（拥堵）→ 回滚 → 补偿（空补偿，记主键 K）
+      → 迟到原服务（主键 K）→ 查记录发现 K 已被空补偿 → 拒绝执行<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<p>如果没有这一步，迟到的原服务执行成功，就会产生一笔<strong>谁也不会去补偿</strong>的业务数据——这就是「悬挂」。</p>
+<h2 id="五、幂等控制"><a href="#五、幂等控制" class="headerlink" title="五、幂等控制"></a>五、幂等控制</h2><p>官方原文：</p>
+<blockquote>
+<p>原服务与补偿服务都需要保证幂等性，由于网络可能超时，可以设置重试策略，重试发生时要通过幂等控制避免业务数据重复更新。</p>
+</blockquote>
+<p>注意范围：<strong>原服务和补偿服务都要幂等</strong>，不只是补偿。原因同上——重试是双向的。</p>
+<p>三种常见实现（工程结论，非官方原文）：</p>
+<table>
+<thead>
+<tr>
+<th>手段</th>
+<th>适用</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>业务唯一键 + 唯一索引</td>
+<td>插入类操作最可靠</td>
+</tr>
+<tr>
+<td>状态机 + 状态字段判断（<code>status</code> 只能是 A→B，重复请求直接返回）</td>
+<td>更新类</td>
+</tr>
+<tr>
+<td>幂等表（<code>biz_key</code> + <code>op_type</code> 唯一）</td>
+<td>通用但多一次写</td>
+</tr>
+</tbody></table>
+<h2 id="六、不保证隔离性：那个「极端例子」"><a href="#六、不保证隔离性：那个「极端例子」" class="headerlink" title="六、不保证隔离性：那个「极端例子」"></a>六、不保证隔离性：那个「极端例子」</h2><p>官方用了一个非常具体的例子说明后果：</p>
+<blockquote>
+<p>由于 Saga 事务不保证隔离性，在极端情况下可能由于<strong>脏写</strong>无法完成回滚操作。比如举一个极端的例子，分布式事务内先给用户 A 充值，然后给用户 B 扣减余额，如果在给 A 用户充值成功，在事务提交以前，<strong>A 用户把余额消费掉了</strong>，如果事务发生回滚，这时则<strong>没有办法进行补偿</strong>了。</p>
+</blockquote>
+<p>时序拆开看：</p>
+<pre class="line-numbers language-none"><code class="language-none">1. 给 A 充值 100（A 余额 0 → 100），本地事务已提交
+2. B 扣减失败
+3. 需要补偿：把 A 的 100 撤回（100 → 0）
+4. 但 A 在这期间已经把 100 花掉了（余额 0）
+5. 撤回会导致 A 余额 -100 → 无法补偿<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>这就是「不保证隔离性」的真实含义：<strong>你没锁住 A 的余额，A 可以在这笔钱「还没确定」的时候花掉它。</strong></p>
+<h3 id="官方给的两条应对"><a href="#官方给的两条应对" class="headerlink" title="官方给的两条应对"></a>官方给的两条应对</h3><p><strong>应对一：流程设计遵循「宁可长款，不可短款」</strong></p>
+<blockquote>
+<p>长款意思是客户少了钱机构多了钱，以机构信誉可以给客户退款，反之则是短款，少的钱可能追不回来了。所以<strong>在业务流程设计上一定是先扣款</strong>。</p>
+</blockquote>
+<p>落到例子上：<strong>先扣 B 的钱，再给 A 充值</strong>。这样失败时补偿是「把 B 的钱加回去」，加钱永远能成功；反过来「从 A 那里扣回来」就可能扣不动。</p>
+<p><strong>应对二：向前恢复，而不是回滚</strong></p>
+<blockquote>
+<p>有些业务场景可以允许让业务最终成功，在回滚不了的情况下可以继续重试完成后面的流程，所以状态机引擎除了提供「回滚」能力还需要提供**「向前」恢复**上下文继续执行的能力，让业务最终执行成功，达到最终一致性的目的。</p>
+</blockquote>
+<p>这对应 <code>StateMachineEngine.forward(stateMachineInstId, replaceParams)</code> 这个 API：<strong>从失败的那一步继续往前跑，而不是往回退</strong>。</p>
+<h2 id="七、补偿-vs-向前：怎么选"><a href="#七、补偿-vs-向前：怎么选" class="headerlink" title="七、补偿 vs 向前：怎么选"></a>七、补偿 vs 向前：怎么选</h2><blockquote>
+<p>工程结论，非官方原文：</p>
+</blockquote>
+<table>
+<thead>
+<tr>
+<th>场景</th>
+<th>选择</th>
+<th>理由</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>资金、库存等有「不可逆外部动作」</td>
+<td>优先<strong>向前恢复</strong></td>
+<td>回滚可能把已消费的钱扣成负数</td>
+</tr>
+<tr>
+<td>内部系统、操作可逆</td>
+<td>向后补偿</td>
+<td>简单、可控</td>
+</tr>
+<tr>
+<td>部分成功部分失败且无法重试（外部系统拒绝）</td>
+<td>补偿 + 人工兜底</td>
+<td>需要有对账</td>
+</tr>
+</tbody></table>
+<p>官方的意思也是「两者都要有」：状态机既有 <code>CompensationTrigger</code>，也有 <code>forward</code> API。</p>
+<h2 id="八、Saga-的三张「防错清单」"><a href="#八、Saga-的三张「防错清单」" class="headerlink" title="八、Saga 的三张「防错清单」"></a>八、Saga 的三张「防错清单」</h2><p>把三节的要求整理成可执行检查：</p>
+<table>
+<thead>
+<tr>
+<th>检查项</th>
+<th>通过标准</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>空补偿</td>
+<td>找不到业务主键时返回成功 + 落记录</td>
+</tr>
+<tr>
+<td>防悬挂</td>
+<td>执行原服务前查「是否已被空补偿」，命中则拒绝</td>
+</tr>
+<tr>
+<td>原服务幂等</td>
+<td>重复调用同一 businessKey 结果一致</td>
+</tr>
+<tr>
+<td>补偿幂等</td>
+<td>重复补偿同一 businessKey 结果一致</td>
+</tr>
+<tr>
+<td>补偿可实现</td>
+<td>每个 <code>ServiceTask</code> 都有 <code>CompensateState</code></td>
+</tr>
+<tr>
+<td>顺序设计</td>
+<td>先做「可撤销」的步骤，后做「不可撤销」的（宁可长款）</td>
+</tr>
+</tbody></table>
+<h2 id="九、小结与下一篇"><a href="#九、小结与下一篇" class="headerlink" title="九、小结与下一篇"></a>九、小结与下一篇</h2><table>
+<thead>
+<tr>
+<th>概念</th>
+<th>一句话</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>空补偿</td>
+<td>补偿先到，要成功返回并记主键</td>
+</tr>
+<tr>
+<td>悬挂</td>
+<td>原服务迟到，要查记录后拒绝</td>
+</tr>
+<tr>
+<td>幂等</td>
+<td>原服务与补偿都要</td>
+</tr>
+<tr>
+<td>缺隔离性</td>
+<td>靠「先扣款」的顺序设计 + 向前恢复</td>
+</tr>
+</tbody></table>
+<p>下一篇 SE30 讲 XA 模式：它和 AT 有什么本质区别、<code>DataSourceProxyXA</code> 怎么配、为什么「数据库支持 XA」是硬门槛。</p>
+<p>上一篇：<a href="/database/seata/seata-28-saga-mode/">Saga 模式：用状态机编排长事务</a> ｜ 下一篇：<a href="/database/seata/seata-30-xa-mode/">XA 模式：标准的代价与价值</a> ｜ <a href="/database/seata/seata-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>

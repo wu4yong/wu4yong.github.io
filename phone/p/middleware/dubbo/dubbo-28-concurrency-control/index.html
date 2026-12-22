@@ -1,0 +1,453 @@
+<!--
+  ============================================
+  手机端 · 文章原文页
+  文件：phone/post.njk
+  适用终端：手机端（路由 /phone/p/<slug>/，由 scripts/phone-routes.js 生成）
+  作用：手机阅读单篇文章；单列布局、无侧栏无雷达，替代电脑端 post.njk
+        数据由生成期算好：page.item = { title, dateStr, content, cats, tags }
+  样式依赖：source/css/theme/phone/common.css、source/css/theme/phone/list.css
+  组件依赖：phone/_components/Particles.njk
+  最后修改：2026-11-11
+  ============================================
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#020817">
+  <!-- 首帧兜底：浏览器默认画布是白的，样式未解析前会闪一下白。这条规则先锁死深空底色 -->
+  <style>html{background-color:#020817}</style>
+  <title>dubbo-28-内置并发控制与自适应限流 - 时空秘境</title>
+  <!-- 手机端样式：基础 + 列表/正文，外链引入（源文件 source/css/theme/phone/） -->
+  <link rel="stylesheet" href="/css/theme/phone/common.css">
+  <link rel="stylesheet" href="/css/theme/phone/list.css">
+<meta name="generator" content="Hexo 8.1.2"></head>
+<body>
+<div class="mb-shell">
+  <!--
+  ============================================
+  手机端星空粒子组件
+  文件：Particles.njk
+  适用终端：手机端
+  作用：Particles.njk 的手机端副本（nunjucks 子目录 include 取不到上级）
+        参数与电脑端 _components/Particles.njk 保持一致：
+        粒子 95 / 连线 118px / opacity 0.32，外加星座层与零星闪烁层
+  最后修改：2026-11-12
+  ============================================
+--><!-- z-index 必须是 0：负层级会被 body 不透明背景盖住，粒子在跑却看不见 -->
+<div id="particles" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none;"></div>
+<!-- 星座层（与首页同一套：随机零星散布星座图形 + 偶尔闪烁的小星） -->
+<div id="constellations" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; pointer-events: none;" aria-hidden="true"></div>
+<script src="/js/particles.min.js"></script>
+<script>
+particlesJS("particles", {
+  particles: {
+    number: {
+      value: 95,
+      density: {
+        enable: true,
+        value_area: 800
+      }
+    },
+    color: {
+      value: "#00eeff"
+    },
+    shape: {
+      type: "circle",
+      stroke: {
+        width: 0,
+        color: "#000000"
+      }
+    },
+    opacity: {
+      value: 0.6,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 0.5,
+        opacity_min: 0.1,
+        sync: false
+      }
+    },
+    size: {
+      value: 3,
+      random: true,
+      anim: {
+        enable: true,
+        speed: 2,
+        size_min: 0.1,
+        sync: false
+      }
+    },
+    line_linked: {
+      enable: true,
+      distance: 118,
+      color: "#00eeff",
+      opacity: 0.32,
+      width: 1
+    },
+    move: {
+      enable: true,
+      speed: 0.8,
+      direction: "none",
+      random: true,
+      straight: false,
+      out_mode: "out",
+      bounce: false,
+      attract: {
+        enable: true,
+        rotateX: 600,
+        rotateY: 1200
+      }
+    }
+  },
+  interactivity: {
+    detect_on: "canvas",
+    events: {
+      onhover: {
+        enable: true,
+        mode: "grab"       // 手指按住时粒子聚集
+      },
+      onclick: {
+        enable: true,
+        mode: "push"       // 点击时产生新粒子
+      },
+      resize: true
+    },
+    modes: {
+      grab: {
+        distance: 200,
+        line_linked: {
+          opacity: 1
+        }
+      },
+      push: {
+        particles_nb: 6
+      }
+    }
+  },
+  retina_detect: true
+});
+</script>
+<!-- 星座 + 零星闪烁层：与电脑端共用同一份绘制脚本 -->
+<script src="/js/theme/home/starfield.js"></script>
+
+
+  <div class="mb-top">
+    <a class="mb-back" href="/phone/">← 返回手机首页</a>
+    <span class="mb-sub" style="margin:0">2026-11-12</span>
+  </div>
+
+  <h1 class="mb-title">dubbo-28-内置并发控制与自适应限流</h1>
+  <div class="mb-sub">
+    分类：middleware · dubbo
+     ｜ 标签：Dubbo
+  </div>
+
+  <div class="mb-article"><div class="essay-banner essay-dubbo"></div>
+
+<h1 id="Dubbo-28-内置并发控制与自适应限流"><a href="#Dubbo-28-内置并发控制与自适应限流" class="headerlink" title="Dubbo-28 内置并发控制与自适应限流"></a>Dubbo-28 内置并发控制与自适应限流</h1><p>一提 Dubbo 限流，很多人条件反射想到 Sentinel。但 Dubbo <strong>框架自带</strong>一套并发控制，零依赖、零接入成本，能顶住第一波。本篇把它讲透，并说明它和 Sentinel 的分工。</p>
+<p>本篇依据官方「Dubbo 框架内置的并发控制策略」与「自适应限流」两页<RichMediaReference>[“<a target="_blank" rel="noopener" href="https://cn.dubbo.apache.org/zh-cn/overview/mannual/java-sdk/tasks/rate-limit/concurrency-control/%22,%22https://cn.dubbo.apache.org/zh-cn/overview/mannual/java-sdk/tasks/rate-limit/adaptive-concurrency-control/%22]">https://cn.dubbo.apache.org/zh-cn/overview/mannual/java-sdk/tasks/rate-limit/concurrency-control/&quot;,&quot;https://cn.dubbo.apache.org/zh-cn/overview/mannual/java-sdk/tasks/rate-limit/adaptive-concurrency-control/&quot;]</a></RichMediaReference>。</p>
+<h2 id="一、它到底限制什么"><a href="#一、它到底限制什么" class="headerlink" title="一、它到底限制什么"></a>一、它到底限制什么</h2><p>官方定义：</p>
+<blockquote>
+<p>Dubbo 框架内置的并发控制或者限流策略，通过<strong>限制从同一客户端到同一服务的并发请求数</strong>，防止恶意请求使服务器过载，确保服务的稳定性，并防止使用过多资源。<br>Dubbo 通过 <strong>Filter 拦截器机制</strong>，内置了并发控制策略实现。</p>
+</blockquote>
+<p>两个关键词必须咬住：</p>
+<ol>
+<li><strong>“并发”，不是”QPS”</strong>。它数的是<strong>此刻正在执行的请求数</strong>，不是每秒请求数。慢调用会长期占住配额，快调用瞬间冲高也不会被拦。这是与 Sentinel 流控最本质的差别。</li>
+<li><strong>“同一客户端到同一服务”</strong>。<code>actives</code> 的计数维度是「客户端 × 服务（方法）」，所以<strong>10 个客户端各配 10，合计能打到 100</strong>。它不是全局 QPS 限制。</li>
+</ol>
+<p>官方也明确了适用边界与代价：</p>
+<blockquote>
+<p>这种方式要求用户<strong>准确的预先评估</strong>系统能处理的并发数，而准确的评估系统处理能力并不是一件容易的事情，因此 Dubbo 还提供了<strong>自适应限流模式</strong>。</p>
+</blockquote>
+<h2 id="二、四个参数：executes-与-actives"><a href="#二、四个参数：executes-与-actives" class="headerlink" title="二、四个参数：executes 与 actives"></a>二、四个参数：<code>executes</code> 与 <code>actives</code></h2><table>
+<thead>
+<tr>
+<th>参数</th>
+<th>作用端</th>
+<th>限制什么</th>
+<th>触发时</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>executes</code></td>
+<td>服务端</td>
+<td>服务端<strong>并发执行数</strong>（占用线程池线程数）</td>
+<td>超过直接拒绝</td>
+</tr>
+<tr>
+<td><code>actives</code></td>
+<td>消费端</td>
+<td>每客户端<strong>并发调用数</strong>（占用连接的请求数）</td>
+<td>超过直接拒绝</td>
+</tr>
+</tbody></table>
+<p>一句话区分：<strong><code>executes</code> 保护自己（提供方线程池），<code>actives</code> 保护对方（不让某个消费方压垮提供方）</strong>。</p>
+<h3 id="2-1-服务端并发执行数-·-服务粒度"><a href="#2-1-服务端并发执行数-·-服务粒度" class="headerlink" title="2.1 服务端并发执行数 · 服务粒度"></a>2.1 服务端并发执行数 · 服务粒度</h3><blockquote>
+<p>限制 <code>com.foo.BarService</code> 的每个方法，服务器端并发执行（或占用线程池线程数）不能超过 10 个</p>
+</blockquote>
+<pre class="line-numbers language-markup" data-language="markup"><code class="language-markup"><span class="token tag"><span class="token tag"><span class="token punctuation">&lt;</span><span class="token namespace">dubbo:</span>service</span> <span class="token attr-name">interface</span><span class="token attr-value"><span class="token punctuation attr-equals">=</span><span class="token punctuation">"</span>com.foo.BarService<span class="token punctuation">"</span></span> <span class="token attr-name">executes</span><span class="token attr-value"><span class="token punctuation attr-equals">=</span><span class="token punctuation">"</span>10<span class="token punctuation">"</span></span> <span class="token punctuation">/></span></span><span aria-hidden="true" class="line-numbers-rows"><span></span></span></code></pre>
+
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token annotation punctuation">@DubboService</span><span class="token punctuation">(</span>executes <span class="token operator">=</span> <span class="token number">10</span><span class="token punctuation">)</span>
+<span class="token keyword">public</span> <span class="token keyword">class</span> <span class="token class-name">DemoServiceImpl</span> <span class="token keyword">implements</span> <span class="token class-name">DemoService</span> <span class="token punctuation">&#123;</span> <span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<h3 id="2-2-服务端并发执行数-·-方法粒度"><a href="#2-2-服务端并发执行数-·-方法粒度" class="headerlink" title="2.2 服务端并发执行数 · 方法粒度"></a>2.2 服务端并发执行数 · 方法粒度</h3><pre class="line-numbers language-markup" data-language="markup"><code class="language-markup"><span class="token tag"><span class="token tag"><span class="token punctuation">&lt;</span><span class="token namespace">dubbo:</span>service</span> <span class="token attr-name">interface</span><span class="token attr-value"><span class="token punctuation attr-equals">=</span><span class="token punctuation">"</span>com.foo.BarService<span class="token punctuation">"</span></span><span class="token punctuation">></span></span>
+    <span class="token tag"><span class="token tag"><span class="token punctuation">&lt;</span><span class="token namespace">dubbo:</span>method</span> <span class="token attr-name">name</span><span class="token attr-value"><span class="token punctuation attr-equals">=</span><span class="token punctuation">"</span>sayHello<span class="token punctuation">"</span></span> <span class="token attr-name">executes</span><span class="token attr-value"><span class="token punctuation attr-equals">=</span><span class="token punctuation">"</span>10<span class="token punctuation">"</span></span> <span class="token punctuation">/></span></span>
+<span class="token tag"><span class="token tag"><span class="token punctuation">&lt;/</span><span class="token namespace">dubbo:</span>service</span><span class="token punctuation">></span></span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token annotation punctuation">@DubboService</span><span class="token punctuation">(</span>executes <span class="token operator">=</span> <span class="token number">10</span><span class="token punctuation">,</span> methods <span class="token operator">=</span> <span class="token punctuation">&#123;</span><span class="token annotation punctuation">@Method</span><span class="token punctuation">(</span>name <span class="token operator">=</span> <span class="token string">"sayHello"</span><span class="token punctuation">,</span> executes <span class="token operator">=</span> <span class="token number">10</span><span class="token punctuation">)</span><span class="token punctuation">&#125;</span><span class="token punctuation">)</span>
+<span class="token keyword">public</span> <span class="token keyword">class</span> <span class="token class-name">DemoServiceImpl</span> <span class="token keyword">implements</span> <span class="token class-name">DemoService</span> <span class="token punctuation">&#123;</span> <span class="token punctuation">&#125;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<h3 id="2-3-消费端并发调用数-·-服务粒度"><a href="#2-3-消费端并发调用数-·-服务粒度" class="headerlink" title="2.3 消费端并发调用数 · 服务粒度"></a>2.3 消费端并发调用数 · 服务粒度</h3><pre class="line-numbers language-markup" data-language="markup"><code class="language-markup"><span class="token tag"><span class="token tag"><span class="token punctuation">&lt;</span><span class="token namespace">dubbo:</span>reference</span> <span class="token attr-name">interface</span><span class="token attr-value"><span class="token punctuation attr-equals">=</span><span class="token punctuation">"</span>com.foo.BarService<span class="token punctuation">"</span></span> <span class="token attr-name">actives</span><span class="token attr-value"><span class="token punctuation attr-equals">=</span><span class="token punctuation">"</span>10<span class="token punctuation">"</span></span> <span class="token punctuation">/></span></span><span aria-hidden="true" class="line-numbers-rows"><span></span></span></code></pre>
+
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token annotation punctuation">@DubboReference</span><span class="token punctuation">(</span>actives <span class="token operator">=</span> <span class="token number">10</span><span class="token punctuation">)</span>
+<span class="token keyword">private</span> <span class="token class-name">DemoService</span> demoService<span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<blockquote>
+<p>⚠️ <strong>官方文档笔误</strong>：原文这一节的 XML 示例写成了 <code>&lt;dubbo:service interface=&quot;com.foo.BarService&quot; actives=&quot;10&quot; /&gt;</code>。<code>actives</code> 是<strong>消费端</strong>参数，正确写法是 <code>&lt;dubbo:reference&gt;</code>（或 <code>@DubboReference</code>）。照抄原文会配到提供方上，<strong>不生效</strong>。</p>
+</blockquote>
+<h3 id="2-4-消费端并发调用数-·-方法粒度"><a href="#2-4-消费端并发调用数-·-方法粒度" class="headerlink" title="2.4 消费端并发调用数 · 方法粒度"></a>2.4 消费端并发调用数 · 方法粒度</h3><pre class="line-numbers language-markup" data-language="markup"><code class="language-markup"><span class="token tag"><span class="token tag"><span class="token punctuation">&lt;</span><span class="token namespace">dubbo:</span>reference</span> <span class="token attr-name">interface</span><span class="token attr-value"><span class="token punctuation attr-equals">=</span><span class="token punctuation">"</span>com.foo.BarService<span class="token punctuation">"</span></span><span class="token punctuation">></span></span>
+    <span class="token tag"><span class="token tag"><span class="token punctuation">&lt;</span><span class="token namespace">dubbo:</span>method</span> <span class="token attr-name">name</span><span class="token attr-value"><span class="token punctuation attr-equals">=</span><span class="token punctuation">"</span>sayHello<span class="token punctuation">"</span></span> <span class="token attr-name">actives</span><span class="token attr-value"><span class="token punctuation attr-equals">=</span><span class="token punctuation">"</span>10<span class="token punctuation">"</span></span> <span class="token punctuation">/></span></span>
+<span class="token tag"><span class="token tag"><span class="token punctuation">&lt;/</span><span class="token namespace">dubbo:</span>reference</span><span class="token punctuation">></span></span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span></span></code></pre>
+
+<pre class="line-numbers language-java" data-language="java"><code class="language-java"><span class="token annotation punctuation">@DubboReference</span><span class="token punctuation">(</span>actives <span class="token operator">=</span> <span class="token number">10</span><span class="token punctuation">,</span> methods <span class="token operator">=</span> <span class="token punctuation">&#123;</span><span class="token annotation punctuation">@Method</span><span class="token punctuation">(</span>name <span class="token operator">=</span> <span class="token string">"sayHello"</span><span class="token punctuation">,</span> actives <span class="token operator">=</span> <span class="token number">10</span><span class="token punctuation">)</span><span class="token punctuation">&#125;</span><span class="token punctuation">)</span>
+<span class="token keyword">private</span> <span class="token class-name">DemoService</span> demoService<span class="token punctuation">;</span><span aria-hidden="true" class="line-numbers-rows"><span></span><span></span></span></code></pre>
+
+<blockquote>
+<p>⚠️ <strong>官方文档第二处笔误</strong>：原文方法粒度的注解示例写的是 <code>methods = {@Method(name=&quot;sayHello&quot;, executes=10)}</code>——消费端方法粒度应该用 <code>actives</code>，不是 <code>executes</code>。<code>executes</code> 在消费端没有意义。</p>
+</blockquote>
+<h3 id="2-5-两端都配了怎么办"><a href="#2-5-两端都配了怎么办" class="headerlink" title="2.5 两端都配了怎么办"></a>2.5 两端都配了怎么办</h3><p>官方明确：</p>
+<blockquote>
+<p>如果提供端 <code>@DubboService</code> 和消费端 <code>@DubboReference</code> 都配了 <code>actives</code>，则<strong>消费端配置值优先级更高</strong>。</p>
+</blockquote>
+<p>这符合 Dubbo 一贯的覆盖原则（D07：消费端 &gt; 提供端）。</p>
+<h2 id="三、actives-与-executes-放在一起看"><a href="#三、actives-与-executes-放在一起看" class="headerlink" title="三、actives 与 executes 放在一起看"></a>三、<code>actives</code> 与 <code>executes</code> 放在一起看</h2><p>假设一个服务被 3 个消费方调用：</p>
+<pre class="line-numbers language-none"><code class="language-none">提供方：executes &#x3D; 10
+消费方 A：actives &#x3D; 10
+消费方 B：actives &#x3D; 10
+消费方 C：actives &#x3D; 10<span aria-hidden="true" class="line-numbers-rows"><span></span><span></span><span></span><span></span></span></code></pre>
+
+<p>结果：提供方线程池里最多同时有 <strong>10</strong> 个该方法的执行（<code>executes</code> 兜底）；每个消费方各自最多并发 10 个（<code>actives</code>）。所以<strong>总上限由 <code>executes</code> 决定，<code>actives</code> 只保证公平</strong>——防止某一个消费方把 10 个名额全占了。</p>
+<p>「工程结论，非官方原文」：<code>executes</code> 的合理值近似等于”该方法在提供方线程池里的合理并发”。如果线程池是 <code>fixed=200</code>，而某方法 <code>executes=200</code>，那这个方法就能把线程池吃光，别的服务全饿死。所以<strong>核心服务要单独设 <code>executes</code>，把线程池切块</strong>。</p>
+<h2 id="四、自适应限流：不用估并发数"><a href="#四、自适应限流：不用估并发数" class="headerlink" title="四、自适应限流：不用估并发数"></a>四、自适应限流：不用估并发数</h2><p>官方对痛点说得很坦诚：估不准就不要估。</p>
+<blockquote>
+<p>自适应限流，区别于普通限流策略，其具备<strong>自动调整限流策略是否生效、限流阈值</strong>的能力，heuristic flow control。</p>
+</blockquote>
+<h3 id="4-1-两种算法"><a href="#4-1-两种算法" class="headerlink" title="4.1 两种算法"></a>4.1 两种算法</h3><p>官方给出的两个可选值：</p>
+<p><strong><code>heuristicSmoothingFlowControl</code></strong></p>
+<blockquote>
+<p>当服务端收到一个请求时，首先判断 <strong>CPU 的使用率是否超过 50%</strong>。如果没有超过 50%，则接受这个请求进行处理。如果超过 50%，说明当前的负载较高，便从 HeuristicSmoothingFlowControl 算法中获得当前的 <code>maxConcurrency</code> 值。如果当前正在处理的请求数量超过了 <code>maxConcurrency</code>，则<strong>拒绝</strong>该请求。</p>
+</blockquote>
+<p><strong><code>autoConcurrencyLimiter</code></strong></p>
+<blockquote>
+<p>与 HeuristicSmoothingFlowControl 的最大区别是，AutoConcurrencyLimiter 是基于<strong>窗口</strong>的，每当窗口内积累了一定量的采样数据时，才利用窗口内的数据来更新得到 <code>maxConcurrency</code>；其次，利用 <strong><code>exploreRatio</code></strong> 来对剩余的容量进行探索。</p>
+</blockquote>
+<p>对比：</p>
+<table>
+<thead>
+<tr>
+<th>维度</th>
+<th>heuristicSmoothingFlowControl</th>
+<th>autoConcurrencyLimiter</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>触发判断</td>
+<td>CPU &gt; 50% 才启用限流</td>
+<td>按窗口采样</td>
+</tr>
+<tr>
+<td>阈值更新</td>
+<td>实时</td>
+<td>窗口内累计样本后更新</td>
+</tr>
+<tr>
+<td>容量探索</td>
+<td>无</td>
+<td>有（<code>exploreRatio</code>）</td>
+</tr>
+<tr>
+<td>适合</td>
+<td>想快速见效</td>
+<td>想平稳、不想误伤</td>
+</tr>
+</tbody></table>
+<p>「工程结论，非官方原文」：<code>heuristicSmoothingFlowControl</code> 的 50% CPU 是<strong>硬编码的启用阈值</strong>——CPU 低于 50% 时它根本不拦。所以在”CPU 不高但被 IO 拖死”的场景里它基本不会发挥作用，那种场景更适合 <code>autoConcurrencyLimiter</code>。</p>
+<h3 id="4-2-配置方式"><a href="#4-2-配置方式" class="headerlink" title="4.2 配置方式"></a>4.2 配置方式</h3><p>全局（应用级）：</p>
+<pre class="line-numbers language-properties" data-language="properties"><code class="language-properties"><span class="token key attr-name">dubbo.provider.flowcontrol</span><span class="token punctuation">=</span><span class="token value attr-value">heuristicSmoothingFlowControl</span><span aria-hidden="true" class="line-numbers-rows"><span></span></span></code></pre>
+
+<pre class="line-numbers language-markup" data-language="markup"><code class="language-markup"><span class="token tag"><span class="token tag"><span class="token punctuation">&lt;</span><span class="token namespace">dubbo:</span>provider</span> <span class="token attr-name">flowcontrol</span><span class="token attr-value"><span class="token punctuation attr-equals">=</span><span class="token punctuation">"</span>heuristicSmoothingFlowControl<span class="token punctuation">"</span></span> <span class="token punctuation">/></span></span><span aria-hidden="true" class="line-numbers-rows"><span></span></span></code></pre>
+
+<p>或：</p>
+<pre class="line-numbers language-properties" data-language="properties"><code class="language-properties"><span class="token key attr-name">dubbo.provider.flowcontrol</span><span class="token punctuation">=</span><span class="token value attr-value">autoConcurrencyLimiter</span><span aria-hidden="true" class="line-numbers-rows"><span></span></span></code></pre>
+
+<pre class="line-numbers language-markup" data-language="markup"><code class="language-markup"><span class="token tag"><span class="token tag"><span class="token punctuation">&lt;</span><span class="token namespace">dubbo:</span>provider</span> <span class="token attr-name">flowcontrol</span><span class="token attr-value"><span class="token punctuation attr-equals">=</span><span class="token punctuation">"</span>autoConcurrencyLimiter<span class="token punctuation">"</span></span> <span class="token punctuation">/></span></span><span aria-hidden="true" class="line-numbers-rows"><span></span></span></code></pre>
+
+<p>服务粒度：</p>
+<pre class="line-numbers language-markup" data-language="markup"><code class="language-markup"><span class="token tag"><span class="token tag"><span class="token punctuation">&lt;</span><span class="token namespace">dubbo:</span>service</span> <span class="token attr-name">interface</span><span class="token attr-value"><span class="token punctuation attr-equals">=</span><span class="token punctuation">"</span>com.foo.BarService<span class="token punctuation">"</span></span> <span class="token attr-name">flowcontrol</span><span class="token attr-value"><span class="token punctuation attr-equals">=</span><span class="token punctuation">"</span>heuristicSmoothingFlowControl<span class="token punctuation">"</span></span> <span class="token punctuation">/></span></span><span aria-hidden="true" class="line-numbers-rows"><span></span></span></code></pre>
+
+<p>注意官方用的是 <code>flowcontrol</code>（<strong>不是</strong> <code>flowControl</code>，大小写敏感），且它是<strong>服务端</strong>参数。</p>
+<h3 id="4-3-生效前提（容易忽略）"><a href="#4-3-生效前提（容易忽略）" class="headerlink" title="4.3 生效前提（容易忽略）"></a>4.3 生效前提（容易忽略）</h3><p>官方特别加了一句：</p>
+<blockquote>
+<p>在确保<strong>服务端存在多个节点</strong>，并且<strong>消费端开启重试策略</strong>的前提下，限流功能才能更好的发挥作用。</p>
+</blockquote>
+<p>逻辑很直接：被限流拒绝的请求必须能被重试打到别的节点上，限流才等价于”削峰”而不是”丢请求”。单节点 + 不重试 &#x3D; 限流就是报错。</p>
+<h2 id="五、Dubbo-内置限流-vs-Sentinel"><a href="#五、Dubbo-内置限流-vs-Sentinel" class="headerlink" title="五、Dubbo 内置限流 vs Sentinel"></a>五、Dubbo 内置限流 vs Sentinel</h2><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>内置并发控制（本篇）</th>
+<th>Sentinel（D29）</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>计数维度</td>
+<td>并发数（线程占用）</td>
+<td>QPS、并发、RT、异常比例、异常数</td>
+</tr>
+<tr>
+<td>阈值来源</td>
+<td>静态配置 &#x2F; 自适应算法</td>
+<td>规则中心 + 控制台</td>
+</tr>
+<tr>
+<td>规则动态调整</td>
+<td>靠动态配置（D27）</td>
+<td>原生支持，实时推送</td>
+</tr>
+<tr>
+<td>熔断降级</td>
+<td>无</td>
+<td>有</td>
+</tr>
+<tr>
+<td>系统自适应保护</td>
+<td>有（自适应限流）</td>
+<td>有（系统规则）</td>
+</tr>
+<tr>
+<td>依赖</td>
+<td>零</td>
+<td>需要引入依赖 + 部署控制台</td>
+</tr>
+<tr>
+<td>适合</td>
+<td>快速兜底、保护线程池</td>
+<td>完整流控体系</td>
+</tr>
+</tbody></table>
+<p>「工程结论，非官方原文」：<strong>两者不是替代关系，应该叠加</strong>。<code>executes</code> 做线程池的硬边界（最后一道闸），Sentinel 做业务侧的 QPS 与熔断（更细的策略）。只上 Sentinel 不设 <code>executes</code>，一旦 Sentinel 规则被误改或没推下来，线程池还是会被打穿。</p>
+<h2 id="六、常见故障"><a href="#六、常见故障" class="headerlink" title="六、常见故障"></a>六、常见故障</h2><h3 id="6-1-配了-actives-完全没效果"><a href="#6-1-配了-actives-完全没效果" class="headerlink" title="6.1 配了 actives 完全没效果"></a>6.1 配了 <code>actives</code> 完全没效果</h3><p>三个原因按概率排序：</p>
+<ol>
+<li>配到了 <code>&lt;dubbo:service&gt;</code> 上（官方文档笔误诱导，见 2.3）；</li>
+<li>配在消费端但服务端也配了更小的值——<code>actives</code> 是消费端优先，但如果提供方压根不认这个参数，得确认你改的是 reference；</li>
+<li>以为是 QPS 限制——它是并发限制，请求快进快出时永远打不满。</li>
+</ol>
+<h3 id="6-2-一开限流就大量报错"><a href="#6-2-一开限流就大量报错" class="headerlink" title="6.2 一开限流就大量报错"></a>6.2 一开限流就大量报错</h3><p>说明消费端没开重试，或者服务是单节点。官方前提没满足。此时应该先扩容，再考虑限流。</p>
+<h3 id="6-3-executes-设了但还是被打爆"><a href="#6-3-executes-设了但还是被打爆" class="headerlink" title="6.3 executes 设了但还是被打爆"></a>6.3 <code>executes</code> 设了但还是被打爆</h3><p>因为 <code>executes</code> 数的是”该方法的执行中请求”，<strong>不包括排队中的</strong>。如果线程池队列无限长，请求会堆在队列里而不是被拒。所以 <code>executes</code> 必须配合<strong>有界队列 + 合理的线程数</strong>（D16）才有意义。</p>
+<h2 id="七、本篇小结"><a href="#七、本篇小结" class="headerlink" title="七、本篇小结"></a>七、本篇小结</h2><ul>
+<li>内置限流限制的是<strong>并发数</strong>，不是 QPS；维度是”同一客户端 → 同一服务”；</li>
+<li><code>executes</code> 在服务端（保护线程池），<code>actives</code> 在消费端（保护提供方），<code>actives</code> 消费端优先；</li>
+<li>官方文档有两处笔误：<code>actives</code> 示例误写 <code>&lt;dubbo:service&gt;</code>、消费端方法粒度误用 <code>executes</code>；</li>
+<li>自适应限流两个算法：<code>heuristicSmoothingFlowControl</code>（CPU&gt;50% 才启用，实时）与 <code>autoConcurrencyLimiter</code>（窗口采样 + <code>exploreRatio</code> 探索）；</li>
+<li>生效前提：<strong>多节点 + 消费端重试</strong>；</li>
+<li>与 Sentinel 是叠加关系：<code>executes</code> 是线程池的硬边界，Sentinel 做细粒度流控熔断。</li>
+</ul>
+<p>下一篇讲 <code>Sentinel</code> 集成——Dubbo 侧只负责接入点，规则与能力全在 Sentinel。</p>
+<hr>
+<p><a href="/middleware/dubbo/dubbo-27-dynamic-config/">上一篇：D27 动态配置与权重热更新</a> ｜ <a href="/middleware/dubbo/dubbo-29-sentinel/">下一篇：D29 接入 Sentinel</a> ｜ <a href="/middleware/dubbo/dubbo-00-series-index/">总目录</a></p>
+</div>
+
+  <div class="mb-foot">
+    <a href="/phone/">返回手机首页</a>
+    <a href="/phone/tags/">星迹索引</a>
+  </div>
+</div>
+
+
+
+
+<script>
+  /* 作用：懒加载本地 mermaid 库；无 mermaid 代码块时不加载 */
+  function loadLocalMermaid(){
+    return new Promise(function(resolve, reject){
+      if(window.mermaid) return resolve(window.mermaid);
+      var s = document.createElement('script');
+      s.src = '/js/third-party/mermaid/mermaid.min.js?v=10';
+      s.onload = function(){ resolve(window.mermaid); };
+      s.onerror = function(){ reject(new Error('mermaid local load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  /* 作用：把 ```mermaid 代码块替换成 SVG 图（手机端字号略小、图可横向滚动） */
+  async function renderMermaidDiagram(){
+    var blocks = document.querySelectorAll('pre[class*="language-mermaid"]');
+    if(!blocks.length) return;
+    var mermaid;
+    try { mermaid = await loadLocalMermaid(); }
+    catch(e){ console.warn('[mermaid] 本地库加载失败：', e); return; }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables: {
+        darkMode: true,
+        background: 'transparent',
+        fontFamily: '"Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif',
+        fontSize: '12px',
+        primaryColor: '#062f3d',
+        primaryTextColor: '#d6f6ff',
+        primaryBorderColor: '#00eeff',
+        secondaryColor: '#04222d',
+        tertiaryColor: '#04222d',
+        mainBkg: '#062f3d',
+        nodeBorder: '#00eeff',
+        clusterBkg: '#02161f',
+        clusterBorder: '#00eeff55',
+        lineColor: '#00eeff',
+        textColor: '#c0e8ff',
+        edgeLabelBackground: '#02161f'
+      },
+      flowchart: { curve: 'basis', useMaxWidth: false, htmlLabels: false, nodeSpacing: 30, rankSpacing: 40, padding: 10 }
+    });
+
+    var targets = [];
+    blocks.forEach(function(el){
+      var codeEl = el.querySelector('code');
+      if(!codeEl) return;
+      var div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = codeEl.textContent;
+      el.parentNode.replaceChild(div, el);
+      targets.push(div);
+    });
+    if(!targets.length) return;
+    try { await mermaid.run({ nodes: targets }); }
+    catch(e){ console.warn('[mermaid] 渲染失败：', e); }
+  }
+  /* 作用：多次触发兜底（延迟重试 + DOM 变化），防止某次时机没跑到导致图表留在代码块 */
+  var mmBusy = false;
+  function scheduleMermaid(){
+    if(mmBusy) return;
+    mmBusy = true;
+    renderMermaidDiagram().then(function(){ mmBusy = false; }, function(){ mmBusy = false; });
+  }
+  scheduleMermaid();
+  window.addEventListener('load', scheduleMermaid);
+  [1000, 3000, 8000].forEach(function(ms){ setTimeout(scheduleMermaid, ms); });
+  if(document.readyState !== 'loading') scheduleMermaid();
+  if(window.MutationObserver){
+    var mmTimer = null;
+    var mmObserver = new MutationObserver(function(){
+      clearTimeout(mmTimer);
+      mmTimer = setTimeout(scheduleMermaid, 400);
+    });
+    mmObserver.observe(document.querySelector('.mb-article') || document.body, { childList: true, subtree: true });
+  }
+</script>
+</body>
+</html>
